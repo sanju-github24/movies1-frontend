@@ -15,7 +15,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, warmAnchor, signalAnchorProvider } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -1151,7 +1151,7 @@ const WatchHtmlPage = () => {
     if (link) { resolveStreamLink(link); return; }
     if (movieMeta?.tmdb_id) pullTmdbStream(tmdbSearchFor(ep));
   };
-  // On page load, once per title: what pressing play would start.
+  // On page load, once per title: what pressing play would start + warm MovieBox/Castle DB keys.
   const prefetchedForRef = useRef("");
   useEffect(() => {
     if (loading || !movieMeta) return;
@@ -1164,15 +1164,35 @@ const WatchHtmlPage = () => {
         const saved = readOne(key);
         const ep = (saved && numberedEpisodes.find((x) => String(x.season || 1) === String(saved.season)
           && String(x.episodeNumberInSeason || x.episode) === String(saved.episode))) || numberedEpisodes[0];
+        if (movieMeta?.tmdb_id && !(ep?.direct_url || ep?.hls_url)) {
+          warmAnchor({
+            tmdbId: movieMeta.tmdb_id,
+            type: "tv",
+            title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
+            year: movieMeta.year || "",
+            season: ep?.season || 1,
+            episode: ep?.episodeNumberInSeason || ep?.episode || 1,
+            backendUrl,
+          });
+        }
         prefetchRef.current?.(ep);
         return;
       }
       const own = movieMeta.hls_url || movieMeta.video_url;
       if (own) resolveStreamLink(own);
-      else if (movieMeta.tmdb_id) pullTmdbStream(tmdbSearchFor(null));
+      else if (movieMeta.tmdb_id) {
+        warmAnchor({
+          tmdbId: movieMeta.tmdb_id,
+          type: movieMeta.content_type === "tv" ? "tv" : "movie",
+          title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
+          year: movieMeta.year || "",
+          backendUrl,
+        });
+        pullTmdbStream(tmdbSearchFor(null));
+      }
     }, 600);   // after the page has painted
     return () => clearTimeout(t);
-  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink, pullTmdbStream, tmdbSearchFor]);
+  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink, pullTmdbStream, tmdbSearchFor, backendUrl]);
   const handlePlayActionRef = useRef(null);
 
   /* ── Re-sign an expired stream URL and carry on from the same second.
@@ -1182,7 +1202,24 @@ const WatchHtmlPage = () => {
     // AnchorHD by TMDB: a refused stream is not re-signed — the next source plays.
     if (tmdbIterRef.current) {
       const cur = tmdbIterRef.current;
-      if (cur.items[cur.at]) cur.items[cur.at].bad = true;   // never offered again from this search
+      const failed = cur.items[cur.at];
+      if (failed) {
+        failed.bad = true;   // never offered again from this search
+        const prov = /^Castle\b/i.test(failed.name || "") ? "castle"
+          : (failed.isMoviebox || /^MoviBox\b/i.test(failed.name || "") || isMovieboxUrl(failed.url)) ? "moviebox" : "";
+        if (prov && movieMeta?.tmdb_id) {
+          signalAnchorProvider({
+            tmdbId: movieMeta.tmdb_id,
+            type: movieMeta.content_type === "tv" ? "tv" : "movie",
+            title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
+            year: movieMeta.year || "",
+            provider: prov,
+            ok: false,
+            reason: "player_refresh_fallback",
+            backendUrl,
+          });
+        }
+      }
       setTmdbSources(cur.items.filter((x) => !x.bad));
       const next = await nextTmdbStream();
       if (next) { setResumeStart(atSeconds || 0); setFinalSource(next.url); }

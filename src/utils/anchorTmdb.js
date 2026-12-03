@@ -243,8 +243,10 @@ const moviboxHls = (o) => async () => {
     ...(tv ? { se: String(o.season), ep: String(o.episode) } : {})
   });
   const d = await getJson(`${o.backendUrl}/api/mbhls/title?${qs}`, 30000);
-  const out = hevc ? (d?.streams || []).filter((s) => !skipShort || !isNoticeUrl(s.url)).map((s) => ({
+  const fastStart = Boolean(d?.cached && d?.lastSuccessAt);
+  const out = hevc ? (d?.streams || []).filter((s) => !skipShort || !isNoticeUrl(s.url)).map((s, i) => ({
     url: `${o.backendUrl}${s.url}`, own: true, isMoviebox: true,
+    ...(fastStart ? { fastStart: true, score: 50 - i / 1000 } : {}),
     name: `MoviBox • ${(s.languages || []).map((l) => l.name).join(", ")} ${s.height ? `${s.height}p` : ""}`.trim(),
   })) : [];
   (d?.mp4 || []).filter((m) => (!hevc || !m.inStream) && (!skipShort || !isNoticeUrl(m.url))).forEach((m, i) => {
@@ -432,18 +434,21 @@ const castle = (o) => async () => {
   if (!o.backendUrl || !o.title) return null;
   const qs = new URLSearchParams({
     title: o.title, ...(o.year ? { year: String(o.year) } : {}),
+    ...(o.tmdbId ? { tmdb: String(o.tmdbId) } : {}),
     type: o.type || "movie",
     ...(o.type === "tv" ? { season: String(o.season), episode: String(o.episode) } : {}),
   });
   const d = await getJson(`${o.backendUrl}/api/castle/resolve?${qs}`, 20000);
   if (!d?.ok || !Array.isArray(d.servers)) return null;
+  const fastStart = Boolean(d.cached && d.lastSuccessAt);
   return d.servers
     .filter((s) => s?.url)
     // "Castle • Hindi 720p" — the player reads the language (SOURCE_LANG) and the
     // quality (\d+p) from the name; Castle's playlist carries neither itself.
-    .map((s) => ({
+    .map((s, i) => ({
       name: `Castle • ${String(s.label || "HD").replace(/^Castle\s*/i, "")} ${s.quality || ""}`.replace(/\s+/g, " ").trim(),
       url: s.url, own: true,
+      ...(fastStart ? { fastStart: true, score: 50 - i / 1000 } : {}),
     }));
 };
 
@@ -609,6 +614,26 @@ function titleVariants(title) {
   return [...new Set(out.filter((x) => x && x.length >= 2))];
 }
 
+export function warmAnchor({ tmdbId, type = "movie", title = "", year = "", season = 1, episode = 1, backendUrl }) {
+  if (!backendUrl || (!tmdbId && !title)) return;
+  fetch(`${backendUrl}/api/anchor/warm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tmdbId, type, title, year, season, episode }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+export function signalAnchorProvider({ tmdbId, type = "movie", title = "", year = "", provider, ok, reason = "", backendUrl }) {
+  if (!backendUrl || !provider || (!tmdbId && !title)) return;
+  fetch(`${backendUrl}/api/anchor/signal`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tmdbId, type, title, year, provider, ok: !!ok, reason }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
 export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", original = "", backendUrl }) {
   const seen = new Set();
   const base = { tmdbId, imdbId: /^tt\d+$/.test(imdbId || "") ? imdbId : "", type, season, episode, year: String(year || "").slice(0, 4), original, backendUrl };
@@ -631,12 +656,14 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
           name: c.name,
           file: c.file,
           score: c.score,
+          fastStart: !!c.fastStart,
           isMoviebox: Boolean(c.isMoviebox || /^MoviBox\b/i.test(c.name || "") || isMovieboxUrl(c.url)),
           url: c.own ? c.url : viaWorker(c.url, { ref: c.ref, ua: c.ua }),
         }));
       const scored = await Promise.all(fresh.map(async (c, i) => {
         const enforceSkip = !c.isMoviebox || mbSkipShort;
         if (enforceSkip && isNoticeUrl(c.url)) return { ...c, score: -1 };
+        if (c.fastStart && c.score != null) return c; // play-first for verified DB-cached mappings
         if (c.file) {
           if (enforceSkip) {
             const dur = await probeMediaDuration(c.url, 4000);

@@ -19,6 +19,7 @@ import {
   Globe,
   Film, // AnchorHD servers page
   Activity,
+  Database,
 } from "lucide-react"; // Using lucide-react for modern icons
 
 // --- Sidebar Navigation Data ---
@@ -58,6 +59,11 @@ const ADMIN_LINKS = [
     path: "/admin/anchor-servers",
     icon: Film,
     label: "AnchorHD Servers",
+  },
+  {
+    path: "/admin/source-mappings",
+    icon: Database,
+    label: "Source Mappings",
   },
   {
     path: "/admin/upload-watch-html",
