@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { Database, Loader2, Pin, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Database, Loader2, Pin, RefreshCw, Search, Trash2, Copy, Compass } from "lucide-react";
 import AdminLayout from "../components/AdminLayout";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
@@ -41,6 +41,14 @@ export default function AdminProviderMappings() {
     movieId: "",
   });
   const [savingPin, setSavingPin] = useState(false);
+  const [refetchForm, setRefetchForm] = useState({ tmdbId: "", title: "", type: "movie", provider: "" });
+  const [refetchingTitle, setRefetchingTitle] = useState(false);
+
+  // Upstream ID Lookup (MoviBox subjectId/detailPath & Castle movieId)
+  const [lookupForm, setLookupForm] = useState({ q: "", tmdbId: "", type: "movie", provider: "all" });
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookupResult, setLookupResult] = useState(null);
+  const [pinningCand, setPinningCand] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -78,19 +86,40 @@ export default function AdminProviderMappings() {
     setSavingPin(false);
   };
 
-  const revalidate = async (id) => {
+  const refetchRow = async (id) => {
     setBusyId(id);
     try {
-      const r = await fetch(`${backendUrl}/api/provider-mappings/${id}/revalidate`, {
+      const r = await fetch(`${backendUrl}/api/provider-mappings/${id}/refetch`, {
         method: "POST",
         headers: await authHeaders(),
       });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.success) throw new Error(d.message || `Revalidate failed (${r.status})`);
-      toast.success("Revalidated");
+      if (!r.ok || !d.success) throw new Error(d.message || `Refetch failed (${r.status})`);
+      toast.success(d.message || "Refetched completely");
       load();
     } catch (err) { toast.error(err.message); }
     setBusyId("");
+  };
+
+  const refetchByTitle = async (e) => {
+    e.preventDefault();
+    if (!refetchForm.tmdbId.trim() && !refetchForm.title.trim()) {
+      return toast.error("Enter TMDB ID or Title first");
+    }
+    setRefetchingTitle(true);
+    try {
+      const r = await fetch(`${backendUrl}/api/provider-mappings/refetch-title`, {
+        method: "POST",
+        headers: await authHeaders(),
+        body: JSON.stringify(refetchForm),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.success) throw new Error(d.message || `Refetch failed (${r.status})`);
+      toast.success(d.message || "Refetched completely");
+      setRefetchForm({ tmdbId: "", title: "", type: refetchForm.type, provider: refetchForm.provider });
+      load();
+    } catch (err) { toast.error(err.message); }
+    setRefetchingTitle(false);
   };
 
   const remove = async (id) => {
@@ -106,6 +135,76 @@ export default function AdminProviderMappings() {
       load();
     } catch (err) { toast.error(err.message); }
     setBusyId("");
+  };
+
+  const copyText = async (text, label = "Copied") => {
+    try { await navigator.clipboard.writeText(String(text)); toast.success(`${label}: ${text}`); }
+    catch { toast.info(String(text)); }
+  };
+
+  const runLookup = async (e) => {
+    e.preventDefault();
+    if (!lookupForm.q.trim() && !lookupForm.tmdbId.trim()) {
+      return toast.error("Enter a title name or TMDB ID to search");
+    }
+    setLookingUp(true);
+    setLookupResult(null);
+    try {
+      const qs = new URLSearchParams({ type: lookupForm.type, provider: lookupForm.provider });
+      if (lookupForm.q.trim()) qs.set("q", lookupForm.q.trim());
+      if (lookupForm.tmdbId.trim()) qs.set("tmdbId", lookupForm.tmdbId.trim());
+      const r = await fetch(`${backendUrl}/api/provider-mappings/lookup?${qs}`, { headers: await authHeaders() });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.success) throw new Error(d.message || `Lookup failed (${r.status})`);
+      setLookupResult(d);
+    } catch (err) { toast.error(err.message); }
+    setLookingUp(false);
+  };
+
+  const applyCandidateToPin = (candProvider, cand) => {
+    setForm({
+      provider: candProvider,
+      type: cand.type === "tv" ? "tv" : (lookupResult?.type || lookupForm.type),
+      tmdbId: lookupForm.tmdbId.trim() || form.tmdbId || "",
+      matchedTitle: cand.title || lookupResult?.query || "",
+      matchedYear: cand.year ? String(cand.year) : "",
+      subjectId: candProvider === "moviebox" ? (cand.subjectId || "") : "",
+      detailPath: candProvider === "moviebox" ? (cand.detailPath || "") : "",
+      movieId: candProvider === "castle" ? (cand.movieId || "") : "",
+    });
+    toast.info("Filled Pin form below — verify TMDB ID and click Save");
+  };
+
+  const pinCandidateDirect = async (candProvider, cand) => {
+    const tmdb = lookupForm.tmdbId.trim() || form.tmdbId.trim();
+    if (!tmdb) {
+      applyCandidateToPin(candProvider, cand);
+      return toast.warn("Enter the target TMDB ID first, then click Save pinned override");
+    }
+    const key = `${candProvider}:${cand.subjectId || cand.movieId}`;
+    setPinningCand(key);
+    try {
+      const body = {
+        provider: candProvider,
+        type: lookupForm.type,
+        tmdbId: tmdb,
+        matchedTitle: cand.title || lookupResult?.query || "",
+        matchedYear: cand.year || "",
+        ...(candProvider === "moviebox"
+          ? { subjectId: cand.subjectId, detailPath: cand.detailPath }
+          : { movieId: cand.movieId }),
+      };
+      const r = await fetch(`${backendUrl}/api/provider-mappings/pin`, {
+        method: "PUT",
+        headers: await authHeaders(),
+        body: JSON.stringify(body),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.success) throw new Error(d.message || `Pin failed (${r.status})`);
+      toast.success(`Pinned ${candProvider} → TMDB ${tmdb}`);
+      load();
+    } catch (err) { toast.error(err.message); }
+    setPinningCand("");
   };
 
   const prefillPin = (it) => {
@@ -150,6 +249,163 @@ export default function AdminProviderMappings() {
             </div>
           ))}
         </div>
+
+        {/* Find MoviBox subjectId / Castle movieId by TMDB ID or Name */}
+        <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 space-y-3">
+          <div>
+            <p className="font-bold text-sm flex items-center gap-2 text-violet-300">
+              <Compass className="w-4 h-4" /> Find MoviBox subjectId &amp; Castle movieId
+            </p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Search upstream by title or TMDB ID to inspect exact matches, copy IDs, or pin the right match to fix wrong titles.
+            </p>
+          </div>
+          <form onSubmit={runLookup} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+            <input value={lookupForm.q} onChange={(e) => setLookupForm({ ...lookupForm, q: e.target.value })}
+              placeholder="Movie / Series name…" className={Input} />
+            <input value={lookupForm.tmdbId} onChange={(e) => setLookupForm({ ...lookupForm, tmdbId: e.target.value })}
+              placeholder="TMDB ID (for lookup / pin)" className={Input} />
+            <select value={lookupForm.type} onChange={(e) => setLookupForm({ ...lookupForm, type: e.target.value })} className={Input}>
+              <option value="movie">Movie</option>
+              <option value="tv">TV Series</option>
+            </select>
+            <select value={lookupForm.provider} onChange={(e) => setLookupForm({ ...lookupForm, provider: e.target.value })} className={Input}>
+              <option value="all">Both (MoviBox + Castle)</option>
+              <option value="moviebox">MoviBox only</option>
+              <option value="castle">Castle only</option>
+            </select>
+            <button type="submit" disabled={lookingUp}
+              className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 font-bold text-sm disabled:opacity-50">
+              {lookingUp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+              {lookingUp ? "Searching…" : "Find IDs"}
+            </button>
+          </form>
+
+          {lookupResult && (
+            <div className="space-y-3 pt-2 border-t border-violet-500/20">
+              <p className="text-xs text-gray-300">
+                Searched for <span className="font-bold text-white">&ldquo;{lookupResult.query}&rdquo;</span>
+                {lookupResult.tmdbId ? ` (TMDB ${lookupResult.tmdbId}${lookupResult.year ? `, ${lookupResult.year}` : ""})` : ""}
+              </p>
+
+              {(lookupForm.provider === "all" || lookupForm.provider === "moviebox") && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gray-400">
+                    MoviBox matches ({lookupResult.moviebox?.length || 0})
+                    {lookupResult.movieboxError ? <span className="text-red-400 normal-case ml-2">({lookupResult.movieboxError})</span> : null}
+                  </p>
+                  {lookupResult.moviebox?.length ? (
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                      {lookupResult.moviebox.map((c) => {
+                        const k = `moviebox:${c.subjectId}`;
+                        return (
+                          <div key={k} className="rounded-lg border border-gray-800 bg-gray-900/80 p-2.5 flex flex-wrap items-center gap-2">
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-semibold truncate">
+                                {c.title} {c.year ? `(${c.year})` : ""} <span className="text-xs text-gray-400">· {c.type}</span>
+                              </p>
+                              <p className="text-[11px] text-gray-400 break-all">
+                                subjectId: <span className="text-gray-200">{c.subjectId}</span> · detailPath: <span className="text-gray-200">{c.detailPath}</span>
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button type="button" onClick={() => copyText(c.subjectId, "subjectId")}
+                                className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-xs text-gray-300 flex items-center gap-1">
+                                <Copy className="w-3 h-3" /> ID
+                              </button>
+                              <button type="button" onClick={() => applyCandidateToPin("moviebox", c)}
+                                className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-xs text-blue-300">
+                                Fill
+                              </button>
+                              <button type="button" onClick={() => pinCandidateDirect("moviebox", c)} disabled={pinningCand === k}
+                                className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white flex items-center gap-1 disabled:opacity-50">
+                                {pinningCand === k ? <Loader2 className="w-3 h-3 animate-spin" /> : <Pin className="w-3 h-3" />} Pin
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : <p className="text-xs text-gray-500">No MoviBox hits.</p>}
+                </div>
+              )}
+
+              {(lookupForm.provider === "all" || lookupForm.provider === "castle") && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gray-400">
+                    Castle matches ({lookupResult.castle?.length || 0})
+                    {lookupResult.castleError ? <span className="text-red-400 normal-case ml-2">({lookupResult.castleError})</span> : null}
+                  </p>
+                  {lookupResult.castle?.length ? (
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                      {lookupResult.castle.map((c) => {
+                        const k = `castle:${c.movieId}`;
+                        return (
+                          <div key={k} className="rounded-lg border border-gray-800 bg-gray-900/80 p-2.5 flex flex-wrap items-center gap-2">
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-semibold truncate">
+                                {c.title} {c.year ? `(${c.year})` : ""} <span className="text-xs text-gray-400">· {c.type}</span>
+                              </p>
+                              <p className="text-[11px] text-gray-400 break-all">
+                                movieId: <span className="text-gray-200">{c.movieId}</span>
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button type="button" onClick={() => copyText(c.movieId, "movieId")}
+                                className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-xs text-gray-300 flex items-center gap-1">
+                                <Copy className="w-3 h-3" /> ID
+                              </button>
+                              <button type="button" onClick={() => applyCandidateToPin("castle", c)}
+                                className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-xs text-blue-300">
+                                Fill
+                              </button>
+                              <button type="button" onClick={() => pinCandidateDirect("castle", c)} disabled={pinningCand === k}
+                                className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white flex items-center gap-1 disabled:opacity-50">
+                                {pinningCand === k ? <Loader2 className="w-3 h-3 animate-spin" /> : <Pin className="w-3 h-3" />} Pin
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : <p className="text-xs text-gray-500">No Castle hits.</p>}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Full Refetch by TMDB ID / Title (when PreDVD -> HD or new languages are added) */}
+        <form onSubmit={refetchByTitle} className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-3">
+          <div>
+            <p className="font-bold text-sm flex items-center gap-2 text-emerald-300">
+              <RefreshCw className="w-4 h-4" /> Full Refetch (PreDVD → HD / New Languages)
+            </p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Clears all MovieBox &amp; Castle caches for a title and pulls fresh IDs, newly added languages, and HD streams.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+            <input value={refetchForm.tmdbId} onChange={(e) => setRefetchForm({ ...refetchForm, tmdbId: e.target.value })}
+              placeholder="TMDB ID (e.g. 12345)" className={Input} />
+            <input value={refetchForm.title} onChange={(e) => setRefetchForm({ ...refetchForm, title: e.target.value })}
+              placeholder="or Title" className={Input} />
+            <select value={refetchForm.type} onChange={(e) => setRefetchForm({ ...refetchForm, type: e.target.value })} className={Input}>
+              <option value="movie">Movie</option>
+              <option value="tv">TV Series</option>
+            </select>
+            <select value={refetchForm.provider} onChange={(e) => setRefetchForm({ ...refetchForm, provider: e.target.value })} className={Input}>
+              <option value="">Both (MoviBox + Castle)</option>
+              <option value="moviebox">MoviBox only</option>
+              <option value="castle">Castle only</option>
+            </select>
+            <button type="submit" disabled={refetchingTitle}
+              className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold text-sm disabled:opacity-50">
+              {refetchingTitle ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              {refetchingTitle ? "Refetching…" : "Refetch"}
+            </button>
+          </div>
+        </form>
 
         {/* Pin / Override Form */}
         <form onSubmit={pinMapping} className="rounded-xl border border-gray-700 bg-gray-800/40 p-4 space-y-3">
@@ -246,12 +502,17 @@ export default function AdminProviderMappings() {
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button type="button" onClick={() => refetchRow(it._id)} disabled={busyId === it._id}
+                    title="Clear all caches and refetch fresh IDs, languages & HD streams"
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/30 text-emerald-300 text-xs font-bold disabled:opacity-40">
+                    {busyId === it._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                    {busyId === it._id ? "Refetching…" : "Refetch"}
+                  </button>
+                  <button type="button" onClick={() => copyText(it.provider === "moviebox" ? (it.keys?.subjectId || "") : (it.keys?.movieId || ""), it.provider === "moviebox" ? "subjectId" : "movieId")}
+                    title="Copy source ID"
+                    className="p-2 rounded-lg hover:bg-gray-800 text-gray-300"><Copy className="w-4 h-4" /></button>
                   <button type="button" onClick={() => prefillPin(it)} title="Pin / edit IDs"
                     className="p-2 rounded-lg hover:bg-gray-800 text-blue-300"><Pin className="w-4 h-4" /></button>
-                  <button type="button" onClick={() => revalidate(it._id)} disabled={busyId === it._id} title="Revalidate upstream"
-                    className="p-2 rounded-lg hover:bg-gray-800 text-emerald-300 disabled:opacity-40">
-                    {busyId === it._id ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-                  </button>
                   <button type="button" onClick={() => remove(it._id)} disabled={busyId === it._id} title="Delete mapping"
                     className="p-2 rounded-lg hover:bg-gray-800 text-red-400 disabled:opacity-40"><Trash2 className="w-4 h-4" /></button>
                 </div>
