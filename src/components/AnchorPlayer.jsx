@@ -14,7 +14,8 @@ import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Lang
 const PROXY_EXTRAS = (p) =>
   (p.cookie ? "&cookie=" + encodeURIComponent(p.cookie) : "") +
   (p.ref ? "&ref=" + encodeURIComponent(p.ref) : "") +
-  (p.ua ? "&ua=" + encodeURIComponent(p.ua) : "");
+  (p.ua ? "&ua=" + encodeURIComponent(p.ua) : "") +
+  (p.noref ? "&noref=1" : "");
 
 const viaProxy = (p, url) => p.base + "?url=" + encodeURIComponent(url) + PROXY_EXTRAS(p);
 
@@ -300,10 +301,24 @@ export default function AnchorPlayer({
 
           const net = player.getNetworkingEngine();
 
+          /* Jio signs each request, and on the URL a token signs the manifest
+             and nothing after it — the manifest loads and the picture never
+             starts. Added to every request to Jio's CDN BEFORE wrapping in
+             proxy URLs so __hdnea__ stays inside the encoded target URL. */
+          if (source.jioCookie) {
+            const tok = source.jioCookie;
+            net.registerRequestFilter((_type, req) => {
+              req.uris = req.uris.map((u) => {
+                if (!/cdn\.jio\.com/i.test(u) || u.includes("__hdnea__")) return u;
+                return u + (u.includes("?") ? "&" : "?") + "__hdnea__=" + tok;
+              });
+            });
+          }
+
           /* DASH through the proxy needs every request rewritten, not just the
              manifest: there is no line-by-line pass for a .mpd the way there
              is for a playlist. The proxy gives each manifest an absolute
-             BaseURL, so a segment resolves to a real Hotstar address first
+             BaseURL, so a segment resolves to a real address first
              and is wrapped here on its way out. */
           if (source.proxy) {
             const P = source.proxy;
@@ -314,19 +329,6 @@ export default function AnchorPlayer({
                 if (u.startsWith(P.base)) return u;
                 if (!/^https?:/i.test(u)) return u;
                 return viaProxy(P, u);
-              });
-            });
-          }
-
-          /* Jio signs each request, and on the URL a token signs the manifest
-             and nothing after it — the manifest loads and the picture never
-             starts. Added to every request to Jio's CDN instead. */
-          if (source.jioCookie) {
-            const tok = source.jioCookie;
-            net.registerRequestFilter((_type, req) => {
-              req.uris = req.uris.map((u) => {
-                if (!/cdn\.jio\.com/i.test(u) || u.includes("__hdnea__")) return u;
-                return u + (u.includes("?") ? "&" : "?") + "__hdnea__=" + tok;
               });
             });
           }

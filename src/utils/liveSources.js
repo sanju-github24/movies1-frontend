@@ -185,6 +185,49 @@ async function jioSource(id) {
   const rows = Array.isArray(list) ? list : [];
   const ch = rows.find((c) => String(c.channel_id) === String(id));
   if (!ch) throw new Error("That channel is not in the list right now");
+
+  if (ch.license_url || ch.user_agent || /alex4528\.site/i.test(String(ch.channel_url || ""))) {
+    const q = new URLSearchParams({
+      feed: "jtv-resolve",
+      url: ch.channel_url,
+      ...(ch.license_url ? { license: ch.license_url } : {}),
+      ...(ch.user_agent ? { ua: ch.user_agent } : {}),
+    });
+    const r = await fetch(`${WORKER}?${q.toString()}&_=${Date.now()}`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error(`Could not resolve channel (${r.status})`);
+    const info = await r.json();
+    const resolvedUrl = info.url || ch.channel_url;
+    const ua = info.ua || ch.user_agent || "";
+    const cookie = String(info.cookie || ch.cookie || "");
+    const jioCookie = cookie.startsWith("__hdnea__=") ? cookie.slice("__hdnea__=".length) : cookie;
+    const clearKeys = info.clearKeys && Object.keys(info.clearKeys).length ? info.clearKeys : null;
+    const drm = clearKeys
+      ? { clearKeys }
+      : (ch.keyId && ch.key ? { keyId: ch.keyId, key: ch.key } : undefined);
+
+    if (isDash(resolvedUrl)) {
+      return {
+        kind: "dash",
+        url: resolvedUrl,
+        drm,
+        ...(jioCookie ? { jioCookie } : {}),
+        proxy: { base: WORKER, ...(ua ? { ua } : {}), noref: 1 },
+        title: ch.channel_name,
+        poster: ch.channel_logo,
+      };
+    }
+    return {
+      kind: "hls",
+      url: resolvedUrl,
+      proxy: { base: WORKER, ...(ua ? { ua } : {}), ...(cookie ? { cookie } : {}), noref: 1 },
+      title: ch.channel_name,
+      poster: ch.channel_logo,
+    };
+  }
+
   const cookie = String(ch.cookie || "");
   /* Each channel's access token runs out a few hours after the list was
      made, and the list is only as fresh as its source. An expired one is

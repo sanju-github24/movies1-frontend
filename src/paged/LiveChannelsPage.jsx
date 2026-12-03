@@ -252,6 +252,7 @@ function normalizeFeedChannel(ch) {
     keyId: clean(ch.keyId || ch.key_id),
     key: clean(ch.key), cookie: clean(ch.cookie),
     logo: ch.channel_logo || ch.logo || "",
+    group: clean(ch.channel_group || ch.group || ch.category),
   };
 }
 
@@ -650,7 +651,7 @@ const LiveChannelsPage = () => {
     }));
     // The whole JioTV feed, whether it came as the built-in row or a saved ?tab=live one.
     const jio = allChannels.filter((ch) => ch._parsedBundle?._format === "tab_live").map((ch) => ({
-      key: `jio:${ch.id}`, name: ch.name, rawName: ch.name, logo: ch.logo, group: "",
+      key: `jio:${ch.id}`, name: ch.name, rawName: ch.name, logo: ch.logo, group: ch.group || "",
       /* Our worker's channels (numeric ids) play in AnchorHD's player; the
          few that come only from the second feed keep the player page. */
       play: /^\d+$/.test(String(ch.id))
@@ -658,7 +659,7 @@ const LiveChannelsPage = () => {
         : () => playChannel(ch, ch._bundleMeta, ch._parsedBundle),
     }));
     const otherMapped = [...hs, ...jio].map((c) => ({
-      ...c, category: categoryOf(c.rawName, c.group), lang: languageOf(c.rawName), hd: isHD(c.rawName),
+      ...c, category: categoryOf(c.rawName, c.group), lang: languageOf(c.rawName, c.group), hd: isHD(c.rawName),
     }));
     const filteredOther = sp.length
       ? otherMapped.filter((c) => c.category !== "Sports" || (!c.key.startsWith("jio:") && !sp.some((s) => normName(s.name) === normName(c.name))))

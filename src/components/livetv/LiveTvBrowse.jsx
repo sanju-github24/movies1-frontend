@@ -9,7 +9,7 @@ import { CATEGORIES } from "../../utils/channelMeta";
 
    channels: [{ key, name, logo, category, lang, hd, play }] */
 
-const LANGS = ["Kannada", "Hindi", "Tamil", "Telugu", "Malayalam", "English", "Bengali", "Marathi", "Gujarati", "Punjabi", "Odia"];
+const LANGS = ["Kannada", "Hindi", "Tamil", "Telugu", "Malayalam", "English", "Bengali", "Marathi", "Gujarati", "Punjabi", "Odia", "Bhojpuri", "Assamese", "Urdu"];
 const CODE_TO_LANG = { kan: "Kannada", hin: "Hindi", tam: "Tamil", tel: "Telugu", mal: "Malayalam", eng: "English", ben: "Bengali", mar: "Marathi", guj: "Gujarati", pan: "Punjabi" };
 const LANG_KEY = "live_tv_lang";
 

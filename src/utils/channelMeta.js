@@ -36,7 +36,7 @@ const LANGUAGE_RULES = [
 
 const pick = (rules, text) => (rules.find(([, re]) => re.test(text)) || [])[0] || "";
 
-const GROUP_ALIASES = { documentary: "Knowledge", infotainment: "Knowledge", lifestyle: "Knowledge", religious: "Devotional", spiritual: "Devotional", business: "News", music: "Music", movies: "Movies", kids: "Kids", news: "News", sports: "Sports", entertainment: "Entertainment" };
+const GROUP_ALIASES = { documentary: "Knowledge", infotainment: "Knowledge", lifestyle: "Knowledge", educational: "Knowledge", religious: "Devotional", spiritual: "Devotional", business: "News", "business news": "News", music: "Music", movies: "Movies", kids: "Kids", news: "News", sports: "Sports", entertainment: "Entertainment" };
 
 export function categoryOf(name, group = "") {
   const g = GROUP_ALIASES[String(group || "").toLowerCase().trim()];
@@ -45,10 +45,17 @@ export function categoryOf(name, group = "") {
 }
 
 // A name that says its language ("Discovery Kids Hindi") is taken at its word first.
-const SAID = /\b(kannada|tamil|telugu|malayalam|bengali|bangla|marathi|gujarati|punjabi|odia|oriya|english|hindi)\b/i;
+const SAID = /\b(kannada|tamil|telugu|malayalam|bengali|bangla|marathi|gujarati|punjabi|odia|oriya|english|hindi|assamese|bhojpuri|urdu|french)\b/i;
 const SAID_AS = { bangla: "Bengali", oriya: "Odia" };
 
-export function languageOf(name) {
+export function languageOf(name, group = "") {
+  const g = String(group || "");
+  if (g) {
+    const gSaid = (g.match(SAID) || [])[1];
+    if (gSaid) { const w = gSaid.toLowerCase(); return SAID_AS[w] || w[0].toUpperCase() + w.slice(1); }
+    const gRule = pick(LANGUAGE_RULES, g);
+    if (gRule) return gRule;
+  }
   const n = String(name || "");
   const said = (n.match(SAID) || [])[1];
   if (said) { const w = said.toLowerCase(); return SAID_AS[w] || w[0].toUpperCase() + w.slice(1); }
