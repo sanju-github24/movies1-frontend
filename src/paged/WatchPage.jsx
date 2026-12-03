@@ -15,7 +15,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, warmAnchor, signalAnchorProvider } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -1151,7 +1151,9 @@ const WatchHtmlPage = () => {
     if (link) { resolveStreamLink(link); return; }
     if (movieMeta?.tmdb_id) pullTmdbStream(tmdbSearchFor(ep));
   };
-  // On page load, once per title: what pressing play would start + warm MovieBox/Castle DB keys.
+  // On page load, only pre-sign our own uploaded R2 stream links if present.
+  // Third-party/AnchorHD lookups (MovieBox, Castle, etc.) run ONLY when the user clicks Play,
+  // so unpinned / uncached titles are resolved and stored in DB only on actual Play clicks.
   const prefetchedForRef = useRef("");
   useEffect(() => {
     if (loading || !movieMeta) return;
@@ -1160,39 +1162,18 @@ const WatchHtmlPage = () => {
     prefetchedForRef.current = key;
     const t = setTimeout(() => {
       if (numberedEpisodes.length) {
-        // The episode they would resume, else the first.
         const saved = readOne(key);
         const ep = (saved && numberedEpisodes.find((x) => String(x.season || 1) === String(saved.season)
           && String(x.episodeNumberInSeason || x.episode) === String(saved.episode))) || numberedEpisodes[0];
-        if (movieMeta?.tmdb_id && !(ep?.direct_url || ep?.hls_url)) {
-          warmAnchor({
-            tmdbId: movieMeta.tmdb_id,
-            type: "tv",
-            title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
-            year: movieMeta.year || "",
-            season: ep?.season || 1,
-            episode: ep?.episodeNumberInSeason || ep?.episode || 1,
-            backendUrl,
-          });
-        }
-        prefetchRef.current?.(ep);
+        const link = ep?.direct_url || ep?.hls_url;
+        if (link) resolveStreamLink(link);
         return;
       }
       const own = movieMeta.hls_url || movieMeta.video_url;
       if (own) resolveStreamLink(own);
-      else if (movieMeta.tmdb_id) {
-        warmAnchor({
-          tmdbId: movieMeta.tmdb_id,
-          type: movieMeta.content_type === "tv" ? "tv" : "movie",
-          title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
-          year: movieMeta.year || "",
-          backendUrl,
-        });
-        pullTmdbStream(tmdbSearchFor(null));
-      }
     }, 600);   // after the page has painted
     return () => clearTimeout(t);
-  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink, pullTmdbStream, tmdbSearchFor, backendUrl]);
+  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink]);
   const handlePlayActionRef = useRef(null);
 
   /* ── Re-sign an expired stream URL and carry on from the same second.
