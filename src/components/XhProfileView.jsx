@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { LANDSCAPE_GRID, POSTER_GRID } from "../utils/posterGrid";
 import { backendUrl } from "../utils/api";
+import FastPosterImg, { prefetchPosterBatch } from "./FastPoster";
 import XhVideoCard, { formatXhCount } from "./XhVideoCard";
 
 export default function XhProfileView({ profileTarget, onBack, onPlay, onSwitchProfile }) {
@@ -57,6 +58,7 @@ export default function XhProfileView({ profileTarget, onBack, onPlay, onSwitchP
         setPage(nextPage);
         setHasMore(Boolean(data.has_more));
         setItems((prev) => (append ? [...prev, ...(data.items || [])] : data.items || []));
+        prefetchPosterBatch((data.items || []).map((it) => it.thumbnail), 18);
       } catch (err) {
         if (!append) setError(err.message || "Failed to load profile");
       } finally {
@@ -112,17 +114,14 @@ export default function XhProfileView({ profileTarget, onBack, onPlay, onSwitchP
       {/* Profile Header */}
       <div className="rounded-2xl bg-gradient-to-br from-white/[0.07] via-white/[0.04] to-rose-500/[0.06] ring-1 ring-white/10 p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white/[0.06] ring-2 ring-white/15 overflow-hidden flex items-center justify-center shrink-0">
-            {profile?.avatar_url || profileTarget?.avatar ? (
-              <img
-                src={profile?.avatar_url || profileTarget?.avatar}
-                alt={profile?.name || profileTarget?.name || "Profile"}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <User className="w-10 h-10 text-gray-500" />
-            )}
+          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white/[0.06] ring-2 ring-white/15 overflow-hidden relative flex items-center justify-center shrink-0">
+            <FastPosterImg
+              src={profile?.avatar_url || profileTarget?.avatar}
+              alt={profile?.name || profileTarget?.name || "Profile"}
+              priority
+              className="w-full h-full object-cover"
+              fallback={<User className="w-10 h-10 text-gray-500" />}
+            />
           </div>
 
           <div className="flex-1 min-w-0">
@@ -241,11 +240,12 @@ export default function XhProfileView({ profileTarget, onBack, onPlay, onSwitchP
       ) : (
         <>
           <div className={tab === "shorts" ? POSTER_GRID : LANDSCAPE_GRID}>
-            {items.map((item) => (
+            {items.map((item, idx) => (
               <XhVideoCard
                 key={`${item.id}-${item.url}`}
                 item={item}
                 portrait={tab === "shorts"}
+                priority={idx < 12}
                 onPlay={onPlay}
                 onOpenProfile={onSwitchProfile}
               />

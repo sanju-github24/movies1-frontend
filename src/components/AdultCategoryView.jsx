@@ -32,6 +32,7 @@ import { absUrl } from "../utils/seo";
 import XhVideoCard, { formatXhCount } from "./XhVideoCard";
 import XhProfileView from "./XhProfileView";
 import PhExploreView from "./PhExploreView";
+import FastPosterImg, { fastPosterUrl, prefetchPosterBatch } from "./FastPoster";
 
 const WORKER = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
 const ABOVE18_JSON =
@@ -306,6 +307,7 @@ export default function AdultCategoryView() {
         throw new Error("Could not load 18+ feeds right now. Please try again.");
       }
       setItems(merged);
+      prefetchPosterBatch(merged.slice(0, 18).map((it) => it.poster), 18);
     } catch (e) {
       setError(e.message || "Could not load 18+ feeds.");
     } finally {
@@ -316,6 +318,30 @@ export default function AdultCategoryView() {
   useEffect(() => {
     loadFeeds();
   }, [loadFeeds]);
+
+  // Background pre-warm Pornstars, Creators, and Categories so switching tabs is instant
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const warmJson = (url, extractUrls) => {
+        fetch(url, { signal: AbortSignal.timeout(30000) })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d?.ok && extractUrls) prefetchPosterBatch(extractUrls(d), 16);
+          })
+          .catch(() => {});
+      };
+      warmJson(`${backendUrl}/api/xh/profiles?kind=pornstars&page=1`, (d) =>
+        (d.items || []).map((p) => p.avatar_url || p.preview_thumb)
+      );
+      warmJson(`${backendUrl}/api/ph/pornstars?page=1`, (d) =>
+        (d.items || []).map((p) => p.avatar_url)
+      );
+      warmJson(`${backendUrl}/api/xh/categories`, (d) =>
+        (d.categories || []).slice(0, 18).map((c) => c.thumb)
+      );
+    }, 350);
+    return () => clearTimeout(timer);
+  }, []);
 
   // ---------------- xHamster Loaders ----------------
   const fetchXhVideos = useCallback(async (filtersObj, nextPage = 1, append = false) => {
@@ -349,6 +375,7 @@ export default function AdultCategoryView() {
       setXhPage(nextPage);
       setXhHasMore(Boolean(data.has_more));
       setXhItems((prev) => (append ? [...prev, ...(data.items || [])] : data.items || []));
+      prefetchPosterBatch((data.items || []).map((it) => it.thumbnail), 18);
     } catch (err) {
       if (!append) setXhError(err.message || "Failed to load xHamster videos.");
     } finally {
@@ -370,6 +397,7 @@ export default function AdultCategoryView() {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
       setCatGroups(data.groups || []);
+      prefetchPosterBatch((data.categories || []).map((c) => c.thumb), 18);
     } catch (err) {
       setCatError(err.message || "Failed to load categories.");
     } finally {
@@ -400,6 +428,7 @@ export default function AdultCategoryView() {
       setDirPage(nextPage);
       setDirHasMore(Boolean(data.has_more));
       setDirItems((prev) => (append ? [...prev, ...(data.items || [])] : data.items || []));
+      prefetchPosterBatch((data.items || []).map((p) => p.avatar_url || p.preview_thumb), 24);
     } catch (err) {
       if (!append) setDirError(err.message || "Failed to load profiles.");
     } finally {
@@ -891,7 +920,7 @@ export default function AdultCategoryView() {
           ) : (
             <>
               <div className={LANDSCAPE_GRID}>
-                {visible.map((item) => (
+                {visible.map((item, idx) => (
                   <button
                     key={item.id}
                     type="button"
@@ -899,23 +928,17 @@ export default function AdultCategoryView() {
                     className="group text-left focus:outline-none"
                   >
                     <div className={`${POSTER_SHELL} aspect-video relative`}>
-                      {item.poster ? (
-                        <img
-                          src={item.poster}
-                          alt={item.title}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-gray-600">
-                          <Film className="w-7 h-7" />
-                        </div>
-                      )}
+                      <FastPosterImg
+                        src={item.poster}
+                        alt={item.title}
+                        priority={idx < 12}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        fallback={
+                          <div className="w-full h-full flex items-center justify-center text-gray-600">
+                            <Film className="w-7 h-7" />
+                          </div>
+                        }
+                      />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent opacity-80 group-hover:opacity-100 transition-opacity" />
                       {item.kind === "embed" && (
                         <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider backdrop-blur-sm bg-rose-500/90 text-white">
@@ -1189,10 +1212,11 @@ export default function AdultCategoryView() {
           ) : (
             <>
               <div className={LANDSCAPE_GRID}>
-                {xhItems.map((item) => (
+                {xhItems.map((item, idx) => (
                   <XhVideoCard
                     key={`${item.id}-${item.url}`}
                     item={item}
+                    priority={idx < 12}
                     onPlay={openXhItem}
                     onOpenProfile={openProfileTarget}
                   />
@@ -1299,25 +1323,20 @@ export default function AdultCategoryView() {
                     </span>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-                    {group.items.map((cat) => (
+                    {group.items.map((cat, cIdx) => (
                       <button
                         key={`${group.id}-${cat.slug}`}
                         type="button"
                         onClick={() => openCategoryVideos(cat.slug)}
                         className="group relative aspect-video rounded-xl overflow-hidden bg-white/[0.05] ring-1 ring-white/10 hover:ring-rose-500/60 transition-all text-left"
                       >
-                        {cat.thumb && (
-                          <img
-                            src={cat.thumb}
-                            alt={cat.name}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                            onError={(e) => {
-                              e.currentTarget.style.display = "none";
-                            }}
-                          />
-                        )}
+                        <FastPosterImg
+                          src={cat.thumb}
+                          alt={cat.name}
+                          priority={cIdx < 12}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          fallback={null}
+                        />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent" />
                         <span className="absolute bottom-2.5 left-3 right-3 text-xs sm:text-sm font-bold text-white line-clamp-1 group-hover:text-rose-300 transition-colors">
                           {cat.name}
@@ -1479,7 +1498,7 @@ export default function AdultCategoryView() {
             ) : (
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                  {visibleDirProfiles.map((prof) => (
+                  {visibleDirProfiles.map((prof, idx) => (
                     <button
                       key={`${prof.kind}-${prof.url}`}
                       type="button"
@@ -1487,23 +1506,18 @@ export default function AdultCategoryView() {
                       className="group rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] ring-1 ring-white/10 hover:ring-rose-500/50 p-3 text-left transition-all flex flex-col"
                     >
                       <div className="aspect-square w-full rounded-xl overflow-hidden bg-black/40 relative mb-2.5">
-                        {prof.avatar_url || prof.preview_thumb ? (
-                          <img
-                            src={prof.avatar_url || prof.preview_thumb}
-                            alt={prof.name}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                            onError={(e) => {
-                              e.currentTarget.style.display = "none";
-                            }}
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-gray-600">
-                            <User className="w-9 h-9" />
-                          </div>
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                        <FastPosterImg
+                          src={prof.avatar_url || prof.preview_thumb}
+                          alt={prof.name}
+                          priority={idx < 18}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          fallback={
+                            <div className="w-full h-full flex items-center justify-center text-gray-600">
+                              <User className="w-9 h-9" />
+                            </div>
+                          }
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent pointer-events-none" />
                         {prof.country && (
                           <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-black/70 text-white/90 backdrop-blur-sm">
                             {prof.country}
@@ -1683,7 +1697,7 @@ export default function AdultCategoryView() {
                         >
                           {playing.meta.uploader.avatar ? (
                             <img
-                              src={playing.meta.uploader.avatar}
+                              src={fastPosterUrl(playing.meta.uploader.avatar)}
                               alt=""
                               referrerPolicy="no-referrer"
                               className="w-4 h-4 rounded-full object-cover"

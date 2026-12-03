@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { LANDSCAPE_GRID } from "../utils/posterGrid";
 import { backendUrl } from "../utils/api";
+import FastPosterImg, { prefetchPosterBatch } from "./FastPoster";
 import XhVideoCard, { formatXhCount } from "./XhVideoCard";
 
 const SUB_TABS = [
@@ -101,6 +102,7 @@ export default function PhExploreView({ onPlay, externalAction }) {
         setVidPage(page);
         setVidHasMore(Boolean(data.has_more));
         setVideos((prev) => (append ? [...prev, ...(data.items || [])] : data.items || []));
+        prefetchPosterBatch((data.items || []).map((it) => it.thumbnail), 18);
       } catch (err) {
         if (!append) setVidError(err.message || "Failed to load Pornhub videos");
       } finally {
@@ -165,6 +167,7 @@ export default function PhExploreView({ onPlay, externalAction }) {
       setPsPage(page);
       setPsHasMore(Boolean(data.has_more));
       setPornstars((prev) => (append ? [...prev, ...(data.items || [])] : data.items || []));
+      prefetchPosterBatch((data.items || []).map((it) => it.avatar_url), 24);
     } catch (err) {
       if (!append) setPsError(err.message || "Failed to load pornstars");
     } finally {
@@ -199,6 +202,7 @@ export default function PhExploreView({ onPlay, externalAction }) {
       setProfPage(page);
       setProfHasMore(Boolean(data.has_more));
       setProfileVideos((prev) => (append ? [...prev, ...(data.items || [])] : data.items || []));
+      prefetchPosterBatch((data.items || []).map((it) => it.thumbnail), 18);
     } catch (err) {
       if (!append) setProfError(err.message || "Failed to load profile");
     } finally {
@@ -331,17 +335,14 @@ export default function PhExploreView({ onPlay, externalAction }) {
           </button>
 
           <div className="rounded-2xl bg-gradient-to-br from-white/[0.07] via-white/[0.04] to-amber-500/[0.06] ring-1 ring-white/10 p-5 flex items-center gap-4">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white/[0.06] ring-1 ring-white/15 overflow-hidden flex items-center justify-center shrink-0">
-              {activeProfile.avatar_url ? (
-                <img
-                  src={activeProfile.avatar_url}
-                  alt={activeProfile.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <User className="w-8 h-8 text-gray-500" />
-              )}
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white/[0.06] ring-1 ring-white/15 overflow-hidden relative flex items-center justify-center shrink-0">
+              <FastPosterImg
+                src={activeProfile.avatar_url}
+                alt={activeProfile.name}
+                priority
+                className="w-full h-full object-cover"
+                fallback={<User className="w-8 h-8 text-gray-500" />}
+              />
             </div>
             <div>
               <h2 className="text-xl sm:text-2xl font-black text-white">{activeProfile.name || activeProfile.slug}</h2>
@@ -376,10 +377,11 @@ export default function PhExploreView({ onPlay, externalAction }) {
           ) : (
             <>
               <div className={LANDSCAPE_GRID}>
-                {profileVideos.map((item) => (
+                {profileVideos.map((item, idx) => (
                   <XhVideoCard
                     key={`${item.id}-${item.url}`}
                     item={item}
+                    priority={idx < 12}
                     onPlay={onPlay}
                     onOpenProfile={handleOpenUploader}
                   />
@@ -551,10 +553,11 @@ export default function PhExploreView({ onPlay, externalAction }) {
           ) : (
             <>
               <div className={LANDSCAPE_GRID}>
-                {videos.map((item) => (
+                {videos.map((item, idx) => (
                   <XhVideoCard
                     key={`${item.id}-${item.url}`}
                     item={item}
+                    priority={idx < 12}
                     onPlay={onPlay}
                     onOpenProfile={handleOpenUploader}
                   />
@@ -667,19 +670,21 @@ export default function PhExploreView({ onPlay, externalAction }) {
           ) : (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-                {studios.map((st) => (
+                {studios.map((st, idx) => (
                   <button
                     key={st.slug}
                     type="button"
                     onClick={() => handleOpenUploader({ ...st, kind: "studio" })}
                     className="group rounded-xl bg-white/[0.05] hover:bg-amber-500/15 ring-1 ring-white/10 hover:ring-amber-500/50 p-3.5 text-left transition-all flex items-center gap-3"
                   >
-                    <div className="w-10 h-10 rounded-lg bg-black/40 ring-1 ring-white/10 overflow-hidden flex items-center justify-center shrink-0">
-                      {st.avatar_url ? (
-                        <img src={st.avatar_url} alt={st.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                      ) : (
-                        <Building2 className="w-5 h-5 text-amber-400/80" />
-                      )}
+                    <div className="w-10 h-10 rounded-lg bg-black/40 ring-1 ring-white/10 overflow-hidden relative flex items-center justify-center shrink-0">
+                      <FastPosterImg
+                        src={st.avatar_url}
+                        alt={st.name}
+                        priority={idx < 12}
+                        className="w-full h-full object-cover"
+                        fallback={<Building2 className="w-5 h-5 text-amber-400/80" />}
+                      />
                     </div>
                     <div className="min-w-0">
                       <p className="text-xs sm:text-sm font-bold text-white group-hover:text-amber-300 truncate">{st.name}</p>
@@ -744,7 +749,7 @@ export default function PhExploreView({ onPlay, externalAction }) {
           ) : (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                {pornstars.map((ps) => (
+                {pornstars.map((ps, idx) => (
                   <button
                     key={ps.slug}
                     type="button"
@@ -752,23 +757,18 @@ export default function PhExploreView({ onPlay, externalAction }) {
                     className="group rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] ring-1 ring-white/10 hover:ring-amber-500/50 p-3 text-left transition-all flex flex-col"
                   >
                     <div className="aspect-square w-full rounded-xl overflow-hidden bg-black/40 relative mb-2.5">
-                      {ps.avatar_url ? (
-                        <img
-                          src={ps.avatar_url}
-                          alt={ps.name}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-gray-600">
-                          <User className="w-9 h-9" />
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                      <FastPosterImg
+                        src={ps.avatar_url}
+                        alt={ps.name}
+                        priority={idx < 18}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        fallback={
+                          <div className="w-full h-full flex items-center justify-center text-gray-600">
+                            <User className="w-9 h-9" />
+                          </div>
+                        }
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent pointer-events-none" />
                     </div>
                     <div className="flex items-center gap-1.5 min-w-0">
                       <p className="text-sm font-bold text-white truncate group-hover:text-amber-300">{ps.name}</p>

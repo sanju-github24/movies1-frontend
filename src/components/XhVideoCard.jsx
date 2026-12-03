@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Eye, Film, Play, Sparkles, User } from "lucide-react";
 import { POSTER_SHELL } from "../utils/posterGrid";
+import FastPosterImg, { fastPosterUrl } from "./FastPoster";
 
 export function formatXhDuration(sec) {
   const s = Number(sec);
@@ -25,7 +26,7 @@ export function formatXhCount(val) {
   return String(Math.round(n));
 }
 
-export default function XhVideoCard({ item, onPlay, onOpenProfile, portrait = false }) {
+export default function XhVideoCard({ item, onPlay, onOpenProfile, portrait = false, priority = false }) {
   const [hovered, setHovered] = useState(false);
   const durationLabel = formatXhDuration(item.duration);
   const viewsLabel = formatXhCount(item.views);
@@ -43,23 +44,17 @@ export default function XhVideoCard({ item, onPlay, onOpenProfile, portrait = fa
         className="text-left focus:outline-none w-full"
       >
         <div className={`${POSTER_SHELL} ${isPortrait ? "aspect-[9/14]" : "aspect-video"} relative`}>
-          {item.thumbnail ? (
-            <img
-              src={item.thumbnail}
-              alt={item.title}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-              onError={(e) => {
-                e.currentTarget.style.display = "none";
-              }}
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center text-gray-600">
-              <Film className="w-7 h-7" />
-            </div>
-          )}
+          <FastPosterImg
+            src={item.thumbnail}
+            alt={item.title}
+            priority={priority}
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+            fallback={
+              <div className="w-full h-full flex items-center justify-center text-gray-600">
+                <Film className="w-7 h-7" />
+              </div>
+            }
+          />
 
           {hovered && item.preview_video && (
             <video
@@ -137,8 +132,10 @@ export default function XhVideoCard({ item, onPlay, onOpenProfile, portrait = fa
         >
           {item.uploader.avatar ? (
             <img
-              src={item.uploader.avatar}
+              src={fastPosterUrl(item.uploader.avatar)}
               alt=""
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-4 h-4 rounded-full object-cover ring-1 ring-white/15 shrink-0"
               onError={(e) => {

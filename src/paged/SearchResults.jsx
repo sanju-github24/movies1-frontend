@@ -675,7 +675,7 @@ const SearchResults = () => {
                 title: movieTitle,
                 slug: tmdbSlug,
                 poster: t.poster_url || `https://image.tmdb.org/t/p/w500${t.poster_path}`,
-                cover_poster: t.cover_poster_url || `https://image.tmdb.org/t/p/original${t.backdrop_path || t.poster_path}`,
+                cover_poster: t.cover_poster_url || `https://image.tmdb.org/t/p/w780${t.backdrop_path || t.poster_path}`,
                 description: t.description || t.overview,
                 year: t.year || t.release_date?.split("-")[0] || t.first_air_date?.split("-")[0],
                 imdb_rating: t.imdb_rating || t.vote_average?.toFixed(1),
