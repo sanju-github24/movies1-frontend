@@ -262,6 +262,24 @@ export default function AnchorPlayer({
           await player.attach(v);
           engine.current = { kind: "dash", inst: player };
 
+          const clearKeys = (() => {
+            if (!source.drm) return null;
+            const out = {};
+            if (source.drm.clearKeys && typeof source.drm.clearKeys === "object") {
+              for (const [k, v] of Object.entries(source.drm.clearKeys)) {
+                const nk = String(k).replace(/-/g, "").toLowerCase().trim();
+                const nv = String(v).replace(/-/g, "").toLowerCase().trim();
+                if (nk && nv) out[nk] = nv;
+              }
+            }
+            if (source.drm.keyId && source.drm.key) {
+              const nk = String(source.drm.keyId).replace(/-/g, "").toLowerCase().trim();
+              const nv = String(source.drm.key).replace(/-/g, "").toLowerCase().trim();
+              if (nk && nv) out[nk] = nv;
+            }
+            return Object.keys(out).length ? out : null;
+          })();
+
           player.configure({
             streaming: {
               bufferingGoal: 12, rebufferingGoal: 3, bufferBehind: 60,
@@ -277,16 +295,7 @@ export default function AnchorPlayer({
               defaultPresentationDelay: 6,
               dash: { ignoreSuggestedPresentationDelay: true },
             },
-            ...(source.drm
-              ? {
-                  drm: {
-                    clearKeys: {
-                      [String(source.drm.keyId).replace(/-/g, "").toLowerCase().trim()]:
-                        String(source.drm.key).replace(/-/g, "").toLowerCase().trim(),
-                    },
-                  },
-                }
-              : {}),
+            ...(clearKeys ? { drm: { clearKeys } } : {}),
           });
 
           const net = player.getNetworkingEngine();

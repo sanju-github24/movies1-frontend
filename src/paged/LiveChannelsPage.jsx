@@ -240,6 +240,8 @@ function extractBaseUrl(bundleUrl) {
 // ─── Live feed fetchers ───────────────────────────────────────────────────────
 const OLD_JSON = "https://binge-giotv.pages.dev/data/id.json";
 const NEW_JSON = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
+const ALLROUNDER_SPORTS =
+  "https://raw.githubusercontent.com/dilzyking/allrounder2.0/refs/heads/main/api/sports.json";
 
 function normalizeFeedChannel(ch) {
   const clean = (v) => v == null || String(v).toLowerCase() === "null" ? "" : String(v);
@@ -570,6 +572,29 @@ const LiveChannelsPage = () => {
      Hotstar's channels play through the player's own Hotstar tab by id — the
      same link the Bigg Boss card uses — and JioTV's as they always have. Each
      is given a category and a language from its name (utils/channelMeta). */
+  // Sports channels fetched freshly from allrounder2.0/api/sports.json (via worker with raw fallback).
+  const [sports, setSports] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const ts = Date.now();
+      for (const u of [`${NEW_JSON}?feed=sports&_=${ts}`, `${ALLROUNDER_SPORTS}?_=${ts}`]) {
+        try {
+          const r = await fetch(u, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+          if (!r.ok) continue;
+          const b = await r.json();
+          const list = Array.isArray(b) ? b : b?.channels;
+          if (Array.isArray(list) && list.length) {
+            if (alive) setSports(list);
+            return;
+          }
+        } catch {
+          // Try fallback source.
+        }
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
   const [hotstar, setHotstar] = useState([]);
   useEffect(() => {
     fetch(`${NEW_JSON}?feed=hotstar`)
@@ -595,6 +620,30 @@ const LiveChannelsPage = () => {
 
 
   const liveTv = useMemo(() => {
+    const normName = (s) => String(s || "").toLowerCase().replace(/\bsports\s+ten\b/g, "sports").replace(/\s+/g, " ").trim();
+    const logoByName = new Map();
+    for (const c of hotstar) {
+      if (c?.name && c?.logo) logoByName.set(normName(displayName(c.name)), c.logo);
+    }
+    for (const ch of allChannels) {
+      if (ch?.name && ch?.logo) logoByName.set(normName(ch.name), ch.logo);
+    }
+
+    const sp = sports
+      .filter((c) => (c?.channel_id || c?.id) && (c?.channel_url || c?.stream_url || c?.url))
+      .map((c) => {
+        const cid = String(c.channel_id || c.id);
+        const cname = String(c.channel_name || c.name || "Sports").trim();
+        const logo = c.channel_logo || c.logo || logoByName.get(normName(cname)) || "";
+        return {
+          key: `sp:${cid}`, name: cname, rawName: cname, logo, group: "Sports",
+          category: "Sports", lang: languageOf(cname), hd: isHD(cname),
+          /* Each play resolves ?tab=sports&id=... fresh so __hdnea__ tokens
+             and ClearKey keys never go stale between page load and click. */
+          play: () => watch(cname, `${PLAYER}?tab=sports&id=${encodeURIComponent(cid)}`, logo),
+        };
+      });
+
     const hs = hotstar.filter((c) => c?.id && c?.url).map((c) => ({
       key: `hs:${c.id}`, name: displayName(c.name), rawName: c.name, logo: c.logo, group: c.group,
       play: () => watch(displayName(c.name), `${PLAYER}?tab=bb&id=${encodeURIComponent(c.id)}`, c.logo),
@@ -608,9 +657,13 @@ const LiveChannelsPage = () => {
         ? () => watch(ch.name, `${PLAYER}?tab=live&id=${encodeURIComponent(ch.id)}`, ch.logo)
         : () => playChannel(ch, ch._bundleMeta, ch._parsedBundle),
     }));
-    const mapped = [...hs, ...jio].map((c) => ({
+    const otherMapped = [...hs, ...jio].map((c) => ({
       ...c, category: categoryOf(c.rawName, c.group), lang: languageOf(c.rawName), hd: isHD(c.rawName),
     }));
+    const filteredOther = sp.length
+      ? otherMapped.filter((c) => c.category !== "Sports" || (!c.key.startsWith("jio:") && !sp.some((s) => normName(s.name) === normName(c.name))))
+      : otherMapped;
+    const mapped = [...sp, ...filteredOther];
     // The open IPTV channels: each plays its own HLS link(s) through our CORS
     // proxy, in the same live player. Its category comes from the feed.
     const proxied = (u) => `${backendUrl}/api/hls-proxy?url=${encodeURIComponent(u)}`;
@@ -623,11 +676,10 @@ const LiveChannelsPage = () => {
         play: () => setViewer({ title: c.name, sources, poster: c.logo }),
       };
     });
-    // Our curated channels first, then the IPTV feed; drop an IPTV channel we
-    // already list by name so it does not appear twice.
-    const have = new Set(mapped.map((c) => c.name.toLowerCase()));
-    return [...mapped, ...ipt.filter((c) => !have.has(c.name.toLowerCase()))];
-  }, [hotstar, allChannels, playChannel, watch, iptv]);
+    // Fresh Sports + curated channels first, then IPTV; drop duplicates by normalized name.
+    const have = new Set(mapped.map((c) => normName(c.name)));
+    return [...mapped, ...ipt.filter((c) => !have.has(normName(c.name)))];
+  }, [sports, hotstar, allChannels, playChannel, watch, iptv]);
   const playTile = useCallback((c) => { setActiveKey(c.key); c.play(); }, []);
 
   // ── Loading ─────────────────────────────────────────────────────────────────

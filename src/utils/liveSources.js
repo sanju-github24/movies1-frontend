@@ -17,6 +17,8 @@
 import { langCode, baseId, langName } from "./langs";
 
 const WORKER = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
+const ALLROUNDER_SPORTS_URL =
+  "https://raw.githubusercontent.com/dilzyking/allrounder2.0/refs/heads/main/api/sports.json";
 
 /* The live relay on the Delhi VPS (m3u8-player/live-relay). SonyLiv and
    Hotstar refuse every datacenter, that one included, so it borrows Indian
@@ -202,6 +204,86 @@ async function jioSource(id) {
   };
 }
 
+/* ── Allrounder 2.0 Sports Channels ─────────────────────────────────────── */
+
+function parseClearKeys(rawKey, rawKeyId) {
+  const out = {};
+  const entries = Array.isArray(rawKey) ? rawKey : [rawKey];
+  for (const entry of entries) {
+    if (entry == null) continue;
+    const text = String(entry).trim();
+    if (!text || /^(null|undefined)$/i.test(text)) continue;
+    if (text.includes(":")) {
+      const [kid = "", key = ""] = text.split(":");
+      const nk = kid.replace(/-/g, "").toLowerCase().trim();
+      const nv = key.replace(/-/g, "").toLowerCase().trim();
+      if (nk && nv) out[nk] = nv;
+    } else if (rawKeyId) {
+      const nk = String(rawKeyId).replace(/-/g, "").toLowerCase().trim();
+      const nv = text.replace(/-/g, "").toLowerCase().trim();
+      if (nk && nv) out[nk] = nv;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+async function fetchFreshSportsFeed() {
+  const ts = Date.now();
+  const urls = [`${WORKER}?feed=sports&_=${ts}`, `${ALLROUNDER_SPORTS_URL}?_=${ts}`];
+  let lastErr = null;
+  for (const u of urls) {
+    try {
+      const res = await fetch(u, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+      if (!res.ok) { lastErr = new Error(`sports feed ${res.status}`); continue; }
+      const body = await res.json();
+      const rows = Array.isArray(body) ? body : body?.channels;
+      if (Array.isArray(rows) && rows.length) return rows;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error("Unable to fetch sports channel feed");
+}
+
+async function sportsSource(id) {
+  const rows = await fetchFreshSportsFeed();
+  const ch = rows.find((c) => String(c.channel_id ?? c.id) === String(id));
+  if (!ch) throw new Error("That sports channel is not in the feed right now");
+
+  const url = String(ch.channel_url || ch.stream_url || ch.url || "").trim();
+  if (!url) throw new Error("No stream URL available for this channel");
+
+  const cookie = String(ch.cookie || "").trim();
+  const exp = Number(ch.expire_time || ch.cookie_expire || (cookie.match(/exp=(\d{10})/) || [])[1] || 0);
+  if (ch.token_expired === true || (exp && exp * 1000 < Date.now())) {
+    throw new Error("This channel is temporarily unavailable — its stream link has expired and hasn't been renewed yet.");
+  }
+
+  const clearKeys = (ch.clearKeys && Object.keys(ch.clearKeys).length ? ch.clearKeys : null)
+    || parseClearKeys(ch.key, ch.keyId || ch.key_id);
+  const title = ch.channel_name || ch.name || "Sports";
+  const poster = ch.channel_logo || ch.logo || "";
+  const jioCookie = cookie.startsWith("__hdnea__=") ? cookie.slice("__hdnea__=".length) : cookie;
+
+  if (isDash(url)) {
+    return {
+      kind: "dash",
+      url,
+      ...(clearKeys ? { drm: { clearKeys } } : {}),
+      ...(jioCookie ? { jioCookie } : {}),
+      title,
+      poster,
+    };
+  }
+  return {
+    kind: "hls",
+    url,
+    ...(cookie ? { proxy: { base: WORKER, cookie } } : {}),
+    title,
+    poster,
+  };
+}
+
 /* ── the one entry point ────────────────────────────────────────────────── */
 
 /* `item` is what the page already has in hand — a fixture carries its URL, a
@@ -343,6 +425,8 @@ export async function resolveSource({ tabKey, id, srv, item }) {
       return hotstarSource(id || item?.id);
     case "live":
       return jioSource(id || item?.id);
+    case "sports":
+      return sportsSource(id || item?.id);
     default:
       throw new Error(`Nothing plays from "${tabKey}" here`);
   }
