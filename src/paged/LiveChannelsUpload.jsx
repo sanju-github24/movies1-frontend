@@ -61,8 +61,9 @@ const PLAYER_TABS = [
   { key: "sony",   label: "SonyLiv",        hint: "Live cricket, football and more from SonyLiv" },
   { key: "fc",     label: "FanCode",        hint: "FanCode's live fixtures" },
   { key: "willow", label: "Willow Cricket", hint: "Cricket schedule — live fixtures play directly when a stream is available" },
-  { key: "prime",  label: "Prime Video",    hint: "Amazon Prime Video live sports & events" },
-  { key: "live",   label: "Live TV",        hint: "The JioTV channel list" },
+  { key: "prime",   label: "Prime Video",    hint: "Amazon Prime Video live sports & events" },
+  { key: "cricket", label: "Cricket Live",   hint: "AllrounderLive cricket fixtures with multi-server DASH/HLS streams" },
+  { key: "live",    label: "Live TV",        hint: "The JioTV channel list" },
   { key: "bb",     label: "Hotstar",        hint: "Bigg Boss, Star Sports and the Star/Colors channels" },
 ];
 

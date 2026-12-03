@@ -89,24 +89,38 @@ function isDirectHost(url) {
 /* A fixture from the feeds already carries its URL. It is HLS, and it goes
    through the proxy because neither CDN sends CORS headers and both refuse
    hosted addresses outside India. */
-function fixtureSource(tabKey, item) {
+function fixtureSource(tabKey, item, srv) {
   if (!item?.url) throw new Error("This one has not started — nothing to play yet");
   if (tabKey === "fc") {
     return { kind: "hls", url: item.url,
              proxy: { base: PROXY, ref: "https://fancode.com/", ua: item.ua || "" } };
   }
-  if (tabKey === "willow" || tabKey === "prime") {
-    /* Prefer direct CORS-enabled CDN (ss-ott.bia-cf.live.pv-cdn.net / dash-ott.bia-cf.live.pv-cdn.net).
-       If an item has servers, pick the direct Cloudfront server first. */
-    let url = item.url;
-    if (item.servers && item.servers.length) {
+  if (tabKey === "willow" || tabKey === "prime" || tabKey === "cricket") {
+    /* Prefer an explicitly chosen server (cricket feed), otherwise prefer direct
+       CORS-enabled CDN (bia-cf.live.pv-cdn.net). */
+    const picked = (tabKey === "cricket" && srv != null && item.servers?.[Number(srv)])
+      ? item.servers[Number(srv)]
+      : null;
+    let url = picked?.url || item.url;
+    let keyId = picked ? picked.keyId : item.keyId;
+    let key = picked ? picked.key : item.key;
+    let type = picked ? picked.type : item.type;
+
+    if (!picked && item.servers && item.servers.length) {
       const direct = item.servers.find((s) => isDirectHost(s.url));
-      if (direct) url = direct.url;
+      if (direct) {
+        url = direct.url;
+        if (direct.keyId && direct.key) {
+          keyId = direct.keyId;
+          key = direct.key;
+        }
+        if (direct.type) type = direct.type;
+      }
     }
-    const drm = (item.keyId && item.key)
+    const drm = (keyId && key)
       ? {
-          keyId: String(item.keyId).replace(/-/g, "").toLowerCase().trim(),
-          key: String(item.key).replace(/-/g, "").toLowerCase().trim(),
+          keyId: String(keyId).replace(/-/g, "").toLowerCase().trim(),
+          key: String(key).replace(/-/g, "").toLowerCase().trim(),
         }
       : undefined;
 
@@ -115,8 +129,9 @@ function fixtureSource(tabKey, item) {
        headers natively and need no proxy. The Mumbai Vercel proxy refuses them
        with 403 "Host not allowed". If not direct, fall back to the Cloudflare
        worker proxy rather than Vercel. */
+    const kind = type === "dash" || isDash(url) ? "dash" : "hls";
     return {
-      kind: isDash(url) ? "dash" : "hls",
+      kind,
       url,
       drm,
       ...(direct ? {} : { proxy: { base: WORKER } }),
@@ -196,10 +211,11 @@ async function jioSource(id) {
    looked up in its feed first, so a link and a card in hand end up the same. */
 async function liveFixtures(tabKey) {
   let q;
-  if (tabKey === "fc")          q = "?feed=fancode";
-  else if (tabKey === "willow") q = "?feed=willow";
-  else if (tabKey === "prime")  q = "?feed=prime";
-  else                          q = "?feed=sonyliv";
+  if (tabKey === "fc")           q = "?feed=fancode";
+  else if (tabKey === "willow")  q = "?feed=willow";
+  else if (tabKey === "prime")   q = "?feed=prime";
+  else if (tabKey === "cricket") q = "?feed=cricket";
+  else                           q = "?feed=sonyliv";
   const body = await feed(q);
   return Array.isArray(body) ? body : (body.live || []);
 }
@@ -256,7 +272,8 @@ export function parseSourceLink(link) {
     const u = new URL(link);
     const tabKey = u.searchParams.get("tab");
     const id = u.searchParams.get("id");
-    return tabKey ? { tabKey, id } : null;
+    const srv = u.searchParams.get("srv");
+    return tabKey ? { tabKey, id, ...(srv !== null ? { srv } : {}) } : null;
   } catch { return null; }
 }
 
@@ -297,18 +314,19 @@ export async function resolveChannelSource(ch, bundleMeta) {
   };
 }
 
-export async function resolveSource({ tabKey, id, item }) {
+export async function resolveSource({ tabKey, id, srv, item }) {
   warmProxy();
   switch (tabKey) {
     case "sony":
     case "fc":
     case "willow":
-    case "prime": {
-      /* Willow and Prime fixtures now carry real stream URLs when the match is live.
+    case "prime":
+    case "cricket": {
+      /* Willow, Prime, and Cricket fixtures carry real stream URLs when live.
          Upcoming ones have no URL; the proxy will still be warmed up. */
       let fx = item?.url ? item : await findFixture(tabKey, id);
       /* Language siblings only apply to Sony/FanCode feeds. */
-      if (tabKey !== "willow" && tabKey !== "prime") {
+      if (tabKey !== "willow" && tabKey !== "prime" && tabKey !== "cricket") {
         const languages = await siblingLanguages(tabKey, fx.id).catch(() => []);
         /* Opened on a commentary that is dead at the source (a card for the
            Tamil feed): start on one that plays instead of retrying a 400. */
@@ -316,10 +334,10 @@ export async function resolveSource({ tabKey, id, item }) {
           const pick = languages.find((l) => l.code === "ENG") || languages[0];
           fx = await findFixture(tabKey, pick.id).catch(() => fx);
         }
-        const src = fixtureSource(tabKey, fx);
+        const src = fixtureSource(tabKey, fx, srv);
         return languages.length > 1 ? { ...src, lang: langCode(fx.id), languages } : src;
       }
-      return fixtureSource(tabKey, fx);
+      return fixtureSource(tabKey, fx, srv);
     }
     case "bb":
       return hotstarSource(id || item?.id);

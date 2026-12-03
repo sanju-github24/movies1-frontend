@@ -142,8 +142,16 @@ const LiveTabsSection = ({ rows, heading }) => {
   }, [given]);
 
   /* Rows come from the caller when it has them, and are fetched here when it
-     does not. */
-  const source = given ? rows : fetched;
+     does not. Always include the built-in Cricket Live feed unless the caller
+     passed explicit rows or an admin bundle already configures it. */
+  const source = useMemo(() => {
+    const base = given ? rows : fetched;
+    if (given || base === null) return base;
+    const hasCricket = base.some((r) => parseTabUrl(r?.bundle_url)?.key === "cricket");
+    return hasCricket
+      ? base
+      : [...base, { id: "builtin-cricket", bundle_url: "https://m3u8-player-orcin.vercel.app/?tab=cricket", title: "Cricket Live" }];
+  }, [given, rows, fetched]);
 
   const tabRows = useMemo(
     () =>
@@ -194,15 +202,26 @@ const LiveTabsSection = ({ rows, heading }) => {
          stream per publisher, kept whichever language was listed first and
          dropped the rest. Collapsed first instead, keeping the viewer's own
          language where the match has it; the player offers the others. */
-      // The Willow/Prime worker returns live fixtures even before a stream is available.
+      // The Willow/Prime/Cricket worker returns live fixtures only when a stream is available.
       // A match page URL is not a media stream.
-      const playableLive = (p.key === "willow" || p.key === "prime")
+      const playableLive = (p.key === "willow" || p.key === "prime" || p.key === "cricket")
         ? (f.live || []).filter((m) => typeof m.url === "string" && /^https?:\/\//i.test(m.url.trim()))
         : (f.live || []);
       oneperMatch(playableLive).forEach((m) => {
         const k = fixtureKey(m);
         const at = liveBy.get(k) || { item: m, poster: posterFor(m, r.thumbnail), sources: [] };
-        if (!at.sources.some((x) => x.key === p.key)) {
+        if (p.key === "cricket" && Array.isArray(m.servers) && m.servers.length > 0) {
+          m.servers.forEach((srv, si) => {
+            const sk = `${p.key}-${si}`;
+            if (!at.sources.some((x) => x.key === sk)) {
+              at.sources.push({
+                key: sk,
+                label: srv.name || `${p.def.label} ${si + 1}`,
+                src: `${tabItemUrl(p.base, p.key, m.id, true)}&srv=${si}`,
+              });
+            }
+          });
+        } else if (!at.sources.some((x) => x.key === p.key)) {
           at.sources.push({ key: p.key, label: p.def.label, src: tabItemUrl(p.base, p.key, m.id, true) });
         }
         liveBy.set(k, at);
@@ -288,7 +307,7 @@ const LiveTabsSection = ({ rows, heading }) => {
             {shownSoon.map((e, i) => (
               <Card key={`u-${e.item.id || i}`} item={e.item} live={false}
                 href={null} fallbackPoster={e.poster} badge={e.label}
-                allowExternal={e.key !== "willow" && e.key !== "prime"} />
+                allowExternal={e.key !== "willow" && e.key !== "prime" && e.key !== "cricket"} />
             ))}
           </div>
 

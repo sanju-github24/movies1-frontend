@@ -19,8 +19,9 @@ export const TAB_DEFS = {
   sony:   { key: "sony",   label: "SonyLiv",       feed: `${WORKER}?feed=sonyliv` },
   fc:     { key: "fc",     label: "FanCode",       feed: `${WORKER}?feed=fancode` },
   willow: { key: "willow", label: "Willow Cricket", feed: `${WORKER}?feed=willow` },
-  prime:  { key: "prime",  label: "Prime Video",   feed: `${WORKER}?feed=prime` },
-  live:   { key: "live",   label: "Live TV",       feed: WORKER },
+  prime:   { key: "prime",   label: "Prime Video",    feed: `${WORKER}?feed=prime` },
+  cricket: { key: "cricket", label: "Cricket Live",   feed: `${WORKER}?feed=cricket` },
+  live:    { key: "live",    label: "Live TV",        feed: WORKER },
   bb:     { key: "bb",     label: "Hotstar",       feed: `${WORKER}?feed=hotstar` },
 };
 
@@ -96,7 +97,7 @@ export async function fetchTabFeed(key) {
     return { live: mapped, upcoming: [] };
   }
 
-  // Default feeds (fancode, sonyliv, willow, prime)
+  // Default feeds (fancode, sonyliv, willow, prime, cricket)
   if (Array.isArray(body)) return { live: body, upcoming: [] };
   return { live: body.live || [], upcoming: body.upcoming || [] };
 }
@@ -158,7 +159,7 @@ export function splitTeams(name) {
    A failing feed is not allowed to take the other down with it: one source
    being unreachable should cost that source's fixtures, nothing more. */
 export async function fetchHeroFixtures({ upcomingPerSource = 2 } = {}) {
-  const keys = ["fc", "sony"];
+  const keys = ["cricket", "fc", "sony"];
   const settled = await Promise.allSettled(keys.map((k) => fetchTabFeed(k)));
 
   const live = [];
