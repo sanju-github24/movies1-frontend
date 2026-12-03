@@ -42,6 +42,15 @@ export default function CategoriesPage() {
       <div className="max-w-[1800px] mx-auto">
         <h1 className="text-2xl sm:text-4xl font-black tracking-tight mb-6 sm:mb-10">Categories</h1>
 
+        <Row title={ADULT_CATEGORY.name}>
+          <Link to={`/category/${encodeURIComponent(ADULT_CATEGORY.name)}`} className={tile} aria-label="18+ category" title={ADULT_CATEGORY.name}>
+            <span className="absolute inset-0 flex items-center justify-center p-4 sm:p-6"
+              style={{ background: "radial-gradient(120% 90% at 50% 30%, rgba(239,68,68,0.22), transparent 70%)" }}>
+              <img src={ADULT_CATEGORY.logo} alt={ADULT_CATEGORY.name} loading="lazy" className="max-h-[70%] max-w-[75%] object-contain" />
+            </span>
+          </Link>
+        </Row>
+
         <Row title="Studios">
           {studios.map((s) => (
             <Link key={s.slug} to={`/studio/${s.slug}`} className={tile} aria-label={s.name} title={s.name}>
@@ -82,15 +91,6 @@ export default function CategoriesPage() {
               <span className="absolute left-3 sm:left-5 bottom-2.5 sm:bottom-4 text-lg sm:text-3xl font-bold text-white/95">{g.name}</span>
             </Link>
           ))}
-        </Row>
-
-        <Row title={ADULT_CATEGORY.name}>
-          <Link to={`/category/${encodeURIComponent(ADULT_CATEGORY.name)}`} className={tile} aria-label="18+ category" title={ADULT_CATEGORY.name}>
-            <span className="absolute inset-0 flex items-center justify-center p-4 sm:p-6"
-              style={{ background: "radial-gradient(120% 90% at 50% 30%, rgba(239,68,68,0.22), transparent 70%)" }}>
-              <img src={ADULT_CATEGORY.logo} alt={ADULT_CATEGORY.name} loading="lazy" className="max-h-[70%] max-w-[75%] object-contain" />
-            </span>
-          </Link>
         </Row>
       </div>
     </div>

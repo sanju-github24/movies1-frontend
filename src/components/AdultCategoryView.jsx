@@ -14,11 +14,28 @@ const DESIHUB_JSON =
 const PAGE_SIZE = 48;
 const FILTERS = [
   { key: "all", label: "All" },
-  { key: "mp4", label: "Direct MP4" },
-  { key: "embed", label: "Embeds" },
+  { key: "embed", label: "Desi MMS" },
 ];
 
 const isDirectVideo = (u) => /\.(mp4|m3u8|mpd|webm)(\?|$)/i.test(String(u || ""));
+
+/* Proportionally interleave two lists so the "All" tab mixes both sources
+   evenly from the first row instead of putting all items from one feed first. */
+function mixFeeds(a, b) {
+  if (!a.length) return b;
+  if (!b.length) return a;
+  const out = [];
+  let i = 0;
+  let j = 0;
+  const total = a.length + b.length;
+  while (i < a.length || j < b.length) {
+    const progress = out.length / total;
+    const takeA = i < a.length && (j >= b.length || i / a.length <= j / b.length || i / a.length <= progress);
+    if (takeA) out.push(a[i++]);
+    else out.push(b[j++]);
+  }
+  return out;
+}
 
 function normalizeItem(raw, defaultKind, sourceTag, index) {
   if (!raw || typeof raw !== "object") return null;
@@ -84,20 +101,23 @@ export default function AdultCategoryView() {
         }),
       ]);
 
-      const merged = [];
+      const mp4List = [];
+      const embedList = [];
+      const pushNorm = (entry, defKind, tag, i) => {
+        const norm = normalizeItem(entry, defKind, tag, i);
+        if (!norm) return;
+        if (norm.kind === "mp4") mp4List.push(norm);
+        else embedList.push(norm);
+      };
+
       if (r1.status === "fulfilled" && Array.isArray(r1.value)) {
-        r1.value.forEach((entry, i) => {
-          const norm = normalizeItem(entry, "mp4", "Above18", i);
-          if (norm) merged.push(norm);
-        });
+        r1.value.forEach((entry, i) => pushNorm(entry, "mp4", "Above18", i));
       }
       if (r2.status === "fulfilled" && Array.isArray(r2.value)) {
-        r2.value.forEach((entry, i) => {
-          const norm = normalizeItem(entry, "embed", "Desihub", i);
-          if (norm) merged.push(norm);
-        });
+        r2.value.forEach((entry, i) => pushNorm(entry, "embed", "Desi MMS", i));
       }
 
+      const merged = mixFeeds(mp4List, embedList);
       if (!merged.length && r1.status === "rejected" && r2.status === "rejected") {
         throw new Error("Could not load 18+ feeds right now. Please try again.");
       }
@@ -169,7 +189,7 @@ export default function AdultCategoryView() {
               )}
             </div>
             <p className="text-xs text-gray-400 mt-1">
-              Direct MP4 streams play in AnchorHD Player; embeds open in the built-in viewer.
+              Browse all videos and Desi MMS in one place.
             </p>
           </div>
         </div>
@@ -259,27 +279,23 @@ export default function AdultCategoryView() {
                     </div>
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent opacity-80 group-hover:opacity-100 transition-opacity" />
-                  <span
-                    className={`absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider backdrop-blur-sm ${
-                      item.kind === "mp4"
-                        ? "bg-emerald-500/85 text-black"
-                        : "bg-sky-500/85 text-black"
-                    }`}
-                  >
-                    {item.kind === "mp4" ? "MP4 · AnchorHD" : "Embed"}
-                  </span>
+                  {item.kind === "embed" && (
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider backdrop-blur-sm bg-rose-500/90 text-white">
+                      Desi MMS
+                    </span>
+                  )}
                   <span className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                     <span className="w-11 h-11 rounded-full bg-white/90 text-black flex items-center justify-center shadow-xl">
                       <Play className="w-5 h-5 fill-current ml-0.5" />
                     </span>
                   </span>
                 </div>
-                <p className="mt-2 text-xs sm:text-sm font-semibold text-white/95 line-clamp-2 leading-snug group-hover:text-white">
+                {item.model && (
+                  <p className="mt-2 text-[11px] font-bold text-rose-400 line-clamp-1">{item.model}</p>
+                )}
+                <p className={`${item.model ? "mt-0.5" : "mt-2"} text-xs sm:text-sm font-semibold text-white/95 line-clamp-2 leading-snug group-hover:text-white`}>
                   {item.title}
                 </p>
-                {item.model && (
-                  <p className="mt-0.5 text-[11px] text-gray-500 line-clamp-1">{item.model}</p>
-                )}
               </button>
             ))}
           </div>
