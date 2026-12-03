@@ -38,7 +38,9 @@ export default function AdminProviderMappings() {
     matchedYear: "",
     subjectId: "",
     detailPath: "",
+    dubs: [],
     movieId: "",
+    seasonMovieIds: {},
   });
   const [savingPin, setSavingPin] = useState(false);
   const [refetchForm, setRefetchForm] = useState({ tmdbId: "", title: "", type: "movie", provider: "" });
@@ -80,7 +82,7 @@ export default function AdminProviderMappings() {
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.success) throw new Error(d.message || `Pin failed (${r.status})`);
       toast.success("Mapping pinned");
-      setForm({ provider: form.provider, type: form.type, tmdbId: "", matchedTitle: "", matchedYear: "", subjectId: "", detailPath: "", movieId: "" });
+      setForm({ provider: form.provider, type: form.type, tmdbId: "", matchedTitle: "", matchedYear: "", subjectId: "", detailPath: "", dubs: [], movieId: "", seasonMovieIds: {} });
       load();
     } catch (err) { toast.error(err.message); }
     setSavingPin(false);
@@ -170,7 +172,9 @@ export default function AdminProviderMappings() {
       matchedYear: cand.year ? String(cand.year) : "",
       subjectId: candProvider === "moviebox" ? (cand.subjectId || "") : "",
       detailPath: candProvider === "moviebox" ? (cand.detailPath || "") : "",
+      dubs: candProvider === "moviebox" ? (cand.dubs || []) : [],
       movieId: candProvider === "castle" ? (cand.movieId || "") : "",
+      seasonMovieIds: candProvider === "castle" ? (cand.seasonMovieIds || {}) : {},
     });
     toast.info("Filled Pin form below — verify TMDB ID and click Save");
   };
@@ -191,8 +195,8 @@ export default function AdminProviderMappings() {
         matchedTitle: cand.title || lookupResult?.query || "",
         matchedYear: cand.year || "",
         ...(candProvider === "moviebox"
-          ? { subjectId: cand.subjectId, detailPath: cand.detailPath }
-          : { movieId: cand.movieId }),
+          ? { subjectId: cand.subjectId, detailPath: cand.detailPath, dubs: cand.dubs || [] }
+          : { movieId: cand.movieId, seasonMovieIds: cand.seasonMovieIds || {} }),
       };
       const r = await fetch(`${backendUrl}/api/provider-mappings/pin`, {
         method: "PUT",
@@ -216,7 +220,9 @@ export default function AdminProviderMappings() {
       matchedYear: it.matchedYear ? String(it.matchedYear) : "",
       subjectId: it.keys?.subjectId || "",
       detailPath: it.keys?.detailPath || "",
+      dubs: it.keys?.dubs || [],
       movieId: it.keys?.movieId || "",
+      seasonMovieIds: it.keys?.seasonMovieIds || {},
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -307,6 +313,12 @@ export default function AdminProviderMappings() {
                               <p className="text-[11px] text-gray-400 break-all">
                                 subjectId: <span className="text-gray-200">{c.subjectId}</span> · detailPath: <span className="text-gray-200">{c.detailPath}</span>
                               </p>
+                              {Array.isArray(c.dubs) && c.dubs.length > 0 && (
+                                <p className="text-[11px] text-emerald-300/90 mt-0.5 break-all">
+                                  {c.dubs.length} dub(s):{" "}
+                                  {c.dubs.map((d) => `${d.language || "Original"}${d.original ? " (orig)" : ""} [${d.subjectId}]`).join(" · ")}
+                                </p>
+                              )}
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button type="button" onClick={() => copyText(c.subjectId, "subjectId")}
@@ -348,7 +360,13 @@ export default function AdminProviderMappings() {
                               </p>
                               <p className="text-[11px] text-gray-400 break-all">
                                 movieId: <span className="text-gray-200">{c.movieId}</span>
+                                {Object.keys(c.seasonMovieIds || {}).length > 0 && ` · ${Object.keys(c.seasonMovieIds).length} season(s)`}
                               </p>
+                              {Array.isArray(c.languages) && c.languages.length > 0 && (
+                                <p className="text-[11px] text-emerald-300/90 mt-0.5 break-all">
+                                  Languages: {c.languages.join(", ")}
+                                </p>
+                              )}
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button type="button" onClick={() => copyText(c.movieId, "movieId")}
@@ -496,7 +514,7 @@ export default function AdminProviderMappings() {
                   <p className="text-xs text-gray-400 mt-1 break-all">
                     {it.tmdbId ? `TMDB ${it.tmdbId} · ` : ""}
                     {it.provider === "moviebox"
-                      ? `subjectId: ${it.keys?.subjectId || "–"} · dubs: ${it.keys?.dubs?.length || 0}`
+                      ? `subjectId: ${it.keys?.subjectId || "–"} · dubs: ${it.keys?.dubs?.length || 0}${it.keys?.dubs?.length ? ` (${it.keys.dubs.map((d) => d.language || d.code || "Orig").join(", ")})` : ""}`
                       : `movieId: ${it.keys?.movieId || "–"} · seasons: ${Object.keys(it.keys?.seasonMovieIds || {}).length}`}
                     {it.lastError ? ` · err: ${it.lastError}` : ""}
                   </p>
