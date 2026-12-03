@@ -27,6 +27,7 @@ const ALLROUNDER_SPORTS_URL =
    hunting a proxy per request: ~20 s to a first playlist) could not. FanCode
    it serves direct. Same ?url=&cookie=&ref=&ua= as before, with CORS. */
 export const PROXY = "https://live.1anchormovies.buzz/";
+const VERCEL_PROXY = "https://m3u8-player-orcin.vercel.app/api/live-proxy";
 
 const isDash = (u) => /\.mpd(\?|$)/i.test(String(u || ""));
 
@@ -207,6 +208,7 @@ async function jioSource(id) {
     const drm = clearKeys
       ? { clearKeys }
       : (ch.keyId && ch.key ? { keyId: ch.keyId, key: ch.key } : undefined);
+    const needsNoOriginProxy = /jiotvmblive\.cdn\.jio\.com/i.test(resolvedUrl);
 
     if (isDash(resolvedUrl)) {
       return {
@@ -214,7 +216,7 @@ async function jioSource(id) {
         url: resolvedUrl,
         drm,
         ...(jioCookie ? { jioCookie } : {}),
-        proxy: { base: WORKER, ...(ua ? { ua } : {}), noref: 1 },
+        ...(needsNoOriginProxy ? { proxy: { base: VERCEL_PROXY, ...(ua ? { ua } : {}), noref: 1 } } : {}),
         title: ch.channel_name,
         poster: ch.channel_logo,
       };
@@ -222,7 +224,9 @@ async function jioSource(id) {
     return {
       kind: "hls",
       url: resolvedUrl,
-      proxy: { base: WORKER, ...(ua ? { ua } : {}), ...(cookie ? { cookie } : {}), noref: 1 },
+      ...(needsNoOriginProxy
+        ? { proxy: { base: VERCEL_PROXY, ...(ua ? { ua } : {}), ...(cookie ? { cookie } : {}), noref: 1 } }
+        : {}),
       title: ch.channel_name,
       poster: ch.channel_logo,
     };
