@@ -15,7 +15,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, warmAnchor, signalAnchorProvider } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -1093,12 +1093,15 @@ const WatchHtmlPage = () => {
     const saved = readOne(slug);
     const sameEp = !TV || (saved && String(saved.season) === String(s) && String(saved.episode) === String(e));
     const resumeAt = TV ? (sameEp ? (saved?.time || 0) : 0) : getResumeTime(slug);
-    setResolvingLabel(mb ? `Finding every language on ${who}…` : "Finding the best AnchorHD stream…");
-    setMxResolving(true);
     const search = tmdbSearchFor(ep, kind);   // often already searched — fetched ahead, or watched before
     search.at = -1;
     tmdbIterRef.current = search;
     setTmdbSources(search.items.filter((x) => !x.bad));
+    const alreadyPreloaded = search.items.some((x) => !x.bad);
+    if (!alreadyPreloaded) {
+      setResolvingLabel(mb ? `Finding every language on ${who}…` : "Finding the best AnchorHD stream…");
+      setMxResolving(true);
+    }
     const found = await nextTmdbStream();
     if (seq !== playSeqRef.current || tmdbIterRef.current !== search) return;   // another pick meanwhile
     setMxResolving(false);
@@ -1151,58 +1154,30 @@ const WatchHtmlPage = () => {
     if (link) { resolveStreamLink(link); return; }
     if (movieMeta?.tmdb_id) pullTmdbStream(tmdbSearchFor(ep));
   };
-  // On page load:
-  // 1) Pre-sign our own uploaded R2 links if present.
-  // 2) For TMDB titles, ask /api/anchor/warm with onlyIfCached=true: if ALREADY pinned or
-  //    saved in MongoDB, pre-load the stream immediately so clicking Play is instant;
-  //    if NOT in DB yet (0 times fetched), do nothing until the user actually clicks Play.
+  // On page load, once per title: preload what pressing Play will start.
+  // - If pinned or already in MongoDB: resolves straight from DB/L1 without searching.
+  // - If not cached yet (cached: false): resolves and stores to MongoDB in the background
+  //   so the stream is already preloaded in memory before the user clicks Play.
   const prefetchedForRef = useRef("");
   useEffect(() => {
     if (loading || !movieMeta) return;
     const key = movieMeta.slug || routeSlug;
     if (!key || prefetchedForRef.current === key || isLiveNow(movieMeta)) return;
     prefetchedForRef.current = key;
-    let alive = true;
     const t = setTimeout(() => {
       if (numberedEpisodes.length) {
         const saved = readOne(key);
         const ep = (saved && numberedEpisodes.find((x) => String(x.season || 1) === String(saved.season)
           && String(x.episodeNumberInSeason || x.episode) === String(saved.episode))) || numberedEpisodes[0];
-        const link = ep?.direct_url || ep?.hls_url;
-        if (link) { resolveStreamLink(link); return; }
-        if (movieMeta?.tmdb_id) {
-          warmAnchor({
-            tmdbId: movieMeta.tmdb_id,
-            type: "tv",
-            title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
-            year: movieMeta.year || "",
-            season: ep?.season || 1,
-            episode: ep?.episodeNumberInSeason || ep?.episode || 1,
-            onlyIfCached: true,
-            backendUrl,
-          }).then((res) => {
-            if (alive && res?.hasCached) pullTmdbStream(tmdbSearchFor(ep));
-          });
-        }
+        prefetchRef.current?.(ep);
         return;
       }
       const own = movieMeta.hls_url || movieMeta.video_url;
-      if (own) { resolveStreamLink(own); return; }
-      if (movieMeta.tmdb_id) {
-        warmAnchor({
-          tmdbId: movieMeta.tmdb_id,
-          type: movieMeta.content_type === "tv" ? "tv" : "movie",
-          title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
-          year: movieMeta.year || "",
-          onlyIfCached: true,
-          backendUrl,
-        }).then((res) => {
-          if (alive && res?.hasCached) pullTmdbStream(tmdbSearchFor(null));
-        });
-      }
+      if (own) resolveStreamLink(own);
+      else if (movieMeta.tmdb_id) pullTmdbStream(tmdbSearchFor(null));
     }, 300);   // after the page has painted
-    return () => { alive = false; clearTimeout(t); };
-  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink, pullTmdbStream, tmdbSearchFor, backendUrl]);
+    return () => clearTimeout(t);
+  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink, pullTmdbStream, tmdbSearchFor]);
   const handlePlayActionRef = useRef(null);
 
   /* ── Re-sign an expired stream URL and carry on from the same second.
