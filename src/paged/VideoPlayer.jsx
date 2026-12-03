@@ -162,6 +162,7 @@ const VideoPlayer = ({
   tmdbId = "",                // for Skip Intro / Next Episode: the title's real timings
   imdbId = "",
   drmClearKey = "",           // "KID:KEY" (hex) for ClearKey DASH (Cricfy premium servers)
+  allowShort = false,         // true → skip short-notice (<180s) duration blocking for short clips
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -202,7 +203,7 @@ const VideoPlayer = ({
     return () => { alive = false; };
   }, [src]);
   const shouldBlockNoticeDuration = (dur, isLive = false, u = src) => {
-    if (isLive || !(dur > 0)) return false;
+    if (allowShort || isLive || !(dur > 0)) return false;
     if (activeIsMoviebox(u)) return mbSkipShortRef.current ? dur < 30 : false;
     return dur < 30 || dur < 180;
   };
@@ -912,6 +913,7 @@ const VideoPlayer = ({
          the source at the current position — on a media error, when the network
          returns, and when the app comes back to the foreground. */
       let nativeAt = 0;
+      let nativeRetries = 0;
       const reattach = () => {
         const at = video.currentTime || nativeAt || 0;
         setReconnecting(true);
@@ -919,7 +921,15 @@ const VideoPlayer = ({
         video.load();
         video.play().catch(() => {});
       };
-      const nativeError = () => reattach();
+      const nativeError = () => {
+        nativeRetries += 1;
+        if (nativeRetries >= 2 && refreshRef.current) {
+          nativeRetries = 0;
+          refreshRef.current(video.currentTime || nativeAt || 0);
+          return;
+        }
+        reattach();
+      };
       const nativeWake = () => {
         if (document.visibilityState !== "visible") return;
         if (video.error || video.readyState < 2) reattach();

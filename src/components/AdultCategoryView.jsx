@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Helmet } from "react-helmet-async";
 import { ArrowLeft, AlertCircle, ExternalLink, Film, Frown, Loader2, Play, Search } from "lucide-react";
 import VideoPlayer from "../paged/VideoPlayer";
 import { LANDSCAPE_GRID, POSTER_SHELL } from "../utils/posterGrid";
+import { backendUrl } from "../utils/api";
 import { absUrl } from "../utils/seo";
 
+const WORKER = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
 const ABOVE18_JSON =
   "https://raw.githubusercontent.com/sportlive18/above18/refs/heads/main/playlist.json";
 const DESIHUB_JSON =
@@ -18,6 +20,56 @@ const FILTERS = [
 ];
 
 const isDirectVideo = (u) => /\.(mp4|m3u8|mpd|webm)(\?|$)/i.test(String(u || ""));
+
+function isUrlFresh(u) {
+  try {
+    const exp = Number(new URL(u).searchParams.get("e"));
+    if (Number.isFinite(exp) && exp > 0) return exp * 1000 > Date.now() + 120_000;
+  } catch {}
+  return false;
+}
+
+function qualityLabel(u, idx) {
+  const s = String(u || "").toLowerCase();
+  if (s.includes("1080")) return "1080p";
+  if (s.includes("_hq")) return "720p HQ";
+  if (s.includes("_sd")) return "480p SD";
+  if (s.includes("_m")) return "360p";
+  return idx === 0 ? "HD" : `Server ${idx + 1}`;
+}
+
+/* Tokens in playlist.json (?st=...&e=...) expire after a few hours; resolve a
+   fresh signed MP4 URL from item.pageUrl through our CORS proxy when needed. */
+async function resolveFreshMp4(item, forceFresh = false) {
+  if (!forceFresh && item.url && isUrlFresh(item.url)) {
+    return { url: item.url, sources: [{ name: qualityLabel(item.url, 0), url: item.url }] };
+  }
+  if (!item.pageUrl) {
+    return { url: item.url, sources: item.url ? [{ name: qualityLabel(item.url, 0), url: item.url }] : [] };
+  }
+  const proxies = [
+    `${WORKER}?url=${encodeURIComponent(item.pageUrl)}`,
+    `${backendUrl}/api/hls-proxy?url=${encodeURIComponent(item.pageUrl)}`,
+  ];
+  for (const px of proxies) {
+    try {
+      const res = await fetch(px, { cache: "no-store", signal: AbortSignal.timeout(12000) });
+      if (!res.ok) continue;
+      const html = await res.text();
+      const urls = [...new Set(
+        [...html.matchAll(/https?:\/\/[^"'\s<>,]+\.mp4(?:\?[^"'\s<>,]+)?/gi)].map((m) => m[0])
+      )];
+      if (urls.length) {
+        const sources = urls.map((u, i) => ({ name: qualityLabel(u, i), url: u }));
+        const preferred = sources.find((s) => /720p|1080p|HD/i.test(s.name)) || sources[0];
+        return { url: preferred.url, sources };
+      }
+    } catch {
+      // Try next proxy
+    }
+  }
+  return { url: item.url, sources: item.url ? [{ name: qualityLabel(item.url, 0), url: item.url }] : [] };
+}
 
 /* Proportionally interleave two lists so the "All" tab mixes both sources
    evenly from the first row instead of putting all items from one feed first. */
@@ -83,7 +135,38 @@ export default function AdultCategoryView() {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [shown, setShown] = useState(PAGE_SIZE);
-  const [playing, setPlaying] = useState(null); // { id, kind, url, title, poster, pageUrl }
+  const [playing, setPlaying] = useState(null); // { id, kind, url, sources, title, poster, pageUrl, resolving, resumeAt }
+  const playingRef = useRef(null);
+  playingRef.current = playing;
+
+  const openItem = useCallback(async (item) => {
+    if (item.kind !== "mp4") {
+      setPlaying(item);
+      return;
+    }
+    setPlaying({ ...item, sources: [], resolving: true, resumeAt: 0 });
+    const resolved = await resolveFreshMp4(item);
+    setPlaying((cur) => {
+      if (!cur || cur.id !== item.id) return cur;
+      return { ...cur, url: resolved.url || item.url, sources: resolved.sources || [], resolving: false };
+    });
+  }, []);
+
+  const refreshActiveMp4 = useCallback(async (atSeconds = 0) => {
+    const cur = playingRef.current;
+    if (!cur || cur.kind !== "mp4") return;
+    setPlaying((p) => (p && p.id === cur.id ? { ...p, resolving: true, resumeAt: atSeconds || 0 } : p));
+    const resolved = await resolveFreshMp4(cur, true);
+    setPlaying((latest) => {
+      if (!latest || latest.id !== cur.id) return latest;
+      return {
+        ...latest,
+        url: resolved.url || latest.url,
+        sources: resolved.sources?.length ? resolved.sources : latest.sources,
+        resolving: false,
+      };
+    });
+  }, []);
 
   const loadFeeds = useCallback(async () => {
     setLoading(true);
@@ -259,7 +342,7 @@ export default function AdultCategoryView() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setPlaying(item)}
+                onClick={() => openItem(item)}
                 className="group text-left focus:outline-none"
               >
                 <div className={`${POSTER_SHELL} aspect-video relative`}>
@@ -318,14 +401,34 @@ export default function AdultCategoryView() {
       {playing && createPortal(
         playing.kind === "mp4" ? (
           <div className="fixed inset-0 z-[2147483000] bg-black">
-            <VideoPlayer
-              src={playing.url}
-              title={playing.title}
-              poster={playing.poster}
-              backdrop={playing.poster}
-              maturityRating="A 18+"
-              onBackClick={() => setPlaying(null)}
-            />
+            {playing.resolving ? (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-white">
+                <button
+                  type="button"
+                  onClick={() => setPlaying(null)}
+                  aria-label="Back"
+                  className="absolute top-4 left-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <Loader2 className="w-9 h-9 animate-spin text-white/85" />
+                <p className="text-xs font-bold uppercase tracking-widest text-white/60">Loading stream...</p>
+              </div>
+            ) : (
+              <VideoPlayer
+                src={playing.url}
+                sources={playing.sources || []}
+                onSourceSelect={(s) => setPlaying((p) => (p ? { ...p, url: s.url } : p))}
+                onRefreshSource={refreshActiveMp4}
+                startTime={playing.resumeAt || 0}
+                allowShort
+                title={playing.title}
+                poster={playing.poster}
+                backdrop={playing.poster}
+                maturityRating="A 18+"
+                onBackClick={() => setPlaying(null)}
+              />
+            )}
           </div>
         ) : (
           <div
