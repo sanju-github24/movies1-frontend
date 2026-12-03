@@ -44,9 +44,9 @@ export default function CategoriesPage() {
 
         <Row title={ADULT_CATEGORY.name}>
           <Link to={`/category/${encodeURIComponent(ADULT_CATEGORY.name)}`} className={tile} aria-label="18+ category" title={ADULT_CATEGORY.name}>
-            <span className="absolute inset-0 flex items-center justify-center p-4 sm:p-6"
-              style={{ background: "radial-gradient(120% 90% at 50% 30%, rgba(239,68,68,0.22), transparent 70%)" }}>
-              <img src={ADULT_CATEGORY.logo} alt={ADULT_CATEGORY.name} loading="lazy" className="max-h-[70%] max-w-[75%] object-contain" />
+            <span className="absolute inset-0 flex items-center justify-center p-2 sm:p-3"
+              style={{ background: "radial-gradient(120% 90% at 50% 50%, rgba(239,68,68,0.16), #0d0e12 75%)" }}>
+              <img src={ADULT_CATEGORY.logo} alt={ADULT_CATEGORY.name} loading="eager" decoding="async" className="w-full h-full object-contain transition-transform duration-500 group-hover:scale-105" />
             </span>
           </Link>
         </Row>
