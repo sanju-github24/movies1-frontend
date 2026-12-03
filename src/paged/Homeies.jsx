@@ -6,6 +6,7 @@ import { Tv2, Trophy, ChevronRight, Activity, Clapperboard, Home, PlayCircle, Ca
 import HeroSection from "./HeroSection";
 import { absUrl, jsonLd } from "../utils/seo";
 import LiveTabsSection from "../components/LiveTabsSection";
+import SportsNetworkRows from "../components/SportsNetworkRows";
 import { backendUrl } from "../utils/api";
 import HighlightPlayer from "../components/HighlightPlayer";
 import CricfyLiveSection from "../components/CricfyLiveSection";
@@ -2296,6 +2297,9 @@ export default function Homeies({ searchTerm }) {
               saved in the admin; it fetches its own rows and renders nothing
               until a tab has been added, so the page is unchanged until then. */}
           <LiveTabsSection />
+
+          {/* ── SONYLIV & STAR SPORTS ── */}
+          <SportsNetworkRows />
 
           {/* ── LIVE / SCHEDULED / RECENT ── */}
           <div className="mt-6">
