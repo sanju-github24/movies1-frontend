@@ -2,7 +2,7 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { studioBySlug } from "../utils/studios";
-import { CATEGORY_STUDIOS, CATEGORY_LANGUAGES, CATEGORY_GENRES, MORE_GENRES, hsImg } from "../utils/categories";
+import { CATEGORY_STUDIOS, CATEGORY_LANGUAGES, CATEGORY_GENRES, MORE_GENRES, ADULT_CATEGORY, hsImg } from "../utils/categories";
 import { absUrl } from "../utils/seo";
 
 /* /categories — every way into the catalogue on one page, laid out like
@@ -82,6 +82,15 @@ export default function CategoriesPage() {
               <span className="absolute left-3 sm:left-5 bottom-2.5 sm:bottom-4 text-lg sm:text-3xl font-bold text-white/95">{g.name}</span>
             </Link>
           ))}
+        </Row>
+
+        <Row title={ADULT_CATEGORY.name}>
+          <Link to={`/category/${encodeURIComponent(ADULT_CATEGORY.name)}`} className={tile} aria-label="18+ category" title={ADULT_CATEGORY.name}>
+            <span className="absolute inset-0 flex items-center justify-center p-4 sm:p-6"
+              style={{ background: "radial-gradient(120% 90% at 50% 30%, rgba(239,68,68,0.22), transparent 70%)" }}>
+              <img src={ADULT_CATEGORY.logo} alt={ADULT_CATEGORY.name} loading="lazy" className="max-h-[70%] max-w-[75%] object-contain" />
+            </span>
+          </Link>
         </Row>
       </div>
     </div>

@@ -5,7 +5,7 @@
    visit and filtered them in the browser, and every card opened the download
    page. It now reads the shared catalogue, so a card knows whether we stream
    the title and links accordingly. */
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, Suspense, lazy } from "react";
 import { useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { Search, Loader2, Frown, Film, AlertCircle } from "lucide-react";
@@ -16,6 +16,8 @@ import CatalogCard from "./CatalogCard";
 import { genreByName } from "../utils/categories";
 import { loadFresh, mergeFresh } from "../utils/freshCatalog";
 
+const AdultCategoryView = lazy(() => import("./AdultCategoryView"));
+
 const PAGE_SIZE = 60;
 
 /* kind: "language" (/category/Kannada) or "genre" (/genre/Comedy) — the same
@@ -25,6 +27,17 @@ const PAGE_SIZE = 60;
 const CategoryPage = ({ kind = "language" }) => {
   const { name } = useParams();
   const pageName = decodeURIComponent(name || "");
+  if (kind !== "genre" && pageName === "18+") {
+    return (
+      <Suspense fallback={null}>
+        <AdultCategoryView />
+      </Suspense>
+    );
+  }
+  return <StandardCategoryPage kind={kind} pageName={pageName} />;
+};
+
+const StandardCategoryPage = ({ kind = "language", pageName }) => {
   const genre = kind === "genre" ? genreByName(pageName) : null;
   const base = kind === "genre" ? "/genre" : "/category";
 

@@ -56,6 +56,8 @@ export const MORE_GENRES = [
   { name: "Documentary", match: ["Documentary"] },
 ];
 
+export const ADULT_CATEGORY = { name: "18+", logo: "/18+.png" };
+
 export const genreByName = (name) => {
   const n = String(name || "").toLowerCase();
   return [...CATEGORY_GENRES, ...MORE_GENRES].find((g) => g.name.toLowerCase() === n) || null;
