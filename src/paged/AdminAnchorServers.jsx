@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { Film, Loader2, Save, ArrowUp, ArrowDown, RotateCcw, Eye, EyeOff } from "lucide-react";
+import { Film, Loader2, Save, ArrowUp, ArrowDown, RotateCcw, Eye, EyeOff, ShieldAlert } from "lucide-react";
 import AdminLayout from "../components/AdminLayout";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
@@ -45,18 +45,23 @@ function toItems(order) {
 
 export default function AdminAnchorServers() {
   const [items, setItems] = useState([]);
+  const [movieboxSkipShort, setMovieboxSkipShort] = useState(false);
+  const [togglingSkip, setTogglingSkip] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     (async () => {
       let order = DEFAULT_ORDER;
+      let skip = false;
       try {
         const r = await fetch(`${backendUrl}/api/anchor-servers`);
         const d = await r.json();
         if (Array.isArray(d.order) && d.order.length) order = d.order;
+        if (typeof d.movieboxSkipShort === "boolean") skip = d.movieboxSkipShort;
       } catch { /* defaults */ }
       setItems(toItems(order));
+      setMovieboxSkipShort(skip);
       setLoaded(true);
     })();
   }, []);
@@ -70,12 +75,34 @@ export default function AdminAnchorServers() {
   });
   const toggle = (i) => setItems((list) => list.map((x, idx) => (idx === i ? { ...x, enabled: !x.enabled } : x)));
 
+  const toggleMovieboxSkip = async () => {
+    const next = !movieboxSkipShort;
+    setTogglingSkip(true);
+    try {
+      const r = await fetch(`${backendUrl}/api/anchor-servers`, {
+        method: "PUT",
+        headers: await authHeaders(),
+        body: JSON.stringify({ movieboxSkipShort: next }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.success) throw new Error(d.message || `Save failed (${r.status})`);
+      setMovieboxSkipShort(!!d.movieboxSkipShort);
+      clearServerOrderCache();
+      toast.success(`MoviBox 30s skip turned ${d.movieboxSkipShort ? "ON" : "OFF"}`);
+    } catch (e) { toast.error(e.message); }
+    setTogglingSkip(false);
+  };
+
   const save = async () => {
     setBusy(true);
     try {
       const order = items.filter((x) => x.enabled).map((x) => x.key);
       if (!order.length) throw new Error("Keep at least one source on");
-      const r = await fetch(`${backendUrl}/api/anchor-servers`, { method: "PUT", headers: await authHeaders(), body: JSON.stringify({ order }) });
+      const r = await fetch(`${backendUrl}/api/anchor-servers`, {
+        method: "PUT",
+        headers: await authHeaders(),
+        body: JSON.stringify({ order, movieboxSkipShort }),
+      });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.success) throw new Error(d.message || `Save failed (${r.status})`);
       clearServerOrderCache();   // player picks up new order immediately
@@ -97,6 +124,34 @@ export default function AdminAnchorServers() {
         </div>
 
         {!loaded && <p className="text-sm text-gray-400 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</p>}
+
+        {/* MoviBox 30s M3U8 / MP4 skip manual toggle */}
+        <div className="flex items-center gap-4 rounded-xl border border-gray-700 bg-gray-800/50 p-4">
+          <ShieldAlert className={`w-5 h-5 shrink-0 ${movieboxSkipShort ? "text-red-400" : "text-gray-400"}`} />
+          <div className="flex-1 min-w-0">
+            <p className="font-bold text-sm">MoviBox · Skip 30s clips (M3U8 &amp; MP4)</p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              {movieboxSkipShort
+                ? "ON — Skipping MoviBox M3U8 and MP4 streams under 30s or flagged as notice clips."
+                : "OFF — Allowing all MoviBox M3U8 and MP4 streams without 30s skip."}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className={`text-xs font-bold ${movieboxSkipShort ? "text-red-400" : "text-gray-400"}`}>
+              {movieboxSkipShort ? "ON" : "OFF"}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={movieboxSkipShort}
+              disabled={!loaded || togglingSkip}
+              onClick={toggleMovieboxSkip}
+              className={`relative w-12 h-7 rounded-full transition-colors disabled:opacity-50 ${movieboxSkipShort ? "bg-red-600" : "bg-gray-600"}`}
+            >
+              <span className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-all ${movieboxSkipShort ? "left-6" : "left-1"}`} />
+            </button>
+          </div>
+        </div>
 
         <div className="space-y-2">
           {items.map((it, i) => (

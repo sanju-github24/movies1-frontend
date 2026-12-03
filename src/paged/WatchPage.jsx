@@ -15,7 +15,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, verifyStreamDuration } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -1022,7 +1022,8 @@ const WatchHtmlPage = () => {
       // Streams are already scored by manifestScore inside tmdbStreams (score ≥ 0 means valid).
       // Only do a lightweight notice-URL check here to avoid re-fetching the manifest
       // (which adds 15–35s and incorrectly blocks live/chunked HLS streams).
-      if (isNoticeUrl(item.url)) {
+      const isMbItem = Boolean(item.isMoviebox || /^MoviBox\b/i.test(item.name || "") || isMovieboxUrl(item.url));
+      if ((!isMbItem || getCachedMovieboxSkipShort()) && isNoticeUrl(item.url)) {
         console.warn('[WatchPage] Blocked notice URL:', item.url);
         item.bad = true;
         continue;
@@ -1066,7 +1067,8 @@ const WatchHtmlPage = () => {
     const i = search ? search.items.findIndex(x => x.url === src?.url) : -1;
     if (i < 0) return;
     // Streams in the list were already scored ≥ 0 by tmdbStreams — just check notice URL
-    if (isNoticeUrl(src?.url)) {
+    const isMbSrc = Boolean(src?.isMoviebox || /^MoviBox\b/i.test(src?.name || "") || isMovieboxUrl(src?.url));
+    if ((!isMbSrc || getCachedMovieboxSkipShort()) && isNoticeUrl(src?.url)) {
       search.items[i].bad = true;
       toast.warn("Selected source is invalid");
       return;

@@ -4,7 +4,7 @@ import PausedOverlay from "../components/PausedOverlay";
 import OnlineSubtitles from "../components/OnlineSubtitles";
 import SubtitleStyle, { loadSubStyle, saveSubStyle, subtitleCss } from "../components/SubtitleStyle";
 import { backendUrl as apiBase } from "../utils/api";
-import { isNoticeUrl } from "../utils/anchorTmdb";
+import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import {
   Settings, Zap,
   Volume1, Loader2, Check, Music, Layers, Activity, Languages,
@@ -188,6 +188,24 @@ const VideoPlayer = ({
   const nativeCleanupRef = useRef(null);     // listener teardown for the native-HLS path
   const refreshRef = useRef(onRefreshSource);
   refreshRef.current = onRefreshSource;      // used by the loader effect without re-running it
+  const mbSkipShortRef = useRef(getCachedMovieboxSkipShort());
+  const activeIsMoviebox = useCallback((u = src) => {
+    if (isMovieboxUrl(u)) return true;
+    const match = (sources || []).find((s) => s?.url === u);
+    return Boolean(match && (match.isMoviebox || /^MoviBox\b/i.test(match.name || "")));
+  }, [src, sources]);
+  useEffect(() => {
+    let alive = true;
+    getMovieboxSkipShort(apiBase).then((val) => {
+      if (alive) mbSkipShortRef.current = !!val;
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [src]);
+  const shouldBlockNoticeDuration = (dur, isLive = false, u = src) => {
+    if (isLive || !(dur > 0)) return false;
+    if (activeIsMoviebox(u)) return mbSkipShortRef.current ? dur < 30 : false;
+    return dur < 30 || dur < 180;
+  };
   
   // Basic State
   const [isPlaying, setIsPlaying] = useState(false);
@@ -573,7 +591,7 @@ const VideoPlayer = ({
        URL or a worker-wrapped version of it (where the original lives inside
        an encoded query parameter) must both be caught. */
     const decodedSrc = (() => { try { return decodeURIComponent(src); } catch { return src; } })();
-    if (isNoticeUrl(src) || isNoticeUrl(decodedSrc)) {
+    if ((!activeIsMoviebox(src) || mbSkipShortRef.current) && (isNoticeUrl(src) || isNoticeUrl(decodedSrc))) {
       console.warn('[VideoPlayer] Blocked notice URL, refreshing source:', src);
       refreshRef.current?.(0);
       return;
@@ -731,8 +749,8 @@ const VideoPlayer = ({
         syncTracks();
         const dur = data?.details?.totalduration || 0;
         const live = data?.details?.live;
-        /* Short notice stream (< 30s or < 180 s) — destroy without ever playing. */
-        if (!live && dur > 0 && (dur < 30 || dur < 180)) {
+        /* Short notice stream — destroy without ever playing (respects MovieBox admin toggle). */
+        if (shouldBlockNoticeDuration(dur, live)) {
           console.warn('[VideoPlayer] Blocked short notice stream (' + Math.round(dur) + 's), refreshing source');
           try { hls.destroy(); } catch {}
           hlsRef.current = null;
@@ -1383,7 +1401,7 @@ const VideoPlayer = ({
         }}
         onTimeUpdate={() => {
           const v = videoRef.current; if (!v) return;
-          if (v.duration > 0 && (v.duration < 30 || v.duration < 180)) {
+          if (shouldBlockNoticeDuration(v.duration)) {
             console.warn('[VideoPlayer] Blocked short notice video (' + Math.round(v.duration) + 's) via onTimeUpdate');
             try { v.pause(); } catch {}
             refreshRef.current?.(0);
@@ -1394,7 +1412,7 @@ const VideoPlayer = ({
         }}
         onDurationChange={() => {
           const v = videoRef.current; if (!v) return;
-          if (v.duration > 0 && (v.duration < 30 || v.duration < 180)) {
+          if (shouldBlockNoticeDuration(v.duration)) {
             console.warn('[VideoPlayer] Blocked short notice video (' + Math.round(v.duration) + 's) via onDurationChange');
             try { v.pause(); } catch {}
             refreshRef.current?.(0);
@@ -1404,8 +1422,8 @@ const VideoPlayer = ({
         }}
         onLoadedMetadata={() => {
           const v = videoRef.current; if (!v) return;
-          // Notice video guard: a short clip (< 30s or < 3 min) is not a real movie or episode.
-          if (v.duration > 0 && (v.duration < 30 || v.duration < 180)) {
+          // Notice video guard (respects MovieBox admin toggle).
+          if (shouldBlockNoticeDuration(v.duration)) {
             console.warn('[VideoPlayer] Blocked short notice video (' + Math.round(v.duration) + 's) via loadedmetadata');
             try { v.pause(); } catch {}
             refreshRef.current?.(0);
@@ -1423,7 +1441,7 @@ const VideoPlayer = ({
         onWaiting={() => setIsBuffering(true)}
         onPlaying={() => {
           const v = videoRef.current;
-          if (v && v.duration > 0 && (v.duration < 30 || v.duration < 180)) {
+          if (v && shouldBlockNoticeDuration(v.duration)) {
             try { v.pause(); } catch {}
             refreshRef.current?.(0);
             return;
@@ -1433,7 +1451,7 @@ const VideoPlayer = ({
         }}
         onPlay={() => {
           const v = videoRef.current;
-          if (v && v.duration > 0 && (v.duration < 30 || v.duration < 180)) {
+          if (v && shouldBlockNoticeDuration(v.duration)) {
             try { v.pause(); } catch {}
             refreshRef.current?.(0);
             return;

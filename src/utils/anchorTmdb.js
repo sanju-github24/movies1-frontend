@@ -127,6 +127,21 @@ const HEVC_OK = () => {
     return !!MS && MS.isTypeSupported('video/mp4; codecs="hev1.1.6.L93.90"');
   } catch { return false; }
 };
+export const isMovieboxUrl = (u) => {
+  if (!u) return false;
+  const s = String(u);
+  let decoded = s;
+  try { decoded = decodeURIComponent(s); } catch { /* keep as-is */ }
+  const check = (v) =>
+    /\/api\/mbhls\//i.test(v)
+    || /\/api\/movibox\b/i.test(v)
+    || /hakunaymatata\.com/i.test(v)
+    || /aoneroom\.com/i.test(v)
+    || /movibox\./i.test(v)
+    || /flonub\.com/i.test(v);
+  return check(s) || (decoded !== s && check(decoded));
+};
+
 export const isNoticeUrl = (u) => {
   if (!u) return false;
   const s = String(u);
@@ -190,6 +205,7 @@ export function probeMediaDuration(url, timeoutMs = 5000) {
      block a valid stream before it loads. */
 export async function verifyStreamDuration(url) {
   if (!url) return { valid: false, reason: "empty_url", duration: 0 };
+  if (isMovieboxUrl(url) && !_skipShortCache) return { valid: true, duration: null };
   if (isNoticeUrl(url)) return { valid: false, reason: "notice_url", duration: 0 };
 
   const isM3u8 = url.includes(".m3u8");
@@ -219,6 +235,7 @@ export async function verifyStreamDuration(url) {
    comes that way. The MP4s too play straight off MoviBox's CDN. */
 const moviboxHls = (o) => async () => {
   if (!o.backendUrl || !o.tmdbId) return null;
+  const skipShort = await getMovieboxSkipShort(o.backendUrl);
   const hevc = HEVC_OK();
   const tv = o.type === "tv";
   const qs = new URLSearchParams({
@@ -226,11 +243,11 @@ const moviboxHls = (o) => async () => {
     ...(tv ? { se: String(o.season), ep: String(o.episode) } : {})
   });
   const d = await getJson(`${o.backendUrl}/api/mbhls/title?${qs}`, 30000);
-  const out = hevc ? (d?.streams || []).filter((s) => !isNoticeUrl(s.url)).map((s) => ({
-    url: `${o.backendUrl}${s.url}`, own: true,
+  const out = hevc ? (d?.streams || []).filter((s) => !skipShort || !isNoticeUrl(s.url)).map((s) => ({
+    url: `${o.backendUrl}${s.url}`, own: true, isMoviebox: true,
     name: `MoviBox • ${(s.languages || []).map((l) => l.name).join(", ")} ${s.height ? `${s.height}p` : ""}`.trim(),
   })) : [];
-  (d?.mp4 || []).filter((m) => (!hevc || !m.inStream) && !isNoticeUrl(m.url)).forEach((m, i) => {
+  (d?.mp4 || []).filter((m) => (!hevc || !m.inStream) && (!skipShort || !isNoticeUrl(m.url))).forEach((m, i) => {
     /* `web`: a version the TV app's API has nothing for, found through
        MoviBox's website API as AnchorMB does. Its CDN wants movibox.net as the
        Referer, which a browser cannot send — only the download relay can — so
@@ -238,7 +255,7 @@ const moviboxHls = (o) => async () => {
     if (m.web && !RELAY) return;
     out.push({
       url: m.web ? `${RELAY}?u=${encodeURIComponent(m.url)}&play=1&n=${encodeURIComponent(`${o.title || "video"} ${m.name} ${m.resolution}.mp4`)}` : m.url,
-      own: true, file: true,
+      own: true, file: true, isMoviebox: true,
       name: `MoviBox • ${m.name} ${m.resolution ? `${m.resolution}p` : ""}`.trim(),
       score: 1 - i / 1000,   // after the multi-audio stream, which the manifest scores above 1
     });
@@ -290,17 +307,18 @@ const LANG_NAME = {
 };
 const moviBox = (o) => async () => {
   if (!RELAY || !o.backendUrl) return null;
+  const skipShort = await getMovieboxSkipShort(o.backendUrl);
   const qs = new URLSearchParams({ tmdb: String(o.tmdbId), type: o.type, ...(o.type === "tv" ? { se: String(o.season), ep: String(o.episode) } : {}) });
   const d = await getJson(`${o.backendUrl}/api/movibox?${qs}`, 40000);
   const out = [];
   for (const l of d?.languages || []) {
     const lang = LANG_NAME[l.code] || String(l.language || "").replace(/\s*dub$/i, "");
     for (const f of l.mp4 || []) {
-      if (isNoticeUrl(f.url)) continue;
+      if (skipShort && isNoticeUrl(f.url)) continue;
       out.push({
         name: `MoviBox • ${lang} ${f.resolution}${l.original ? " (original)" : ""}`,
         url: `${RELAY}?u=${encodeURIComponent(f.url)}&play=1&n=${encodeURIComponent(`${o.title || "video"} ${lang} ${f.resolution}.mp4`)}`,
-        own: true, file: true,
+        own: true, file: true, isMoviebox: true,
       });
     }
   }
@@ -474,19 +492,34 @@ const providers = (o, order) => {
   return out;
 };
 
-// Admin-set order, fetched once and cached ~a minute (public GET).
-let _orderCache = null, _orderAt = 0;
-async function serverOrder(backendUrl) {
-  if (_orderCache && Date.now() - _orderAt < 60000) return _orderCache;
+// Admin-set order + MovieBox 30s skip setting, fetched once and cached ~a minute (public GET).
+let _orderCache = null, _skipShortCache = false, _orderAt = 0;
+async function fetchAnchorConfig(backendUrl) {
+  if (_orderCache && Date.now() - _orderAt < 60000) {
+    return { order: _orderCache, movieboxSkipShort: _skipShortCache };
+  }
+  if (!backendUrl) return { order: null, movieboxSkipShort: _skipShortCache };
   try {
     const d = await getJson(`${backendUrl}/api/anchor-servers`, 5000);
-    if (d && Array.isArray(d.order)) { _orderCache = d.order; _orderAt = Date.now(); return d.order; }
+    if (d && Array.isArray(d.order)) {
+      _orderCache = d.order;
+      _skipShortCache = !!d.movieboxSkipShort;
+      _orderAt = Date.now();
+      return { order: _orderCache, movieboxSkipShort: _skipShortCache };
+    }
   } catch { /* use the default order */ }
-  return null;
+  return { order: null, movieboxSkipShort: _skipShortCache };
 }
-/** Call after the admin saves a new server order so the player picks it up
- *  immediately instead of waiting up to 60 s for the cache to expire. */
-export function clearServerOrderCache() { _orderCache = null; _orderAt = 0; }
+export function getCachedMovieboxSkipShort() {
+  return _skipShortCache;
+}
+export async function getMovieboxSkipShort(backendUrl) {
+  const cfg = await fetchAnchorConfig(backendUrl);
+  return !!cfg.movieboxSkipShort;
+}
+/** Call after the admin saves a new server order or MovieBox skip setting so the
+ *  player picks it up immediately instead of waiting up to 60 s for the cache to expire. */
+export function clearServerOrderCache() { _orderCache = null; _skipShortCache = false; _orderAt = 0; }
 
 
 /* "It answered" and "it plays" are different things — a provider will hand
@@ -495,9 +528,10 @@ export function clearServerOrderCache() { _orderCache = null; _orderAt = 0; }
    for every title. A real master carries the languages. So the master is
    read before the player is given it, and scored: more audio languages and
    more qualities is what our menus are for. Returns -1 for unplayable. */
-const manifestScore = async (url) => {
+const manifestScore = async (url, { isMoviebox = false, skipShort = true } = {}) => {
   try {
-    if (isNoticeUrl(url)) return -1;
+    const enforceSkip = !isMoviebox || skipShort;
+    if (enforceSkip && isNoticeUrl(url)) return -1;
     const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(20000) });
     if (!r.ok) return -1;
     const m = await r.text();
@@ -515,7 +549,7 @@ const manifestScore = async (url) => {
     if (!variants.length) {
       const segDurs = [...m.matchAll(/#EXTINF:\s*(-?[\d.]+)/g)].map((x) => Number(x[1]) || 0);
       const totalSec = segDurs.reduce((a, b) => a + b, 0);
-      if (segDurs.length > 0 && totalSec < 30) return -1;
+      if (enforceSkip && segDurs.length > 0 && totalSec < 30) return -1;
     }
     /* Master playlist with variants: fetch the first variant to check its
        duration. A notice master wraps a 25 s media playlist inside a normal-
@@ -530,7 +564,7 @@ const manifestScore = async (url) => {
         try {
           const variantUrl = firstUri.startsWith("http") ? firstUri : new URL(firstUri, url).href;
           // Notice URLs hiding inside a variant
-          if (isNoticeUrl(variantUrl)) return -1;
+          if (enforceSkip && isNoticeUrl(variantUrl)) return -1;
           const vr = await fetch(variantUrl, { cache: "no-store", signal: AbortSignal.timeout(15000) });
           if (vr.ok) {
             const vm = await vr.text();
@@ -538,7 +572,7 @@ const manifestScore = async (url) => {
             const totalSec = segDurs.reduce((a, b) => a + b, 0);
             /* Only block genuinely short clips (< 30s), not live streams where
                the playlist window is a rolling 3-4 segments. */
-            if (segDurs.length > 0 && totalSec < 30) return -1;
+            if (enforceSkip && segDurs.length > 0 && totalSec < 30) return -1;
           }
         } catch { /* variant fetch failed — let the score stand */ }
       }
@@ -578,11 +612,12 @@ function titleVariants(title) {
 export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", original = "", backendUrl }) {
   const seen = new Set();
   const base = { tmdbId, imdbId: /^tt\d+$/.test(imdbId || "") ? imdbId : "", type, season, episode, year: String(year || "").slice(0, 4), original, backendUrl };
-  const order = await serverOrder(backendUrl);   // admin order, else the default
+  const { order } = await fetchAnchorConfig(backendUrl);   // admin order, else the default
 
   /* Ask every provider for one title, best first. Shared across the title
      fallbacks so a stream already seen is never offered twice. */
   async function* askFor(o) {
+    const mbSkipShort = await getMovieboxSkipShort(o.backendUrl);
     const asked = providers(o, order).map((ask, i) => {
       const p = Promise.resolve().then(ask).catch(() => null);
       return i === 0 ? withTimeout(p, OWN_TIMEOUT) : p;
@@ -592,18 +627,27 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
       const fresh = (Array.isArray(got) ? got : [got])
         .filter((c) => c?.url && !seen.has(c.url) && seen.add(c.url))
         .slice(0, 16)
-        .map((c) => ({ name: c.name, file: c.file, score: c.score, url: c.own ? c.url : viaWorker(c.url, { ref: c.ref, ua: c.ua }) }));
+        .map((c) => ({
+          name: c.name,
+          file: c.file,
+          score: c.score,
+          isMoviebox: Boolean(c.isMoviebox || /^MoviBox\b/i.test(c.name || "") || isMovieboxUrl(c.url)),
+          url: c.own ? c.url : viaWorker(c.url, { ref: c.ref, ua: c.ua }),
+        }));
       const scored = await Promise.all(fresh.map(async (c, i) => {
-        if (isNoticeUrl(c.url)) return { ...c, score: -1 };
+        const enforceSkip = !c.isMoviebox || mbSkipShort;
+        if (enforceSkip && isNoticeUrl(c.url)) return { ...c, score: -1 };
         if (c.file) {
-          const dur = await probeMediaDuration(c.url, 4000);
-          if (dur !== null && (dur < 30 || dur < 180)) return { ...c, score: -1 };
+          if (enforceSkip) {
+            const dur = await probeMediaDuration(c.url, 4000);
+            if (dur !== null && dur < 30) return { ...c, score: -1 };
+          }
           return { ...c, score: c.score ?? (100 - i) };
         }
-        return { ...c, score: c.score ?? (await manifestScore(c.url)) };
+        return { ...c, score: c.score ?? (await manifestScore(c.url, { isMoviebox: c.isMoviebox, skipShort: mbSkipShort })) };
       }));
       for (const c of scored.filter((c) => c.score >= 0).sort((a, b) => b.score - a.score)) {
-        yield { url: c.url, name: c.name };
+        yield { url: c.url, name: c.name, ...(c.isMoviebox ? { isMoviebox: true } : {}) };
       }
     }
   }
@@ -622,12 +666,14 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
  *   { url, name } — name "MoviBox • Tamil 1080p"; url plays through the relay
  */
 export async function* moviboxStreams({ tmdbId, type = "movie", season = 1, episode = 1, title = "", backendUrl }) {
-  const list = await moviBox({ tmdbId, type, season, episode, title, backendUrl })().catch(() => null);
+  const [skipShort, list] = await Promise.all([
+    getMovieboxSkipShort(backendUrl),
+    moviBox({ tmdbId, type, season, episode, title, backendUrl })().catch(() => null),
+  ]);
   for (const c of list || []) {
-    // Only skip known notice CDN paths — do not probe duration (MoviBox CDN URLs require
-    // a Referer header the browser cannot send, so probeMediaDuration always times out).
-    if (isNoticeUrl(c.url)) continue;
-    yield { url: c.url, name: c.name };
+    // Only skip known notice CDN paths when the admin MovieBox skip option is enabled.
+    if (skipShort && isNoticeUrl(c.url)) continue;
+    yield { url: c.url, name: c.name, isMoviebox: true };
   }
 }
 
