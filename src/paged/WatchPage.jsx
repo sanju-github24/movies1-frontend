@@ -15,7 +15,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, warmAnchor, signalAnchorProvider } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -1151,29 +1151,58 @@ const WatchHtmlPage = () => {
     if (link) { resolveStreamLink(link); return; }
     if (movieMeta?.tmdb_id) pullTmdbStream(tmdbSearchFor(ep));
   };
-  // On page load, only pre-sign our own uploaded R2 stream links if present.
-  // Third-party/AnchorHD lookups (MovieBox, Castle, etc.) run ONLY when the user clicks Play,
-  // so unpinned / uncached titles are resolved and stored in DB only on actual Play clicks.
+  // On page load:
+  // 1) Pre-sign our own uploaded R2 links if present.
+  // 2) For TMDB titles, ask /api/anchor/warm with onlyIfCached=true: if ALREADY pinned or
+  //    saved in MongoDB, pre-load the stream immediately so clicking Play is instant;
+  //    if NOT in DB yet (0 times fetched), do nothing until the user actually clicks Play.
   const prefetchedForRef = useRef("");
   useEffect(() => {
     if (loading || !movieMeta) return;
     const key = movieMeta.slug || routeSlug;
     if (!key || prefetchedForRef.current === key || isLiveNow(movieMeta)) return;
     prefetchedForRef.current = key;
+    let alive = true;
     const t = setTimeout(() => {
       if (numberedEpisodes.length) {
         const saved = readOne(key);
         const ep = (saved && numberedEpisodes.find((x) => String(x.season || 1) === String(saved.season)
           && String(x.episodeNumberInSeason || x.episode) === String(saved.episode))) || numberedEpisodes[0];
         const link = ep?.direct_url || ep?.hls_url;
-        if (link) resolveStreamLink(link);
+        if (link) { resolveStreamLink(link); return; }
+        if (movieMeta?.tmdb_id) {
+          warmAnchor({
+            tmdbId: movieMeta.tmdb_id,
+            type: "tv",
+            title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
+            year: movieMeta.year || "",
+            season: ep?.season || 1,
+            episode: ep?.episodeNumberInSeason || ep?.episode || 1,
+            onlyIfCached: true,
+            backendUrl,
+          }).then((res) => {
+            if (alive && res?.hasCached) pullTmdbStream(tmdbSearchFor(ep));
+          });
+        }
         return;
       }
       const own = movieMeta.hls_url || movieMeta.video_url;
-      if (own) resolveStreamLink(own);
-    }, 600);   // after the page has painted
-    return () => clearTimeout(t);
-  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink]);
+      if (own) { resolveStreamLink(own); return; }
+      if (movieMeta.tmdb_id) {
+        warmAnchor({
+          tmdbId: movieMeta.tmdb_id,
+          type: movieMeta.content_type === "tv" ? "tv" : "movie",
+          title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
+          year: movieMeta.year || "",
+          onlyIfCached: true,
+          backendUrl,
+        }).then((res) => {
+          if (alive && res?.hasCached) pullTmdbStream(tmdbSearchFor(null));
+        });
+      }
+    }, 300);   // after the page has painted
+    return () => { alive = false; clearTimeout(t); };
+  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink, pullTmdbStream, tmdbSearchFor, backendUrl]);
   const handlePlayActionRef = useRef(null);
 
   /* ── Re-sign an expired stream URL and carry on from the same second.

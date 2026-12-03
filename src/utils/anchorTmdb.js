@@ -243,7 +243,7 @@ const moviboxHls = (o) => async () => {
     ...(tv ? { se: String(o.season), ep: String(o.episode) } : {})
   });
   const d = await getJson(`${o.backendUrl}/api/mbhls/title?${qs}`, 30000);
-  const fastStart = Boolean(d?.cached && d?.lastSuccessAt);
+  const fastStart = Boolean(d?.pinned || d?.cached);
   const out = hevc ? (d?.streams || []).filter((s) => !skipShort || !isNoticeUrl(s.url)).map((s, i) => ({
     url: `${o.backendUrl}${s.url}`, own: true, isMoviebox: true,
     ...(fastStart ? { fastStart: true, score: 50 - i / 1000 } : {}),
@@ -440,7 +440,7 @@ const castle = (o) => async () => {
   });
   const d = await getJson(`${o.backendUrl}/api/castle/resolve?${qs}`, 20000);
   if (!d?.ok || !Array.isArray(d.servers)) return null;
-  const fastStart = Boolean(d.cached && d.lastSuccessAt);
+  const fastStart = Boolean(d.pinned || d.cached);
   return d.servers
     .filter((s) => s?.url)
     // "Castle • Hindi 720p" — the player reads the language (SOURCE_LANG) and the
@@ -614,14 +614,19 @@ function titleVariants(title) {
   return [...new Set(out.filter((x) => x && x.length >= 2))];
 }
 
-export function warmAnchor({ tmdbId, type = "movie", title = "", year = "", season = 1, episode = 1, backendUrl }) {
-  if (!backendUrl || (!tmdbId && !title)) return;
-  fetch(`${backendUrl}/api/anchor/warm`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tmdbId, type, title, year, season, episode }),
-    keepalive: true,
-  }).catch(() => {});
+export async function warmAnchor({ tmdbId, type = "movie", title = "", year = "", season = 1, episode = 1, onlyIfCached = true, backendUrl }) {
+  if (!backendUrl || (!tmdbId && !title)) return { ok: false, hasCached: false };
+  try {
+    const r = await fetch(`${backendUrl}/api/anchor/warm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tmdbId, type, title, year, season, episode, onlyIfCached }),
+      keepalive: true,
+    });
+    return r.ok ? await r.json() : { ok: false, hasCached: false };
+  } catch {
+    return { ok: false, hasCached: false };
+  }
 }
 
 export function signalAnchorProvider({ tmdbId, type = "movie", title = "", year = "", provider, ok, reason = "", backendUrl }) {
