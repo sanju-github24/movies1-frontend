@@ -67,7 +67,8 @@ const BW_KEY = "hls_bw_estimate_v1";
 
 // A stream we fetch through a proxy — the StreamX worker or the backend's CORS
 // proxy — where every request costs an extra hop.
-const isProxied = (u) => /workers\.dev\/\?url=|\/api\/hls-proxy\?/.test(u || "");
+const isProxied = (u) => /workers\.dev\/\?url=|\/api\/hls-proxy\?|\/api\/hdplay4u\//.test(u || "");
+const isHlsUrl = (u) => Boolean(u && (u.includes(".m3u8") || /\/api\/(?:hls-proxy|hdplay4u\/(?:proxy|master|playlist))/.test(u)));
 
 // The languages a source names its per-language streams by ("Bastion Tamil HD 720P").
 const SOURCE_LANG = /\b(English|Hindi|Tamil|Telugu|Malayalam|Kannada|Bengali|Marathi|Punjabi|Gujarati|Urdu|Odia)\b/i;
@@ -608,7 +609,7 @@ const VideoPlayer = ({
     setHoverTime(null);
     setPreviewHasFrame(false);
 
-    if (src.includes(".m3u8") && Hls.isSupported()) {
+    if (isHlsUrl(src) && Hls.isSupported()) {
       // Some external CDNs put an auth token in the master URL's query (e.g. ?in=…)
       // and require it on EVERY request, but hls.js doesn't carry a playlist's query
       // onto its children — so audio renditions/segments would load without it and
@@ -1208,7 +1209,7 @@ const VideoPlayer = ({
     // "Prime" the decoder — a muted play→pause makes the element actually render
     // frames when we seek it (otherwise a never-played <video> can stay black).
     const prime = () => { pv.play().then(() => pv.pause()).catch(() => {}); };
-    if (src && src.includes(".m3u8") && Hls.isSupported()) {
+    if (isHlsUrl(src) && Hls.isSupported()) {
       const q = src.includes("?") ? src.slice(src.indexOf("?") + 1) : "";   // carry token to children
       const pcfg = { maxBufferLength: 4, startLevel: 0, capLevelToPlayerSize: false };
       if (q) {
