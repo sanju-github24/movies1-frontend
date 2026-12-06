@@ -107,7 +107,6 @@ async function resolveFreshMp4(item, forceFresh = false) {
   }
   const proxies = [
     `${WORKER}?url=${encodeURIComponent(item.pageUrl)}`,
-    `${backendUrl}/api/hls-proxy?url=${encodeURIComponent(item.pageUrl)}`,
   ];
   for (const px of proxies) {
     try {
@@ -189,11 +188,11 @@ function normalizeItem(raw, defaultKind, sourceTag, index) {
 function buildXhSources(m3u8Url, rawUrl) {
   const sources = [];
   if (m3u8Url) {
-    sources.push({ name: "Auto / HD (Direct)", url: m3u8Url });
     sources.push({
-      name: "Proxy HLS",
-      url: `${backendUrl}/api/hls-proxy?url=${encodeURIComponent(m3u8Url)}&ref=${encodeURIComponent("https://xhamster.com/")}`,
+      name: "Auto / HD (Cloudflare)",
+      url: `${WORKER}?url=${encodeURIComponent(m3u8Url)}&ref=${encodeURIComponent("https://xhamster.com/")}`,
     });
+    sources.push({ name: "Auto / HD (Direct)", url: m3u8Url });
   }
   if (rawUrl && rawUrl !== m3u8Url) {
     sources.push({ name: "AV1 Direct", url: rawUrl });
@@ -203,7 +202,7 @@ function buildXhSources(m3u8Url, rawUrl) {
 
 function buildPhSources(mediaUrls, fallbackM3u8) {
   const wrap = (u) =>
-    `${backendUrl}/api/hls-proxy?url=${encodeURIComponent(u)}&ref=${encodeURIComponent("https://www.pornhub.org/")}`;
+    `${WORKER}?url=${encodeURIComponent(u)}&ref=${encodeURIComponent("https://www.pornhub.org/")}`;
   const seen = new Set();
   const sources = [];
   const push = (label, rawUrl) => {
