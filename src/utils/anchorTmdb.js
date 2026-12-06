@@ -742,6 +742,19 @@ export async function* moviboxStreams({ tmdbId, type = "movie", season = 1, epis
   }
 }
 
+/**
+ * HDPlay4u's streams for an IMDb / TMDB title, as its own dedicated server:
+ * yields scored multi-language / multi-quality (up to 4K) proxied HLS masters.
+ */
+export async function* hdplay4uStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", backendUrl }) {
+  const list = await hdplay4u({ tmdbId, imdbId, type, season, episode, title, year, backendUrl })().catch(() => null);
+  for (const c of list || []) {
+    if (!c?.url) continue;
+    const score = await manifestScore(c.url, { isMoviebox: false, skipShort: true });
+    if (score >= 0) yield { url: c.url, name: c.name };
+  }
+}
+
 /* ── 1TamilMV, as its own server ─────────────────────────────────────────
    A film there is posted once per language, each language's files on a
    direct link (an MKV the viewer's browser streams from 1TamilMV's CDN —

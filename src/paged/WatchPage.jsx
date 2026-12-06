@@ -15,7 +15,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -141,6 +141,7 @@ const COLOR = {
   "2embed": { glow: "rgba(249,115,22,0.3)", bg: "from-orange-500/10 to-orange-600/5", border: "border-orange-500/30", text: "text-orange-400", dot: "bg-orange-400" },
   modiplay: { glow: "rgba(236,72,153,0.3)", bg: "from-pink-500/10 to-pink-600/5", border: "border-pink-500/30", text: "text-pink-400", dot: "bg-pink-400" },
   vidrift: { glow: "rgba(16,185,129,0.3)", bg: "from-emerald-500/10 to-emerald-600/5", border: "border-emerald-500/30", text: "text-emerald-400", dot: "bg-emerald-400" },
+  hdplay4u: { glow: "rgba(245,158,11,0.3)", bg: "from-amber-500/10 to-amber-600/5", border: "border-amber-500/30", text: "text-amber-400", dot: "bg-amber-400" },
   hls: { glow: "rgba(34,197,94,0.3)", bg: "from-green-500/10 to-green-600/5", border: "border-green-500/30", text: "text-green-400", dot: "bg-green-400" },
 };
 
@@ -187,6 +188,7 @@ const SRV_COLOR = {
   "2embed": "text-orange-400 bg-orange-500/10 border-orange-500/20 hover:border-orange-500/50",
   modiplay: "text-pink-400   bg-pink-500/10   border-pink-500/20   hover:border-pink-500/50",
   vidrift:  "text-emerald-400 bg-emerald-500/10 border-emerald-500/20 hover:border-emerald-500/50",
+  hdplay4u: "text-amber-400  bg-amber-500/10  border-amber-500/20  hover:border-amber-500/50",
   hls: "text-green-400  bg-green-500/10  border-green-500/20  hover:border-green-500/50",
 };
 
@@ -282,6 +284,8 @@ const buildServers = (meta, eps = []) => {
      not offered where the browser cannot play one (Safari, iPhone). */
   if (meta.tmdb_id && canPlayMkv())
     srv.push({ id: "tamilmv", name: "AnchorTMV", label: "Language Posts", icon: <Languages size={14} /> });
+  if (meta.tmdb_id || meta.imdb_id)
+    srv.push({ id: "hdplay4u", name: "HDPlay4u", label: "Multi-Lang · 4K", icon: <Languages size={14} /> });
   // Our uploaded embed mirror — ahead of every third-party server.
   if (meta.html_code || eps.some(e => e.html))
     srv.push({ id: "embed", name: "Multi Audio", label: "Backup Node", icon: <Languages size={14} /> })
@@ -1042,12 +1046,14 @@ const WatchHtmlPage = () => {
   const tmdbSearchFor = useCallback((ep, kind = "anchor") => {
     const TV = movieMeta.content_type === "tv" || episodes.length > 0 || !!ep;
     const s = ep?.season || 1, e = ep?.episodeNumberInSeason || ep?.episode || 1;
-    const key = `${kind}:${movieMeta.tmdb_id}:${TV ? `${s}x${e}` : "movie"}`;
+    const key = `${kind}:${movieMeta.tmdb_id || movieMeta.imdb_id || routeSlug}:${TV ? `${s}x${e}` : "movie"}`;
     const hit = tmdbCacheRef.current.get(key);
     if (hit && Date.now() - hit.created < 30 * 60e3 && !(hit.done && !hit.items.some((x) => !x.bad))) return hit;
+    const streamFns = { movibox: moviboxStreams, tamilmv: tamilmvStreams, hdplay4u: hdplay4uStreams };
+    const streamFn = streamFns[kind] || tmdbStreams;
     const search = {
       key, items: [], at: -1, created: Date.now(),
-      it: (kind === "movibox" ? moviboxStreams : kind === "tamilmv" ? tamilmvStreams : tmdbStreams)({
+      it: streamFn({
         tmdbId: movieMeta.tmdb_id, imdbId: movieMeta.imdb_id || "",
         type: TV ? "tv" : "movie", season: s, episode: e,
         // FilmU's scrapers match on the bare name and year, not our display title.
@@ -1060,7 +1066,7 @@ const WatchHtmlPage = () => {
     };
     tmdbCacheRef.current.set(key, search);
     return search;
-  }, [movieMeta, episodes, backendUrl, tmdbMeta?.original_language]);
+  }, [movieMeta, episodes, backendUrl, tmdbMeta?.original_language, routeSlug]);
   // The viewer picked one from the player's Sources menu.
   const selectTmdbSource = useCallback((src, atSeconds) => {
     const search = tmdbIterRef.current;
@@ -1079,8 +1085,8 @@ const WatchHtmlPage = () => {
   }, []);
 
   const playAnchorTmdb = useCallback(async (ep, kind = "anchor") => {
-    const mb = kind === "movibox" || kind === "tamilmv";
-    const who = kind === "movibox" ? "AnchorMB" : kind === "tamilmv" ? "AnchorTMV" : "AnchorHD";
+    const mb = kind === "movibox" || kind === "tamilmv" || kind === "hdplay4u";
+    const who = kind === "movibox" ? "AnchorMB" : kind === "tamilmv" ? "AnchorTMV" : kind === "hdplay4u" ? "HDPlay4u" : "AnchorHD";
     const TV = movieMeta.content_type === "tv" || episodes.length > 0 || !!ep;
     const s = ep?.season || 1, e = ep?.episodeNumberInSeason || ep?.episode || 1;
     const seq = ++playSeqRef.current;
@@ -1349,6 +1355,7 @@ const WatchHtmlPage = () => {
     if (serverId === "mx") { playMx(ep); return; } // MX has its own async resolve path
     if (serverId === "movibox" && movieMeta.tmdb_id) { playAnchorTmdb(ep, "movibox"); return; }
     if (serverId === "tamilmv" && movieMeta.tmdb_id) { playAnchorTmdb(ep, "tamilmv"); return; }
+    if (serverId === "hdplay4u" && (movieMeta.tmdb_id || movieMeta.imdb_id || movieMeta.title)) { playAnchorTmdb(ep, "hdplay4u"); return; }
 
     const imdb = (movieMeta.imdb_id || "").trim();
     const tmdb = String(movieMeta.tmdb_id || movieMeta.id || "");
@@ -2735,8 +2742,8 @@ const WatchHtmlPage = () => {
             const hidden = (ep) => spoilerProtection && upcoming(ep);
             const play = (ep) => {
               setOpenDropdown(null);
-              // AnchorMB chosen: every episode plays there, in whichever language.
-              if (activeServer?.id === "movibox" || activeServer?.id === "tamilmv") { handlePlayAction(ep, activeServer.id); return; }
+              // AnchorMB/AnchorTMV/HDPlay4u chosen: every episode plays there.
+              if (activeServer?.id === "movibox" || activeServer?.id === "tamilmv" || activeServer?.id === "hdplay4u") { handlePlayAction(ep, activeServer.id); return; }
               // Priority: AnchorHD (our own HLS) → AnchorHD by TMDB id → Omega.
               // The uploaded embed (Multi Audio) is never opened automatically — it
               // is the very last resort, only when there is no stream and no id for
@@ -2758,11 +2765,13 @@ const WatchHtmlPage = () => {
                 cyan: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20 hover:border-cyan-500/40 hover:bg-cyan-500/15",
                 orange: "bg-orange-500/10 text-orange-400 border-orange-500/20 hover:border-orange-500/40 hover:bg-orange-500/15",
                 pink: "bg-pink-500/10 text-pink-400 border-pink-500/20 hover:border-pink-500/40 hover:bg-pink-500/15",
+                amber: "bg-amber-500/10 text-amber-400 border-amber-500/20 hover:border-amber-500/40 hover:bg-amber-500/15",
               };
               return (
                 <div className="mt-2 p-3 rounded-2xl bg-[#0a0a0d] border border-white/[0.06] grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[
                     ...(ep.hasDirect || movieMeta.tmdb_id ? [{ id: "ourhls", label: "AnchorHD", color: "green" }] : []),
+                    ...(movieMeta.tmdb_id || movieMeta.imdb_id ? [{ id: "hdplay4u", label: "HDPlay4u", color: "amber" }] : []),
                     ...(movieMeta.mx_web_url || movieMeta.mx_id ? [{ id: "mx", label: "MX Player", color: "green" }] : []),
                     { id: "imdb_reader", label: "Omega", color: "yellow" },
                     { id: "mirchi", label: "Mirchi", color: "rose" },
