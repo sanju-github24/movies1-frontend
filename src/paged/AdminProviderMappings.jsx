@@ -585,7 +585,7 @@ export default function AdminProviderMappings() {
                     {it.provider === "moviebox"
                       ? `subjectId: ${it.keys?.subjectId || "–"} · dubs: ${it.keys?.dubs?.length || 0}${it.keys?.dubs?.length ? ` (${it.keys.dubs.map((d) => d.language || d.code || "Orig").join(", ")})` : ""}`
                       : it.provider === "hdplay4u"
-                        ? `imdbId: ${it.keys?.imdbId || "–"} · path: ${it.keys?.watchPath || "–"}${it.keys?.languages?.length ? ` · langs: ${it.keys.languages.join(", ")}` : ""}${it.keys?.qualities?.length ? ` · qualities: ${it.keys.qualities.join(", ")}` : ""}`
+                        ? `imdbId: ${it.keys?.imdbId || "–"} · path: ${it.keys?.watchPath || "–"}${it.keys?.seasons?.length ? ` · seasons: ${it.keys.seasons.join(", ")}` : ""}${it.keys?.languages?.length ? ` · langs: ${it.keys.languages.join(", ")}` : ""}${it.keys?.qualities?.length ? ` · qualities: ${it.keys.qualities.join(", ")}` : ""}`
                         : `movieId: ${it.keys?.movieId || "–"} · seasons: ${Object.keys(it.keys?.seasonMovieIds || {}).length}`}
                     {it.lastError ? ` · err: ${it.lastError}` : ""}
                   </p>
