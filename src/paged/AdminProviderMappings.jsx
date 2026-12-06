@@ -41,6 +41,8 @@ export default function AdminProviderMappings() {
     dubs: [],
     movieId: "",
     seasonMovieIds: {},
+    imdbId: "",
+    watchPath: "",
   });
   const [savingPin, setSavingPin] = useState(false);
   const [refetchForm, setRefetchForm] = useState({ tmdbId: "", title: "", type: "movie", provider: "" });
@@ -82,7 +84,7 @@ export default function AdminProviderMappings() {
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.success) throw new Error(d.message || `Pin failed (${r.status})`);
       toast.success("Mapping pinned");
-      setForm({ provider: form.provider, type: form.type, tmdbId: "", matchedTitle: "", matchedYear: "", subjectId: "", detailPath: "", dubs: [], movieId: "", seasonMovieIds: {} });
+      setForm({ provider: form.provider, type: form.type, tmdbId: "", matchedTitle: "", matchedYear: "", subjectId: "", detailPath: "", dubs: [], movieId: "", seasonMovieIds: {}, imdbId: "", watchPath: "" });
       load();
     } catch (err) { toast.error(err.message); }
     setSavingPin(false);
@@ -167,7 +169,7 @@ export default function AdminProviderMappings() {
     setForm({
       provider: candProvider,
       type: cand.type === "tv" ? "tv" : (lookupResult?.type || lookupForm.type),
-      tmdbId: lookupForm.tmdbId.trim() || form.tmdbId || "",
+      tmdbId: lookupForm.tmdbId.trim() || (cand.tmdbId ? String(cand.tmdbId) : "") || form.tmdbId || "",
       matchedTitle: cand.title || lookupResult?.query || "",
       matchedYear: cand.year ? String(cand.year) : "",
       subjectId: candProvider === "moviebox" ? (cand.subjectId || "") : "",
@@ -175,28 +177,33 @@ export default function AdminProviderMappings() {
       dubs: candProvider === "moviebox" ? (cand.dubs || []) : [],
       movieId: candProvider === "castle" ? (cand.movieId || "") : "",
       seasonMovieIds: candProvider === "castle" ? (cand.seasonMovieIds || {}) : {},
+      imdbId: candProvider === "hdplay4u" ? (cand.imdbId || "") : "",
+      watchPath: candProvider === "hdplay4u" ? (cand.watchPath || "") : "",
     });
     toast.info("Filled Pin form below — verify TMDB ID and click Save");
   };
 
   const pinCandidateDirect = async (candProvider, cand) => {
-    const tmdb = lookupForm.tmdbId.trim() || form.tmdbId.trim();
+    const tmdb = lookupForm.tmdbId.trim() || (cand.tmdbId ? String(cand.tmdbId) : "") || form.tmdbId.trim();
     if (!tmdb) {
       applyCandidateToPin(candProvider, cand);
       return toast.warn("Enter the target TMDB ID first, then click Save pinned override");
     }
-    const key = `${candProvider}:${cand.subjectId || cand.movieId}`;
+    const key = `${candProvider}:${cand.subjectId || cand.movieId || cand.imdbId || cand.watchPath}`;
     setPinningCand(key);
     try {
+      const providerFields = candProvider === "moviebox"
+        ? { subjectId: cand.subjectId, detailPath: cand.detailPath, dubs: cand.dubs || [] }
+        : candProvider === "hdplay4u"
+          ? { imdbId: cand.imdbId || "", watchPath: cand.watchPath || "", languages: cand.languages || [], qualities: cand.qualities || [] }
+          : { movieId: cand.movieId, seasonMovieIds: cand.seasonMovieIds || {} };
       const body = {
         provider: candProvider,
-        type: lookupForm.type,
+        type: cand.type === "tv" ? "tv" : lookupForm.type,
         tmdbId: tmdb,
         matchedTitle: cand.title || lookupResult?.query || "",
         matchedYear: cand.year || "",
-        ...(candProvider === "moviebox"
-          ? { subjectId: cand.subjectId, detailPath: cand.detailPath, dubs: cand.dubs || [] }
-          : { movieId: cand.movieId, seasonMovieIds: cand.seasonMovieIds || {} }),
+        ...providerFields,
       };
       const r = await fetch(`${backendUrl}/api/provider-mappings/pin`, {
         method: "PUT",
@@ -223,6 +230,8 @@ export default function AdminProviderMappings() {
       dubs: it.keys?.dubs || [],
       movieId: it.keys?.movieId || "",
       seasonMovieIds: it.keys?.seasonMovieIds || {},
+      imdbId: it.keys?.imdbId || "",
+      watchPath: it.keys?.watchPath || "",
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -235,7 +244,7 @@ export default function AdminProviderMappings() {
             <Database className="w-6 h-6 text-red-500" /> Source ID Mappings
           </h1>
           <p className="text-sm text-gray-400 mt-1">
-            Cached MovieBox &amp; Castle title IDs stored in MongoDB for instant AnchorHD recovery without re-searching.
+            Cached MoviBox, Castle &amp; HDPlay4u title IDs stored in MongoDB for instant AnchorHD recovery without re-searching.
             Pin custom overrides here instead of editing code.
           </p>
         </div>
@@ -260,7 +269,7 @@ export default function AdminProviderMappings() {
         <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 space-y-3">
           <div>
             <p className="font-bold text-sm flex items-center gap-2 text-violet-300">
-              <Compass className="w-4 h-4" /> Find MoviBox subjectId &amp; Castle movieId
+              <Compass className="w-4 h-4" /> Find MoviBox, Castle &amp; HDPlay4u IDs
             </p>
             <p className="text-xs text-gray-400 mt-0.5">
               Search upstream by title or TMDB ID to inspect exact matches, copy IDs, or pin the right match to fix wrong titles.
@@ -276,9 +285,10 @@ export default function AdminProviderMappings() {
               <option value="tv">TV Series</option>
             </select>
             <select value={lookupForm.provider} onChange={(e) => setLookupForm({ ...lookupForm, provider: e.target.value })} className={Input}>
-              <option value="all">Both (MoviBox + Castle)</option>
+              <option value="all">All (MoviBox + Castle + HDPlay4u)</option>
               <option value="moviebox">MoviBox only</option>
               <option value="castle">Castle only</option>
+              <option value="hdplay4u">HDPlay4u only</option>
             </select>
             <button type="submit" disabled={lookingUp}
               className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 font-bold text-sm disabled:opacity-50">
@@ -389,6 +399,55 @@ export default function AdminProviderMappings() {
                   ) : <p className="text-xs text-gray-500">No Castle hits.</p>}
                 </div>
               )}
+
+              {(lookupForm.provider === "all" || lookupForm.provider === "hdplay4u") && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gray-400">
+                    HDPlay4u matches ({lookupResult.hdplay4u?.length || 0})
+                    {lookupResult.hdplay4uError ? <span className="text-red-400 normal-case ml-2">({lookupResult.hdplay4uError})</span> : null}
+                  </p>
+                  {lookupResult.hdplay4u?.length ? (
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                      {lookupResult.hdplay4u.map((c) => {
+                        const k = `hdplay4u:${c.imdbId || c.watchPath}`;
+                        return (
+                          <div key={k} className="rounded-lg border border-gray-800 bg-gray-900/80 p-2.5 flex flex-wrap items-center gap-2">
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-semibold truncate">
+                                {c.title} {c.year ? `(${c.year})` : ""} <span className="text-xs text-gray-400">· {c.type}</span>
+                              </p>
+                              <p className="text-[11px] text-gray-400 break-all">
+                                imdbId: <span className="text-gray-200">{c.imdbId || "–"}</span> · path: <span className="text-gray-200">{c.watchPath}</span>
+                              </p>
+                              {(c.languages?.length > 0 || c.qualities?.length > 0) && (
+                                <p className="text-[11px] text-emerald-300/90 mt-0.5 break-all">
+                                  {c.languages?.length ? `Langs: ${c.languages.join(", ")}` : ""}
+                                  {c.languages?.length && c.qualities?.length ? " · " : ""}
+                                  {c.qualities?.length ? `Qualities: ${c.qualities.join(", ")}` : ""}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button type="button" onClick={() => copyText(c.imdbId || c.watchPath, c.imdbId ? "imdbId" : "watchPath")}
+                                className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-xs text-gray-300 flex items-center gap-1">
+                                <Copy className="w-3 h-3" /> ID
+                              </button>
+                              <button type="button" onClick={() => applyCandidateToPin("hdplay4u", c)}
+                                className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-xs text-blue-300">
+                                Fill
+                              </button>
+                              <button type="button" onClick={() => pinCandidateDirect("hdplay4u", c)} disabled={pinningCand === k}
+                                className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white flex items-center gap-1 disabled:opacity-50">
+                                {pinningCand === k ? <Loader2 className="w-3 h-3 animate-spin" /> : <Pin className="w-3 h-3" />} Pin
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : <p className="text-xs text-gray-500">No HDPlay4u hits.</p>}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -400,7 +459,7 @@ export default function AdminProviderMappings() {
               <RefreshCw className="w-4 h-4" /> Full Refetch (PreDVD → HD / New Languages)
             </p>
             <p className="text-xs text-gray-400 mt-0.5">
-              Clears all MovieBox &amp; Castle caches for a title and pulls fresh IDs, newly added languages, and HD streams.
+              Clears all MoviBox, Castle &amp; HDPlay4u caches for a title and pulls fresh IDs, newly added languages, and HD streams.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
@@ -413,9 +472,10 @@ export default function AdminProviderMappings() {
               <option value="tv">TV Series</option>
             </select>
             <select value={refetchForm.provider} onChange={(e) => setRefetchForm({ ...refetchForm, provider: e.target.value })} className={Input}>
-              <option value="">Both (MoviBox + Castle)</option>
+              <option value="">All (MoviBox + Castle + HDPlay4u)</option>
               <option value="moviebox">MoviBox only</option>
               <option value="castle">Castle only</option>
+              <option value="hdplay4u">HDPlay4u only</option>
             </select>
             <button type="submit" disabled={refetchingTitle}
               className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold text-sm disabled:opacity-50">
@@ -434,6 +494,7 @@ export default function AdminProviderMappings() {
             <select value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })} className={Input}>
               <option value="moviebox">MoviBox</option>
               <option value="castle">Castle</option>
+              <option value="hdplay4u">HDPlay4u</option>
             </select>
             <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className={Input}>
               <option value="movie">Movie</option>
@@ -451,6 +512,13 @@ export default function AdminProviderMappings() {
                 placeholder="MoviBox subjectId (e.g. 8618161652330021112)" className={Input} required />
               <input value={form.detailPath} onChange={(e) => setForm({ ...form, detailPath: e.target.value })}
                 placeholder="MoviBox detailPath (e.g. student-of-the-year-3-Ol6BuNQgDga)" className={Input} required />
+            </div>
+          ) : form.provider === "hdplay4u" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input value={form.imdbId} onChange={(e) => setForm({ ...form, imdbId: e.target.value })}
+                placeholder="IMDb ID (e.g. tt38192494)" className={Input} />
+              <input value={form.watchPath} onChange={(e) => setForm({ ...form, watchPath: e.target.value })}
+                placeholder="Watch path (optional, e.g. /watch/tt38192494)" className={Input} />
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -478,6 +546,7 @@ export default function AdminProviderMappings() {
             <option value="">All providers</option>
             <option value="moviebox">MoviBox</option>
             <option value="castle">Castle</option>
+            <option value="hdplay4u">HDPlay4u</option>
           </select>
           <select value={status} onChange={(e) => setStatus(e.target.value)} className={`${Input} !w-auto`}>
             <option value="">All statuses</option>
@@ -515,7 +584,9 @@ export default function AdminProviderMappings() {
                     {it.tmdbId ? `TMDB ${it.tmdbId} · ` : ""}
                     {it.provider === "moviebox"
                       ? `subjectId: ${it.keys?.subjectId || "–"} · dubs: ${it.keys?.dubs?.length || 0}${it.keys?.dubs?.length ? ` (${it.keys.dubs.map((d) => d.language || d.code || "Orig").join(", ")})` : ""}`
-                      : `movieId: ${it.keys?.movieId || "–"} · seasons: ${Object.keys(it.keys?.seasonMovieIds || {}).length}`}
+                      : it.provider === "hdplay4u"
+                        ? `imdbId: ${it.keys?.imdbId || "–"} · path: ${it.keys?.watchPath || "–"}${it.keys?.languages?.length ? ` · langs: ${it.keys.languages.join(", ")}` : ""}${it.keys?.qualities?.length ? ` · qualities: ${it.keys.qualities.join(", ")}` : ""}`
+                        : `movieId: ${it.keys?.movieId || "–"} · seasons: ${Object.keys(it.keys?.seasonMovieIds || {}).length}`}
                     {it.lastError ? ` · err: ${it.lastError}` : ""}
                   </p>
                 </div>
@@ -526,7 +597,12 @@ export default function AdminProviderMappings() {
                     {busyId === it._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
                     {busyId === it._id ? "Refetching…" : "Refetch"}
                   </button>
-                  <button type="button" onClick={() => copyText(it.provider === "moviebox" ? (it.keys?.subjectId || "") : (it.keys?.movieId || ""), it.provider === "moviebox" ? "subjectId" : "movieId")}
+                  <button type="button" onClick={() => copyText(
+                    it.provider === "moviebox" ? (it.keys?.subjectId || "")
+                      : it.provider === "hdplay4u" ? (it.keys?.imdbId || it.keys?.watchPath || "")
+                      : (it.keys?.movieId || ""),
+                    it.provider === "moviebox" ? "subjectId" : it.provider === "hdplay4u" ? "imdbId" : "movieId"
+                  )}
                     title="Copy source ID"
                     className="p-2 rounded-lg hover:bg-gray-800 text-gray-300"><Copy className="w-4 h-4" /></button>
                   <button type="button" onClick={() => prefillPin(it)} title="Pin / edit IDs"

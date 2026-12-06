@@ -468,9 +468,10 @@ const hdplay4u = (o) => async () => {
   });
   const d = await getJson(`${o.backendUrl}/api/hdplay4u/resolve?${qs}`, 20000);
   if (!d?.ok || !Array.isArray(d.streams) || !d.streams.length) return null;
+  const fastStart = Boolean(d.pinned || d.cached);
   return d.streams
     .filter((s) => s?.url)
-    .map((s) => {
+    .map((s, i) => {
       const langs = (s.languages || []).map((l) => l.name || l.code).filter(Boolean);
       const topQ = s.qualities?.[0]?.label || "";
       const label = s.label && !/^Stream \d+$/i.test(s.label) ? s.label : "";
@@ -479,6 +480,7 @@ const hdplay4u = (o) => async () => {
         name: `HDPlay4u • ${[label, desc, topQ].filter(Boolean).join(" ")}`.replace(/\s+/g, " ").trim(),
         url: s.url,
         own: true,
+        ...(fastStart ? { fastStart: true, score: 50 - i / 1000 } : {}),
       };
     });
 };

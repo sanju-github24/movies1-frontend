@@ -1197,6 +1197,7 @@ const WatchHtmlPage = () => {
       if (failed) {
         failed.bad = true;   // never offered again from this search
         const prov = /^Castle\b/i.test(failed.name || "") ? "castle"
+          : /^HDPlay4u\b/i.test(failed.name || "") ? "hdplay4u"
           : (failed.isMoviebox || /^MoviBox\b/i.test(failed.name || "") || isMovieboxUrl(failed.url)) ? "moviebox" : "";
         if (prov && movieMeta?.tmdb_id) {
           signalAnchorProvider({
