@@ -520,15 +520,31 @@ const providersForKey = (o, key) => {
   }
 };
 
-// Build the provider list for the given admin order (array of enabled keys).
-// Unlisted known keys are dropped (admin disabled them); an empty/absent order
-// falls back to the built-in order so the player always has its sources.
+// Build the provider list for the given order (array of enabled keys), tagging
+// each ask fn with its server key so only `own` uses the short CDN timeout.
 const providers = (o, order) => {
   const keys = Array.isArray(order) && order.length ? order : DEFAULT_SERVER_ORDER;
   const out = [];
-  for (const key of keys) out.push(...providersForKey(o, key));
+  for (const key of keys) {
+    for (const fn of providersForKey(o, key)) out.push({ key, fn });
+  }
   return out;
 };
+
+// Reorder saved server keys so any admin-pinned provider(s) for this title play
+// first (keeping their relative saved order); otherwise strictly follow `order`.
+export function prioritizePinnedOrder(savedOrder, pinnedKeys = []) {
+  const base = Array.isArray(savedOrder) && savedOrder.length ? savedOrder : DEFAULT_SERVER_ORDER;
+  const known = new Set(DEFAULT_SERVER_ORDER);
+  const pinned = (Array.isArray(pinnedKeys) ? pinnedKeys : []).filter((k) => known.has(k));
+  if (!pinned.length) return base;
+  const pinnedOrdered = [
+    ...base.filter((k) => pinned.includes(k)),
+    ...pinned.filter((k) => !base.includes(k)),
+  ];
+  const pinnedSet = new Set(pinnedOrdered);
+  return [...pinnedOrdered, ...base.filter((k) => !pinnedSet.has(k))];
+}
 
 // Admin-set order + MovieBox 30s skip setting, fetched once and cached ~a minute (public GET).
 let _orderCache = null, _skipShortCache = false, _orderAt = 0;
@@ -675,15 +691,19 @@ export function signalAnchorProvider({ tmdbId, type = "movie", title = "", year 
 export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", original = "", backendUrl }) {
   const seen = new Set();
   const base = { tmdbId, imdbId: /^tt\d+$/.test(imdbId || "") ? imdbId : "", type, season, episode, year: String(year || "").slice(0, 4), original, backendUrl };
-  const { order } = await fetchAnchorConfig(backendUrl);   // admin order, else the default
+  const [{ order }, warm] = await Promise.all([
+    fetchAnchorConfig(backendUrl),   // admin saved order, else the default
+    withTimeout(warmAnchor({ tmdbId, type, title, year: base.year, season, episode, onlyIfCached: true, backendUrl }), 2500),
+  ]);
+  const effectiveOrder = prioritizePinnedOrder(order, warm?.pinned);
 
   /* Ask every provider for one title, best first. Shared across the title
      fallbacks so a stream already seen is never offered twice. */
   async function* askFor(o) {
     const mbSkipShort = await getMovieboxSkipShort(o.backendUrl);
-    const asked = providers(o, order).map((ask, i) => {
-      const p = Promise.resolve().then(ask).catch(() => null);
-      return i === 0 ? withTimeout(p, OWN_TIMEOUT) : p;
+    const asked = providers(o, effectiveOrder).map(({ key, fn }) => {
+      const p = Promise.resolve().then(fn).catch(() => null);
+      return key === "own" ? withTimeout(p, OWN_TIMEOUT) : p;
     });
     for (const pending of asked) {
       const got = await pending;
