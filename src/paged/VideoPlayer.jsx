@@ -110,6 +110,25 @@ const langMap = {
   return `Track ${(track.id ?? 0) + 1}`;
 };
 
+// When a stream includes multiple audio tracks for the same language (e.g. 5.1 & Stereo),
+// label them cleanly so viewers can tell them apart.
+const formatAudioLabel = (track, allTracks = []) => {
+  const base = getLanguageName(track);
+  if (!track) return base;
+  const dupCount = (allTracks || []).filter((x) => getLanguageName(x) === base).length;
+  if (dupCount <= 1) return base;
+  const rawName = String(track.name || "");
+  const ch = String(track.attrs?.CHANNELS || track.channels || "").split("/")[0].trim();
+  const paren = rawName.match(/\(([^)]+)\)/)?.[1]?.trim();
+  let tag = "";
+  if (/7\.1|8ch/i.test(rawName) || ch === "8") tag = "7.1";
+  else if (/5\.1|6ch/i.test(rawName) || ch === "6") tag = "5.1";
+  else if (/stereo|2\.0|2ch/i.test(rawName) || ch === "2") tag = "Stereo";
+  else if (/mono|1\.0|1ch/i.test(rawName) || ch === "1") tag = "Mono";
+  else if (paren && !base.toLowerCase().includes(paren.toLowerCase())) tag = paren;
+  return tag && !base.includes(`(${tag})`) ? `${base} (${tag})` : base;
+};
+
 /* ── Audio languages ─────────────────────────────────────────────────────
    Some streams put each language in an audio group of its own, with the
    video listed once per group. hls.audioTracks names only the group playing
@@ -1653,7 +1672,7 @@ const VideoPlayer = ({
                           ))
                         : (audioTracks.length ? audioTracks.map((t, i) => (
                             <button key={i} onClick={() => { changeAudio(i); setShowSettings(null); }} className={`w-full flex items-center gap-2 px-4 py-2 transition-colors ${currentAudioTrackId === i ? 'text-blue-400' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
-                              {currentAudioTrackId === i ? <Check size={15} className="text-blue-400 shrink-0"/> : <span className="w-[15px] shrink-0" />}<span className="text-sm font-medium truncate">{getLanguageName(t)}</span>
+                              {currentAudioTrackId === i ? <Check size={15} className="text-blue-400 shrink-0"/> : <span className="w-[15px] shrink-0" />}<span className="text-sm font-medium truncate">{formatAudioLabel(t, audioTracks)}</span>
                             </button>
                           )) : <p className="px-4 py-2 text-xs text-white/40">One track</p>)}
                       {!streamLangs && extraLangs.map((v) => (
@@ -1739,7 +1758,7 @@ const VideoPlayer = ({
               )) : <p className="px-4 py-3 text-sm text-white/40">Not available</p>)}
               {showSettings === 'audio' && !streamLangs && (audioTracks.length ? audioTracks.map((t, i) => (
                 <button key={i} onClick={() => { changeAudio(i); setShowSettings(null); }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentAudioTrackId === i ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
-                  <span className="text-sm font-medium">{getLanguageName(t)}</span>{currentAudioTrackId === i && <Check size={16} className="text-blue-400"/>}
+                  <span className="text-sm font-medium">{formatAudioLabel(t, audioTracks)}</span>{currentAudioTrackId === i && <Check size={16} className="text-blue-400"/>}
                 </button>
               )) : <p className="px-4 py-3 text-sm text-white/40">Not available</p>)}
               {showSettings === 'audio' && !streamLangs && extraLangs.map((v) => (
@@ -1928,7 +1947,7 @@ const VideoPlayer = ({
             {audioTracks.map((t, i) => (
               <button key={i} onClick={() => { changeAudio(i); scheduleEndLangIntro(1200); }}
                 className={`px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all shrink-0 ${currentAudioTrackId === i ? "bg-white text-black" : "text-white/80 hover:bg-white/10"}`}>
-                {getLanguageName(t)}
+                {formatAudioLabel(t, audioTracks)}
               </button>
             ))}
             {extraLangs.map((v) => (
