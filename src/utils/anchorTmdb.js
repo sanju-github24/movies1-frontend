@@ -452,6 +452,37 @@ const castle = (o) => async () => {
     }));
 };
 
+/* HDPlay4u (hdplay4u.tv): multi-language (in-manifest audio tracks) + multi-quality
+   (up to 4K) + subtitles HLS streams, resolved by IMDb/TMDB/title via /api/hdplay4u/resolve.
+   Its CDNs require Referer: hdplay4u.tv and serve manifests with decoy extensions
+   (.jpg/.css/.html/.png/.js), so /api/hdplay4u/proxy rewrites playlists and streams segments. */
+const hdplay4u = (o) => async () => {
+  if (!o.backendUrl || (!o.imdbId && !o.tmdbId && !o.title)) return null;
+  const qs = new URLSearchParams({
+    ...(o.imdbId ? { imdb: o.imdbId } : {}),
+    ...(o.tmdbId ? { tmdb: String(o.tmdbId) } : {}),
+    ...(o.title ? { title: o.title } : {}),
+    ...(o.year ? { year: String(o.year) } : {}),
+    type: o.type || "movie",
+    ...(o.type === "tv" ? { season: String(o.season), episode: String(o.episode) } : {}),
+  });
+  const d = await getJson(`${o.backendUrl}/api/hdplay4u/resolve?${qs}`, 20000);
+  if (!d?.ok || !Array.isArray(d.streams) || !d.streams.length) return null;
+  return d.streams
+    .filter((s) => s?.url)
+    .map((s) => {
+      const langs = (s.languages || []).map((l) => l.name || l.code).filter(Boolean);
+      const topQ = s.qualities?.[0]?.label || "";
+      const label = s.label && !/^Stream \d+$/i.test(s.label) ? s.label : "";
+      const desc = langs.slice(0, 4).join(", ");
+      return {
+        name: `HDPlay4u • ${[label, desc, topQ].filter(Boolean).join(" ")}`.replace(/\s+/g, " ").trim(),
+        url: s.url,
+        own: true,
+      };
+    });
+};
+
 // Our own CDN. A title can be on it without this page's row knowing it.
 const ownStream = (o) => async () => {
   const qs = new URLSearchParams({ tmdbId: String(o.tmdbId), type: o.type, season: String(o.season), episode: String(o.episode) });
@@ -467,6 +498,7 @@ export const SERVER_DEFS = [
   { key: "own", label: "AnchorHD · our CDN" },
   { key: "castle", label: "Castle · multi-language" },
   { key: "moviebox", label: "MoviBox · multi-language" },
+  { key: "hdplay4u", label: "HDPlay4u · multi-language & 4K" },
   { key: "languages", label: "India4Movies / HDHub4u / 1TamilMV" },
   { key: "singularity", label: "Singularity" },
   { key: "bingr", label: "BingR servers" },
@@ -479,6 +511,7 @@ const providersForKey = (o, key) => {
     case "own": return [ownStream(o)];
     case "castle": return [castle(o)];
     case "moviebox": return [moviboxHls(o)];
+    case "hdplay4u": return [hdplay4u(o)];
     case "languages": return byLanguages(o);
     case "singularity": return [singularity(o)];
     case "bingr": return BINGR.map(([srv, name]) => bingr(o, srv, name));

@@ -18,6 +18,7 @@ const DEFS = [
   { key: "own", label: "AnchorHD · our CDN" },
   { key: "castle", label: "Castle · multi-language" },
   { key: "moviebox", label: "MoviBox · multi-language" },
+  { key: "hdplay4u", label: "HDPlay4u · multi-language & 4K" },
   { key: "languages", label: "India4Movies / HDHub4u / 1TamilMV" },
   { key: "singularity", label: "Singularity" },
   { key: "bingr", label: "BingR servers" },
