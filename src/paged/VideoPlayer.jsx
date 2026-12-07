@@ -1913,7 +1913,7 @@ const VideoPlayer = ({
 
       {/* --- HUD: TOP --- */}
       <div
-        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute top-0 inset-x-0 py-3 sm:py-5 md:py-8 touch-land:py-1.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 via-black/15 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}
+        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute top-0 inset-x-0 py-3 sm:py-5 md:py-8 touch-land:py-1.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}
         style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
       >
         <div className="flex items-center gap-2 sm:gap-4 md:gap-5 flex-1 min-w-0">
@@ -2065,7 +2065,7 @@ const VideoPlayer = ({
 
       {/* --- HUD: BOTTOM (CLEAN HUD) --- */}
       <div
-        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/75 via-black/30 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
+        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/85 via-black/50 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
         style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
       >
         <div className="relative mb-2 sm:mb-4 touch-land:mb-1">
@@ -2092,7 +2092,7 @@ const VideoPlayer = ({
                 edge. Finger, pen and mouse alike: press, slide, let go — it
                 seeks where it was let go, the preview following the finger, the
                 controls held up meanwhile. A taller hit area on a phone. */}
-            <div ref={progressBarRef} className="relative py-3 sm:py-2 cursor-pointer group/progress"
+            <div ref={progressBarRef} className="relative py-3.5 sm:py-2.5 touch-land:py-3 cursor-pointer group/progress"
                 style={{ touchAction: "none" }}
                 onPointerDown={(e) => {
                   if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -2116,11 +2116,11 @@ const VideoPlayer = ({
                 onMouseLeave={() => { if (!scrubbingRef.current) setHoverTime(null); }}>
               {/* As JioHotstar draws it: a thin grey track, blue up to the playhead,
                   a white knob on it — shown always, not only on hover. */}
-              <div className="relative h-[3px] group-hover/progress:h-[5px] w-full bg-white/25 rounded-full transition-all">
+              <div className="relative h-[4px] group-hover/progress:h-[6px] w-full bg-white/25 rounded-full transition-all">
                 <div className="absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] duration-200" style={{ width: `${duration ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0}%` }} />
                 <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff]" style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
                 {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70" style={{ left: `${hoverPct}%` }} />}
-                <div className="absolute top-1/2 w-3.5 h-3.5 -mt-[7px] -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform"
+                <div className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform"
                   style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
               </div>
             </div>
