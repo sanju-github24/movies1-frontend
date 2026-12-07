@@ -1022,6 +1022,11 @@ const VideoPlayer = ({
          spent before the first fragment — the first fragment measures it
          anyway. */
       const proxied = isProxied(src);
+      const saveData = !!navigator.connection?.saveData;
+      const tier = saveData ? "saveData" : proxied ? "proxied" : "direct";
+      const maxBufLen = saveData ? 20 : proxied ? (smallScreen ? 30 : 60) : (smallScreen ? 90 : 300);
+      const maxMaxBufLen = saveData ? 40 : proxied ? (smallScreen ? 60 : 120) : (smallScreen ? 300 : 900);
+      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 30 : 60) : (smallScreen ? 60 : 180);
 
       const resumeAt = startTimeRef.current > 1 ? startTimeRef.current : 0;
       const cfg = {
@@ -1039,10 +1044,10 @@ const VideoPlayer = ({
         capLevelOnFPSDrop: true,           // auto-quality is capped to 720p on phones
                                            // in MANIFEST_PARSED (see autoLevelCapping)
 
-        // Aggressive forward buffering across all HLS servers so skipping loads instantly like YouTube
-        maxBufferLength: smallScreen ? 90 : 300,
-        maxMaxBufferLength: smallScreen ? 300 : 900,
-        maxBufferSize: (smallScreen ? 60 : 180) * 1000 * 1000,
+        // Tiered forward buffer: big aggressive buffer for direct CDN streams, smaller for proxied/saveData
+        maxBufferLength: maxBufLen,
+        maxMaxBufferLength: maxMaxBufLen,
+        maxBufferSize: maxBufSizeMb * 1000 * 1000,
         backBufferLength: smallScreen ? 20 : 60,
         maxBufferHole: 0.5,
         maxFragLookUpTolerance: 0.2,
@@ -1069,8 +1074,37 @@ const VideoPlayer = ({
       }
       const hls = new Hls(cfg);
       hlsRef.current = hls;
+      console.info(`[VideoPlayer] buffer tier: ${tier}, maxBufferLength=${maxBufLen}, smallScreen=${smallScreen}`);
       hls.loadSource(src);
       hls.attachMedia(video);
+
+      // Pause > 30s stops background segment downloads; resume or seek while paused restarts loading
+      let pauseT = null;
+      let loadStopped = false;
+      const onPause = () => {
+        clearTimeout(pauseT);
+        pauseT = setTimeout(() => {
+          loadStopped = true;
+          try { hls.stopLoad(); } catch { /* ignore */ }
+        }, 30000);
+      };
+      const onPlay = () => {
+        const hadPause = Boolean(pauseT || loadStopped);
+        clearTimeout(pauseT);
+        pauseT = null;
+        if (loadStopped || hadPause) {
+          loadStopped = false;
+          try { hls.startLoad(videoRef.current?.currentTime ?? -1); } catch { /* ignore */ }
+        }
+      };
+      const onSeeking = () => {
+        if (!loadStopped) return;
+        loadStopped = false;
+        try { hls.startLoad(videoRef.current?.currentTime ?? -1); } catch { /* ignore */ }
+      };
+      video.addEventListener("pause", onPause);
+      video.addEventListener("play", onPlay);
+      video.addEventListener("seeking", onSeeking);
 
       const syncTracks = () => {
         const langs = allAudio(hls);
@@ -1263,6 +1297,10 @@ const VideoPlayer = ({
       window.addEventListener("pageshow", onWake);
 
       return () => {
+        clearTimeout(pauseT);
+        video.removeEventListener("pause", onPause);
+        video.removeEventListener("play", onPlay);
+        video.removeEventListener("seeking", onSeeking);
         clearInterval(watchdog);
         clearTimeout(pending);
         document.removeEventListener("visibilitychange", onWake);
@@ -1671,9 +1709,10 @@ const VideoPlayer = ({
   const positionCues = useCallback((track) => {
     if (!track || !track.cues) return;
     const { line, delay } = subStyleRef.current;
+    const effectiveLine = showControlsRef.current ? Math.min(line, 72) : line;
     for (const cue of track.cues) {
       cue.snapToLines = false;
-      cue.line = line;        // % from the top — 86 by default, clear of the bottom bar
+      cue.line = effectiveLine; // % from the top — lift clear of bottom bar when HUD is visible
       cue.align = "center";
       cue.position = 50;
       /* Sync: each cue moved by the change since it was last moved, so a
@@ -1712,7 +1751,7 @@ const VideoPlayer = ({
       tracks.removeEventListener?.("change", attach);
       for (let i = 0; i < tracks.length; i++) tracks[i].removeEventListener("cuechange", onCueChange);
     };
-  }, [currentSubtitleId, positionCues, externalSubUrl, subStyle.line, subStyle.delay]);
+  }, [currentSubtitleId, positionCues, externalSubUrl, subStyle.line, subStyle.delay, showControls]);
 
   const changeSubtitles = (id) => {
     if (hlsRef.current) {
