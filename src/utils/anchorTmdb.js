@@ -665,13 +665,13 @@ function titleVariants(title) {
   return [...new Set(out.filter((x) => x && x.length >= 2))];
 }
 
-export async function warmAnchor({ tmdbId, type = "movie", title = "", year = "", season = 1, episode = 1, onlyIfCached = true, backendUrl }) {
-  if (!backendUrl || (!tmdbId && !title)) return { ok: false, hasCached: false };
+export async function warmAnchor({ tmdbId, imdbId = "", type = "movie", title = "", year = "", season = 1, episode = 1, onlyIfCached = true, backendUrl }) {
+  if (!backendUrl || (!tmdbId && !imdbId && !title)) return { ok: false, hasCached: false };
   try {
     const r = await fetch(`${backendUrl}/api/anchor/warm`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tmdbId, type, title, year, season, episode, onlyIfCached }),
+      body: JSON.stringify({ tmdbId, imdbId, type, title, year, season, episode, onlyIfCached }),
       keepalive: true,
     });
     return r.ok ? await r.json() : { ok: false, hasCached: false };
@@ -770,10 +770,21 @@ export async function* moviboxStreams({ tmdbId, type = "movie", season = 1, epis
  */
 export async function* hdplay4uStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", backendUrl }) {
   const list = await hdplay4u({ tmdbId, imdbId, type, season, episode, title, year, backendUrl })().catch(() => null);
-  for (const c of list || []) {
-    if (!c?.url) continue;
-    const score = await manifestScore(c.url, { isMoviebox: false, skipShort: true });
-    if (score >= 0) yield { url: c.url, name: c.name };
+  const candidates = (list || []).filter((c) => c?.url);
+  if (!candidates.length) return;
+  // Fast-path: DB-cached or admin-pinned matches play immediately without redundant manifest round-trips
+  if (candidates.every((c) => c.fastStart)) {
+    for (const c of candidates) yield { url: c.url, name: c.name };
+    return;
+  }
+  const scored = await Promise.all(
+    candidates.map(async (c, i) => ({
+      ...c,
+      score: c.fastStart ? (50 - i / 1000) : await manifestScore(c.url, { isMoviebox: false, skipShort: true }),
+    }))
+  );
+  for (const c of scored.filter((x) => x.score >= 0).sort((a, b) => b.score - a.score)) {
+    yield { url: c.url, name: c.name };
   }
 }
 

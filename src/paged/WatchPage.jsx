@@ -15,7 +15,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -1171,11 +1171,28 @@ const WatchHtmlPage = () => {
     if (!key || prefetchedForRef.current === key || isLiveNow(movieMeta)) return;
     prefetchedForRef.current = key;
     const t = setTimeout(() => {
+      const targetEp = numberedEpisodes.length
+        ? ((() => {
+            const saved = readOne(key);
+            return (saved && numberedEpisodes.find((x) => String(x.season || 1) === String(saved.season)
+              && String(x.episodeNumberInSeason || x.episode) === String(saved.episode))) || numberedEpisodes[0];
+          })())
+        : null;
+      if (movieMeta.tmdb_id || movieMeta.imdb_id || movieMeta.title) {
+        warmAnchor({
+          tmdbId: movieMeta.tmdb_id || "",
+          imdbId: movieMeta.imdb_id || "",
+          type: numberedEpisodes.length || movieMeta.content_type === "tv" ? "tv" : "movie",
+          title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
+          year: movieMeta.year || "",
+          season: targetEp?.season || 1,
+          episode: targetEp?.episodeNumberInSeason || targetEp?.episode || 1,
+          onlyIfCached: true,
+          backendUrl,
+        });
+      }
       if (numberedEpisodes.length) {
-        const saved = readOne(key);
-        const ep = (saved && numberedEpisodes.find((x) => String(x.season || 1) === String(saved.season)
-          && String(x.episodeNumberInSeason || x.episode) === String(saved.episode))) || numberedEpisodes[0];
-        prefetchRef.current?.(ep);
+        prefetchRef.current?.(targetEp);
         return;
       }
       const own = movieMeta.hls_url || movieMeta.video_url;
