@@ -8,6 +8,7 @@ import usePartyReactions from "../hooks/usePartyReactions";
 import { buildLoginReturnUrl, getPartyAuthSession, REACTION_EMOJIS } from "../utils/partyAuth";
 import ReactionLayer from "../components/party/ReactionLayer";
 import ReadyCheck from "../components/party/ReadyCheck";
+import PartyHistory from "../components/party/PartyHistory";
 import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
@@ -3452,6 +3453,21 @@ const VideoPlayer = ({
                           </button>
                         </div>
                       </div>
+                      <PartyHistory
+                        variant="panel"
+                        onRestarted={(data, entry) => {
+                          const pt = entry?.title || {};
+                          const sameSlug = pt.slug && partyTitleInfo?.slug && pt.slug === partyTitleInfo.slug;
+                          const sameId = pt.id && tmdbId && String(pt.id) === String(tmdbId);
+                          const sameEp = (pt.season || null) === (isSeries ? currentSeason : null)
+                            && (pt.episode || null) === (isSeries ? currentEpNum : null);
+                          if ((sameSlug || sameId) && sameEp) {
+                            party.connect(data.code, { ready: !isBuffering });
+                            return true;
+                          }
+                          return false;
+                        }}
+                      />
                     </div>
                   ) : (
                     <div className="space-y-3">

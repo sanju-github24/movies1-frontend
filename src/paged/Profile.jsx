@@ -10,6 +10,7 @@ import { readContinueList, removeProgress, progressPercent, timeLeft } from "../
 import ProfileEditor from "../components/ProfileEditor";
 import AdminToolsCard from "../components/AdminToolsCard";
 import { readWatchlist, removeFromWatchlist } from "../utils/watchlist";
+import PartyHistory from "../components/party/PartyHistory";
 
 /* The viewer's own page: who is watching, and what they were in the middle
    of. Account details, languages and help live one level in, under Help &
@@ -273,6 +274,8 @@ export default function Profile() {
             </div>
           </section>
         )}
+
+        <PartyHistory variant="profile" />
       </div>
 
       {editor && (
