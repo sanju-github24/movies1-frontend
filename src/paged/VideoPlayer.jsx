@@ -366,6 +366,12 @@ const VideoPlayer = ({
   const lastPartySeqRef = useRef(0);
   const lastPartyEpSyncRef = useRef("");
   const lastDebugLogRef = useRef(0);
+  const needsPartySnapRef = useRef(false);
+  const localLangSwitchRef = useRef(false);
+  const [localLangOffsetSec, setLocalLangOffsetSec] = useState(0);
+  const localLangOffsetRef = useRef(0);
+  localLangOffsetRef.current = localLangOffsetSec;
+  const syncVideoToPartyRef = useRef(null);
   const onPartyEpisodeSyncRef = useRef(onPartyEpisodeSync);
   onPartyEpisodeSyncRef.current = onPartyEpisodeSync;
   const [syncingParty, setSyncingParty] = useState(false);
@@ -693,7 +699,17 @@ const VideoPlayer = ({
   const switchVersion = (v, remember = true) => {
     if (!v || v.url === src) return;
     if (remember) { try { localStorage.setItem(AUDIO_PREF_KEY, v.lang); } catch {} }
-    onSourceSelect?.(v, videoRef.current?.currentTime || 0);
+    if (partyActiveRef.current) {
+      needsPartySnapRef.current = true;
+      localLangSwitchRef.current = true;
+      setSyncingParty(true);
+      clearTimeout(syncingTimerRef.current);
+      syncingTimerRef.current = setTimeout(() => setSyncingParty(false), 3500);
+    }
+    const at = partyActiveRef.current && partyRef.current?.state
+      ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
+      : (videoRef.current?.currentTime || 0);
+    onSourceSelect?.(v, at);
   };
 
   // Per-episode TMDB still — same field logic as WatchPage. Returns "" when the
@@ -1509,10 +1525,14 @@ const VideoPlayer = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
 
-  // Always start playing. If the browser blocks unmuted autoplay, retry muted.
+  // Always start playing (unless Watch Party is paused/pending — then align to party state cleanly).
   const tryAutoplay = () => {
     const v = videoRef.current;
     if (!v) return;
+    if (partyActiveRef.current && partyRef.current?.state) {
+      syncVideoToPartyRef.current?.();
+      return;
+    }
     const p = v.play();
     if (p && p.catch) p.catch(() => {
       v.muted = true;
@@ -1605,7 +1625,10 @@ const VideoPlayer = ({
       const maxMaxBufLen = saveData ? 40 : proxied ? (smallScreen ? 60 : 120) : (smallScreen ? 300 : 900);
       const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 30 : 60) : (smallScreen ? 60 : 180);
 
-      const resumeAt = startTimeRef.current > 1 ? startTimeRef.current : 0;
+      const partyStartAt = partyActiveRef.current && partyRef.current?.state
+        ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
+        : 0;
+      const resumeAt = partyStartAt > 1 ? partyStartAt : (startTimeRef.current > 1 ? startTimeRef.current : 0);
       const cfg = {
         enableWorker: true,
         lowLatencyMode: false,             // VOD — LL-HLS part loading only adds work
@@ -1778,7 +1801,14 @@ const VideoPlayer = ({
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => setSubtitleTracks(hls.subtitleTracks || []));
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => { setAudioTracks(allAudio(hls)); applyPreferredAudio(hls); });
       // data.id counts within the group now playing; the menu counts all languages.
-      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => setCurrentAudioTrackId(playingAudioIndex(hls, allAudio(hls))));
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
+        setCurrentAudioTrackId(playingAudioIndex(hls, allAudio(hls)));
+        if (partyActiveRef.current && partyRef.current?.state) {
+          needsPartySnapRef.current = true;
+          localLangSwitchRef.current = true;
+          setTimeout(() => syncVideoToPartyRef.current?.(), 80);
+        }
+      });
       hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_, data) => setCurrentSubtitleId(data.id));
       // Keep the quality menu honest about what's actually playing (-1 = Auto).
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
@@ -1835,6 +1865,9 @@ const VideoPlayer = ({
         mediaRetries = 0; backoff = 500;
         setReconnecting(false);
         syncBuffered(videoRef.current);
+        if (needsPartySnapRef.current && partyActiveRef.current && partyRef.current?.state) {
+          syncVideoToPartyRef.current?.();
+        }
         // Playback is running — now it's safe to pull the subtitle track.
         maybeEnableDefaultSub(hls);
         const now = Date.now();
@@ -1921,10 +1954,13 @@ const VideoPlayer = ({
       };
     } else {
       // Native HLS (iPhone Safari): let the OS player prefetch, and start at the
-      // resume point via the media fragment so it doesn't load from 0 and seek.
+      // resume point (or live Watch Party clock) via the media fragment.
       video.preload = "auto";
-      video.src = startTimeRef.current > 1
-        ? `${src}${src.includes("#") ? "" : `#t=${Math.floor(startTimeRef.current)}`}`
+      const nativeStart = partyActiveRef.current && partyRef.current?.state
+        ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
+        : startTimeRef.current;
+      video.src = nativeStart > 1
+        ? `${src}${src.includes("#") ? "" : `#t=${Math.floor(nativeStart)}`}`
         : src;
       /* The OS player has no loader we can restart, so recover by re-attaching
          the source at the current position — on a media error, when the network
@@ -2019,6 +2055,10 @@ const VideoPlayer = ({
 
   // Switch audio track + remember the choice (used by the menu and the language bar).
   const changeAudio = (i) => {
+    if (partyActiveRef.current) {
+      needsPartySnapRef.current = true;
+      localLangSwitchRef.current = true;
+    }
     pickAudio(hlsRef.current, audioTracks[i]);
     setCurrentAudioTrackId(i);
     try { localStorage.setItem(AUDIO_PREF_KEY, audioTracks[i]?.lang || audioTracks[i]?.name || ""); } catch {}
@@ -2040,10 +2080,12 @@ const VideoPlayer = ({
   useEffect(() => {
     if (audioTracks.length > 1 && !langBarShownRef.current) {
       langBarShownRef.current = true;
-      setLangIntro(true);
+      setLangIntro(!partyActiveRef.current);
       setShowLangBar(true);
-      setShowControls(false);
-      showControlsRef.current = false;
+      if (!partyActiveRef.current) {
+        setShowControls(false);
+        showControlsRef.current = false;
+      }
       scheduleEndLangIntro(5000);
     }
   }, [audioTracks]);
@@ -2083,12 +2125,15 @@ const VideoPlayer = ({
     try { pref = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch {}
     pref = pref || preferredAudioLang;
     const want = pref && langOptions.find((v) => audioMatchesLang({ name: v.lang, lang: NAME_TO_CODE[v.lang.toLowerCase()] || "" }, pref));
-    if (want && want.url !== src) switchVersion(want, false);
+    // Never yank a playing stream mid-party when background sources populate; offer the language bar quietly instead.
+    if (!partyActiveRef.current && want && want.url !== src) switchVersion(want, false);
     langBarShownRef.current = true;
-    setLangIntro(true);
+    setLangIntro(!partyActiveRef.current);
     setShowLangBar(true);
-    setShowControls(false);
-    showControlsRef.current = false;
+    if (!partyActiveRef.current) {
+      setShowControls(false);
+      showControlsRef.current = false;
+    }
     scheduleEndLangIntro(5000);
   }, [streamLangKey]);
 
@@ -2358,32 +2403,25 @@ const VideoPlayer = ({
   };
   keyActionsRef.current = { togglePlay, handleFullscreen, changeSubtitles, applySpeed, playNext, playPrev };
 
-  // Watch Party: report player buffer readiness to server so everyone waits smoothly when needed.
+  // Watch Party: report player buffer readiness unless user is mid-swap on their own local audio stream.
   useEffect(() => {
     if (!partyActive) return;
+    if (localLangSwitchRef.current && isBuffering) return;
     partyRef.current?.sendReady?.(!isBuffering);
   }, [partyActive, isBuffering]);
 
-  // Watch Party: apply authoritative room state transitions (play/pause/seek/rate/episode/startAtServerMs).
-  useEffect(() => {
-    const st = party?.state;
+  // Helper to snap <video> cleanly to live Watch Party clock (used on state updates + language/src switches).
+  const syncVideoToPartyNow = useCallback((overrideState = null) => {
+    const p = partyRef.current;
+    const st = overrideState || p?.state;
     const v = videoRef.current;
-    if (!partyActive || !st || !v) return;
+    if (!p?.active || !st || !v) return;
 
+    const langShift = localLangOffsetRef.current || 0;
     const seqChanged = st.seq !== lastPartySeqRef.current;
     lastPartySeqRef.current = st.seq;
 
-    // Episode switch sync from host
-    if (st.title && st.title.season != null && st.title.episode != null && onPartyEpisodeSyncRef.current) {
-      const targetKey = `${st.title.id || ""}|${st.title.season}|${st.title.episode}`;
-      const localKey = `${tmdbId || imdbId || partyTitleInfo?.id || partyTitleInfo?.slug || title || ""}|${currentSeason}|${currentEpNum}`;
-      if (targetKey !== localKey && targetKey !== lastPartyEpSyncRef.current) {
-        lastPartyEpSyncRef.current = targetKey;
-        onPartyEpisodeSyncRef.current(st.title);
-      }
-    }
-
-    if (!seqChanged && nudgeDirRef.current !== 0) return;
+    if (!seqChanged && nudgeDirRef.current !== 0 && !needsPartySnapRef.current) return;
 
     clearTimeout(partyPlayTimerRef.current);
     applyingPartyRef.current = true;
@@ -2394,18 +2432,20 @@ const VideoPlayer = ({
         setPlaybackRate(targetRate);
       }
 
-      const estServerNow = Date.now() + (party.offsetMs || 0);
+      const estServerNow = Date.now() + (p.offsetMs || 0);
       const waitMs = st.startAtServerMs != null ? st.startAtServerMs - estServerNow : 0;
 
       if (st.pendingPlay) {
         if (!v.paused) try { v.pause(); } catch { /* ignore */ }
-        if (Math.abs((v.currentTime || 0) - st.position) > 0.6) {
-          applyLocalSeek(st.position);
+        const targetPos = Math.max(0, (Number(st.position) || 0) + langShift);
+        if (Math.abs((v.currentTime || 0) - targetPos) > 0.6) {
+          applyLocalSeek(targetPos);
         }
       } else if (st.playing && waitMs > 50 && waitMs < 4000) {
         if (!v.paused) try { v.pause(); } catch { /* ignore */ }
-        if (Math.abs((v.currentTime || 0) - st.position) > 0.4) {
-          applyLocalSeek(st.position);
+        const targetPos = Math.max(0, (Number(st.position) || 0) + langShift);
+        if (Math.abs((v.currentTime || 0) - targetPos) > 0.4) {
+          applyLocalSeek(targetPos);
         }
         partyPlayTimerRef.current = setTimeout(() => {
           const vid = videoRef.current;
@@ -2418,24 +2458,67 @@ const VideoPlayer = ({
           });
         }, waitMs);
       } else if (st.playing) {
-        const desired = partyRef.current.computeDesiredPosition(st);
-        if (Math.abs((v.currentTime || 0) - desired) > 1.8) {
+        const desired = Math.max(0, p.computeDesiredPosition(st) + langShift);
+        if (Math.abs((v.currentTime || 0) - desired) > (needsPartySnapRef.current ? 0.5 : 1.8)) {
           applyLocalSeek(desired, { autoResume: true });
         } else if (v.paused) {
           v.play().catch(() => {
             try { v.muted = true; setIsMuted(true); setAutoMutedNotice(true); v.play().catch(() => {}); } catch { /* ignore */ }
           });
         }
+        if (v.readyState >= 2) {
+          needsPartySnapRef.current = false;
+          localLangSwitchRef.current = false;
+          setSyncingParty(false);
+        }
       } else {
         if (!v.paused) try { v.pause(); } catch { /* ignore */ }
-        if (Math.abs((v.currentTime || 0) - st.position) > 0.5) {
-          applyLocalSeek(st.position);
+        const targetPos = Math.max(0, (Number(st.position) || 0) + langShift);
+        if (Math.abs((v.currentTime || 0) - targetPos) > 0.5) {
+          applyLocalSeek(targetPos);
+        }
+        if (v.readyState >= 2) {
+          needsPartySnapRef.current = false;
+          localLangSwitchRef.current = false;
+          setSyncingParty(false);
         }
       }
     } finally {
       setTimeout(() => { applyingPartyRef.current = false; }, 0);
     }
-  }, [partyActive, party?.state, party?.offsetMs, applyLocalSeek, tmdbId, imdbId, partyTitleInfo, title, currentSeason, currentEpNum]);
+  }, [applyLocalSeek]);
+  syncVideoToPartyRef.current = syncVideoToPartyNow;
+
+  // Whenever src changes while in a party (e.g., user picked another language version), demand a clean resync once loaded.
+  useEffect(() => {
+    if (partyActiveRef.current) {
+      needsPartySnapRef.current = true;
+    }
+  }, [src]);
+
+  // Reset manual pace offset when leaving a room.
+  useEffect(() => {
+    if (!partyActive) setLocalLangOffsetSec(0);
+  }, [partyActive]);
+
+  // Watch Party: apply authoritative room state transitions (play/pause/seek/rate/episode/startAtServerMs).
+  useEffect(() => {
+    const st = party?.state;
+    const v = videoRef.current;
+    if (!partyActive || !st || !v) return;
+
+    // Episode switch sync from host
+    if (st.title && st.title.season != null && st.title.episode != null && onPartyEpisodeSyncRef.current) {
+      const targetKey = `${st.title.id || ""}|${st.title.season}|${st.title.episode}`;
+      const localKey = `${tmdbId || imdbId || partyTitleInfo?.id || partyTitleInfo?.slug || title || ""}|${currentSeason}|${currentEpNum}`;
+      if (targetKey !== localKey && targetKey !== lastPartyEpSyncRef.current) {
+        lastPartyEpSyncRef.current = targetKey;
+        onPartyEpisodeSyncRef.current(st.title);
+      }
+    }
+
+    syncVideoToPartyNow(st);
+  }, [partyActive, party?.state, party?.offsetMs, localLangOffsetSec, syncVideoToPartyNow, tmdbId, imdbId, partyTitleInfo, title, currentSeason, currentEpNum]);
 
   // Watch Party: 500ms follower drift monitor + visibilitychange immediate resync.
   useEffect(() => {
@@ -2448,23 +2531,37 @@ const VideoPlayer = ({
       const p = partyRef.current;
       const st = p?.state;
       const v = videoRef.current;
-      if (!p?.active || !st || !v || st.pendingPlay) return;
-      const estServerNow = Date.now() + (p.offsetMs || 0);
-      if (st.startAtServerMs != null && estServerNow < st.startAtServerMs) return;
-
+      if (!p?.active || !st || !v) return;
+      const langShift = localLangOffsetRef.current || 0;
       const baseRate = Number(st.rate) || 1;
-      if (!st.playing) {
+
+      if (!st.playing || st.pendingPlay) {
         if (nudgeDirRef.current !== 0) {
           nudgeDirRef.current = 0;
           v.playbackRate = baseRate;
         }
+        if (!v.paused) {
+          applyingPartyRef.current = true;
+          try { v.pause(); } catch { /* ignore */ }
+          setTimeout(() => { applyingPartyRef.current = false; }, 0);
+        }
+        const pausedTarget = Math.max(0, (Number(st.position) || 0) + langShift);
+        if (!p.isHost && v.readyState >= 1 && Math.abs((v.currentTime || 0) - pausedTarget) > 0.6) {
+          applyingPartyRef.current = true;
+          applyLocalSeek(pausedTarget);
+          setTimeout(() => { applyingPartyRef.current = false; }, 0);
+        }
         return;
       }
 
+      const estServerNow = Date.now() + (p.offsetMs || 0);
+      if (st.startAtServerMs != null && estServerNow < st.startAtServerMs) return;
+
       // Host advances the canonical stream; followers track the server clock.
       if (p.isHost) return;
+      if (v.readyState < 2) return;
 
-      const desired = p.computeDesiredPosition(st);
+      const desired = Math.max(0, p.computeDesiredPosition(st) + langShift);
       const drift = desired - (v.currentTime || 0);
       const absDrift = Math.abs(drift);
 
@@ -2473,6 +2570,7 @@ const VideoPlayer = ({
           lastDebugLogRef.current = Date.now();
           console.log("[WatchParty drift]", {
             driftMs: Math.round(drift * 1000),
+            langOffsetSec: langShift,
             rttMs: p.rttMs,
             offsetMs: p.offsetMs,
             transport: p.transport,
@@ -2480,6 +2578,17 @@ const VideoPlayer = ({
           });
         }
       } catch { /* ignore storage unavailable */ }
+
+      // Ensure a follower never stays paused (e.g. after switching audio track / seeking) while party plays.
+      if (v.paused) {
+        applyingPartyRef.current = true;
+        if (absDrift > 0.5) applyLocalSeek(desired, { autoResume: true });
+        else v.play().catch(() => {
+          try { v.muted = true; setIsMuted(true); setAutoMutedNotice(true); v.play().catch(() => {}); } catch { /* ignore */ }
+        });
+        setTimeout(() => { applyingPartyRef.current = false; }, 0);
+        return;
+      }
 
       if (immediateJump && absDrift > 0.4) {
         nudgeDirRef.current = 0;
@@ -2665,7 +2774,13 @@ const VideoPlayer = ({
           bumpControls(true);
         }}
         onProgress={() => syncBuffered(videoRef.current)}
-        onCanPlay={() => { setIsBuffering(false); syncBuffered(videoRef.current); }}
+        onCanPlay={() => {
+          setIsBuffering(false);
+          syncBuffered(videoRef.current);
+          if (partyActiveRef.current && needsPartySnapRef.current) {
+            syncVideoToPartyRef.current?.();
+          }
+        }}
         onSeeked={() => { setIsBuffering(false); syncBuffered(videoRef.current); }}
         onTimeUpdate={() => {
           const v = videoRef.current; if (!v) return;
@@ -2700,8 +2815,9 @@ const VideoPlayer = ({
           }
           setDuration(v.duration);
           v.playbackRate = playbackRate;   // keep chosen speed across episodes
-          // Resume: seek to the saved position once, if it's meaningfully into the video.
-          if (!partyActiveRef.current && startTime > 1 && !didSeekRef.current && startTime < v.duration - 5
+          if (partyActiveRef.current && partyRef.current?.state) {
+            syncVideoToPartyRef.current?.();
+          } else if (startTime > 1 && !didSeekRef.current && startTime < v.duration - 5
               && Math.abs(v.currentTime - startTime) > 2) {
             try { v.currentTime = startTime; } catch {}
           }
@@ -3234,6 +3350,39 @@ const VideoPlayer = ({
                           </div>
                         ))}
                       </div>
+
+                      {isPartyGuest && (
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white/5 border border-white/10">
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-white/90">Language pace offset</p>
+                            <p className="text-[10px] text-white/45">Nudge if your dub/cut differs</p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setLocalLangOffsetSec((s) => Math.max(-30, s - 1))}
+                              className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white"
+                            >
+                              -1s
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLocalLangOffsetSec(0)}
+                              title="Reset offset"
+                              className="px-2 py-1 rounded bg-white/5 hover:bg-white/15 text-[11px] font-mono font-bold text-blue-300"
+                            >
+                              {localLangOffsetSec > 0 ? `+${localLangOffsetSec}s` : `${localLangOffsetSec}s`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setLocalLangOffsetSec((s) => Math.min(30, s + 1))}
+                              className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white"
+                            >
+                              +1s
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {isPartyHost && (
                         <button
