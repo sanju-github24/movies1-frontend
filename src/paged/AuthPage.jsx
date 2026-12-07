@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
+import { consumePartyReturnPath, PARTY_RETURN_KEY } from "../utils/partyAuth";
 import PosterWall from "../components/PosterWall";
 import QrCode from "../components/QrCode";
 
@@ -147,7 +148,20 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 export default function AuthPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const next = safeNext(params.get("next"));
+  const rawNext = params.get("next") || params.get("returnTo");
+  const storedReturn = (() => {
+    try {
+      const v = sessionStorage.getItem(PARTY_RETURN_KEY);
+      return typeof v === "string" && /^\/(?!\/)/.test(v) ? v : null;
+    } catch {
+      return null;
+    }
+  })();
+  const next = safeNext(rawNext || storedReturn);
+  const finishNav = useCallback(() => {
+    const fallback = consumePartyReturnPath();
+    navigate(rawNext ? safeNext(rawNext) : (fallback || "/"));
+  }, [navigate, rawNext]);
   // login | signup | verify (new account's code) | forgot | reset (code + new password)
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({ name: "", email: "", password: "", confirm: "", code: "" });
@@ -177,8 +191,8 @@ export default function AuthPage() {
     setQrDone(true);
     const { error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: "magiclink" });
     if (error) { setQrDone(false); setMsg({ type: "error", text: "The phone approved, but this browser could not finish signing in. Try again." }); return; }
-    navigate(next);
-  }, [navigate, next]);
+    finishNav();
+  }, [finishNav]);
   const { qr, left, unavailable } = useQrLogin(mode === "login" && wide, finishQr);
   const showQr = mode === "login" && wide && !unavailable;
 
@@ -224,7 +238,7 @@ export default function AuthPage() {
           }
           throw new Error(/invalid login/i.test(error.message) ? "Wrong email or password." : error.message);
         }
-        navigate(next);
+        finishNav();
       } else if (mode === "signup") {
         if (form.password.length < 6) throw new Error("Use at least 6 characters for your password.");
         if (form.password !== form.confirm) throw new Error("The passwords don't match.");
@@ -233,14 +247,14 @@ export default function AuthPage() {
           options: { data: { full_name: form.name.trim() }, emailRedirectTo: `${window.location.origin}/` },
         });
         if (error) throw error;
-        if (data.session) { navigate(next); return; }    // projects without email confirmation
+        if (data.session) { finishNav(); return; }    // projects without email confirmation
         setWait(RESEND_WAIT);
         go("verify");
         setMsg({ type: "info", text: `We've sent a code to ${email}.` });
       } else if (mode === "verify") {
         const { error } = await supabase.auth.verifyOtp({ email, token: form.code, type: "signup" });
         if (error) throw new Error(/expired|invalid/i.test(error.message) ? "That code is wrong or has expired — send a new one." : error.message);
-        navigate(next);
+        finishNav();
       } else if (mode === "forgot") {
         await sendResetCode();
         go("reset");
@@ -252,7 +266,7 @@ export default function AuthPage() {
         if (error) throw new Error(/expired|invalid/i.test(error.message) ? "That code is wrong or has expired — send a new one." : error.message);
         const { error: upd } = await supabase.auth.updateUser({ password: form.password });
         if (upd) throw upd;
-        navigate(next);
+        finishNav();
       }
     } catch (err) { fail(err); }
     finally { setBusy(false); }

@@ -51,6 +51,9 @@ import SiteFooter from './components/SiteFooter';
 import BackBar from './components/BackBar';
 import ScrollMemory from './components/ScrollMemory';
 import { loadLiveNow } from './utils/liveConfig';
+import { consumePartyReturnPath } from './utils/partyAuth';
+import usePartyInvites from './hooks/usePartyInvites';
+import PartyInviteBanner from './components/party/PartyInviteBanner';
 import AdminLiveNow from './paged/AdminLiveNow';
 import AdminSourceDomains from './paged/AdminSourceDomains';
 import AdminAnchorServers from './paged/AdminAnchorServers';
@@ -175,8 +178,10 @@ const ProtectedAdminRoute = ({ children, session, initialized }) => {
 
 const AuthRedirect = () => {
   const [p] = useSearchParams();
-  const n = p.get("next");
-  return <Navigate to={typeof n === "string" && /^\/(?!\/)/.test(n) ? n : "/watch"} replace />;
+  const n = p.get("next") || p.get("returnTo");
+  const fallback = consumePartyReturnPath();
+  const safe = typeof n === "string" && /^\/(?!\/)/.test(n) ? n : fallback;
+  return <Navigate to={safe || "/watch"} replace />;
 };
 
 const AppContent = () => {
@@ -187,6 +192,7 @@ const AppContent = () => {
 
   const location = useLocation();
   const navigate = useNavigate();
+  const { invites, dismissInvite } = usePartyInvites(Boolean(session || isLoggedIn));
 
   // What the admin has on air, and the nightly shows' times — before anything asks "is this live".
   useEffect(() => { loadLiveNow(); }, []);
@@ -281,6 +287,9 @@ const AppContent = () => {
       <TopLoader />
       <LockoutOverlay />
       <ToastContainer position="top-center" autoClose={3000} theme="dark" />
+      {!location.pathname.startsWith("/party/") && (
+        <PartyInviteBanner invites={invites} onDismiss={dismissInvite} />
+      )}
 
       {/* Back/Forward returns to where the viewer was, on every page. */}
       <ScrollMemory />

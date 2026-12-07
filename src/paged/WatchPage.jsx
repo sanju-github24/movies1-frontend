@@ -2,6 +2,7 @@
 import React, { useEffect, useState, useContext, useCallback, useMemo, useRef } from "react";
 import VideoPlayer from "./VideoPlayer";
 import useWatchParty from "../hooks/useWatchParty";
+import { buildLoginReturnUrl } from "../utils/partyAuth";
 import { useParams, useNavigate, Link, useLocation } from "react-router-dom";
 import { personLink } from "../utils/person";
 import { supabase } from "../utils/supabaseClient";
@@ -1491,8 +1492,8 @@ const WatchHtmlPage = () => {
     const pCode = location.state?.partyCode;
     if (!pCode || joinedPartyRef.current === pCode) return;
     joinedPartyRef.current = pCode;
-    connectParty(pCode, { name: location.state?.partyName || "Guest", ready: false });
-  }, [location.state?.partyCode, location.state?.partyName, connectParty]);
+    connectParty(pCode, { ready: false });
+  }, [location.state?.partyCode, connectParty]);
 
   // Auto-start a fresh Watch Party room if requested from expired /party/:code ("Start your own")
   const createPartyRoom = party.createRoom;
@@ -1501,18 +1502,19 @@ const WatchHtmlPage = () => {
     startedNewPartyRef.current = true;
     const ep = currentOverlayEp;
     createPartyRoom({
-      name: location.state?.partyName || "Host",
       title: {
         id: String(movieMeta.tmdb_id || movieMeta.slug || routeSlug),
         slug: movieMeta.slug || routeSlug,
+        name: movieMeta.title,
         title: movieMeta.title,
+        poster: movieMeta.poster,
         type: movieMeta.content_type === "tv" ? "tv" : "movie",
         season: ep ? Number(ep.season || 1) : null,
         episode: ep ? Number(ep.episodeNumberInSeason || ep.episode || 1) : null,
       },
       position: 0,
     });
-  }, [location.state?.startNewParty, location.state?.partyName, movieMeta, routeSlug, currentOverlayEp, createPartyRoom]);
+  }, [location.state?.startNewParty, movieMeta, routeSlug, currentOverlayEp, createPartyRoom]);
 
   const handlePartyEpisodeSync = useCallback((partyTitle) => {
     if (!partyTitle || partyTitle.episode == null) return;
@@ -2212,12 +2214,16 @@ const WatchHtmlPage = () => {
                   partyTitleInfo={{
                     id: String(movieMeta?.tmdb_id || movieMeta?.slug || routeSlug),
                     slug: movieMeta?.slug || routeSlug,
+                    name: movieMeta?.title || videoTitle,
                     title: movieMeta?.title || videoTitle,
+                    poster: movieMeta?.poster || "",
                     type: movieMeta?.content_type === "tv" ? "tv" : "movie",
                     season: currentOverlayEp ? Number(currentOverlayEp.season || 1) : null,
                     episode: currentOverlayEp ? Number(currentOverlayEp.episodeNumberInSeason || currentOverlayEp.episode || 1) : null,
                   }}
                   onPartyEpisodeSync={handlePartyEpisodeSync}
+                  onRequireLogin={(ret) => navigate(buildLoginReturnUrl(ret))}
+                  openPartyOnMount={Boolean(location.state?.openPartyPanel)}
                   startTime={resumeStart}
                   onProgress={handleProgress}
                   preferredAudioLang={preferredAudioLang}

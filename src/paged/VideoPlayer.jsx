@@ -3,7 +3,9 @@ import Hls from "hls.js";
 import PausedOverlay from "../components/PausedOverlay";
 import OnlineSubtitles from "../components/OnlineSubtitles";
 import SubtitleStyle, { loadSubStyle, saveSubStyle, subtitleCss } from "../components/SubtitleStyle";
-import useWatchParty, { loadSavedPartyName } from "../hooks/useWatchParty";
+import useWatchParty from "../hooks/useWatchParty";
+import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
+import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import {
@@ -320,8 +322,10 @@ const VideoPlayer = ({
   episodeProgress = {},       // optional { [episodeIndex]: 0..1 } watched fraction per episode
   getNextSource = null,       // optional async (nextEpData) => streamUrl for preloading next episode
   watchParty = null,          // optional shared useWatchParty() controller
-  partyTitleInfo = null,      // optional { id, slug, title, type, season, episode }
+  partyTitleInfo = null,      // optional { id, slug, title, poster, type, season, episode }
   onPartyEpisodeSync = null,  // optional (partyTitle) => void when host switches episode
+  onRequireLogin = null,      // optional (returnTo) => void when logged-out user clicks Watch together
+  openPartyOnMount = false,   // open Watch together panel cleanly after party restart
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -376,12 +380,22 @@ const VideoPlayer = ({
   onPartyEpisodeSyncRef.current = onPartyEpisodeSync;
   const [syncingParty, setSyncingParty] = useState(false);
   const syncingTimerRef = useRef(null);
-  const [partyNameInput, setPartyNameInput] = useState(() => loadSavedPartyName("Host"));
+  const [partyAuthUser, setPartyAuthUser] = useState(null);
   const [partyCodeInput, setPartyCodeInput] = useState("");
   const [partyBusy, setPartyBusy] = useState(false);
   const [partyCopied, setPartyCopied] = useState(false);
   const [partyPanelError, setPartyPanelError] = useState("");
   const partyCopiedTimerRef = useRef(null);
+  useEffect(() => {
+    let alive = true;
+    getPartyAuthSession().then((u) => {
+      if (alive && u?.loggedIn) setPartyAuthUser(u);
+    });
+    if (openPartyOnMount) {
+      setShowSettings("party");
+    }
+    return () => { alive = false; };
+  }, [openPartyOnMount]);
   const refreshRef = useRef(onRefreshSource);
   refreshRef.current = onRefreshSource;      // used by the loader effect without re-running it
   const mbSkipShortRef = useRef(getCachedMovieboxSkipShort());
@@ -2678,24 +2692,47 @@ const VideoPlayer = ({
     return quality || "HD";
   })();
 
+  const redirectToPartyLogin = useCallback(() => {
+    const ret = `${window.location.pathname}${window.location.search || ""}`;
+    if (typeof onRequireLogin === "function") {
+      onRequireLogin(ret);
+    } else {
+      window.location.assign(buildLoginReturnUrl(ret));
+    }
+  }, [onRequireLogin]);
+
+  const openWatchTogether = async (btnEl) => {
+    openerBtnRef.current = btnEl;
+    setPartyPanelError("");
+    const auth = await getPartyAuthSession();
+    if (!auth.loggedIn || !auth.token) {
+      redirectToPartyLogin();
+      return;
+    }
+    setPartyAuthUser(auth);
+    setShowSettings((prev) => (prev === "party" ? null : "party"));
+  };
+
   const handleStartParty = async () => {
     setPartyPanelError("");
     setPartyBusy(true);
     const metaTitle = partyTitleInfo || {
       id: String(tmdbId || imdbId || title || "title"),
+      name: title,
       title,
+      poster,
       type: isSeries ? "tv" : "movie",
       season: isSeries ? currentSeason : null,
       episode: isSeries ? currentEpNum : null,
     };
     const res = await party.createRoom({
       title: metaTitle,
-      name: partyNameInput.trim() || "Host",
       position: videoRef.current?.currentTime || 0,
     });
     setPartyBusy(false);
     if (!res?.ok) {
-      setPartyPanelError(res?.message || "Could not create watch party");
+      if (res?.error === "unauthorized") redirectToPartyLogin();
+      else setPartyPanelError(res?.message || "Could not create watch party");
     }
   };
 
@@ -2706,7 +2743,7 @@ const VideoPlayer = ({
       return;
     }
     setPartyPanelError("");
-    party.connect(c, { name: partyNameInput.trim() || "Guest", ready: !isBuffering });
+    party.connect(c, { ready: !isBuffering });
   };
 
   const handleCopyInvite = async () => {
@@ -3261,23 +3298,39 @@ const VideoPlayer = ({
                     </button>
                   </div>
                   {(partyPanelError || party?.roomError) && (
-                    <p className="text-xs text-red-300 bg-red-500/15 border border-red-400/25 rounded-lg px-2.5 py-2">
-                      {partyPanelError || party.roomError?.message}
-                    </p>
+                    <div className="text-xs text-red-300 bg-red-500/15 border border-red-400/25 rounded-lg px-2.5 py-2 space-y-2">
+                      <p>{partyPanelError || party.roomError?.message}</p>
+                      {party?.roomError?.code === "auth_expired" && (
+                        <button
+                          type="button"
+                          onClick={redirectToPartyLogin}
+                          className="w-full min-h-8 rounded bg-white text-black text-xs font-bold"
+                        >
+                          Sign in again
+                        </button>
+                      )}
+                      {party?.roomError?.code === "joined_elsewhere" && party?.code && (
+                        <button
+                          type="button"
+                          onClick={() => party.connect(party.code, { ready: !isBuffering })}
+                          className="w-full min-h-8 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold"
+                        >
+                          Reconnect on this screen
+                        </button>
+                      )}
+                    </div>
                   )}
                   {!partyActive ? (
                     <div className="space-y-3">
-                      <label className="block">
-                        <span className="text-[11px] font-medium text-white/60">Your name</span>
-                        <input
-                          type="text"
-                          value={partyNameInput}
-                          onChange={(e) => setPartyNameInput(e.target.value)}
-                          maxLength={32}
-                          placeholder="Host"
-                          className="mt-1 w-full px-3 py-2 rounded-lg bg-white/10 border border-white/15 text-sm text-white placeholder-white/40 focus:outline-none focus:border-blue-400"
-                        />
-                      </label>
+                      {partyAuthUser && (
+                        <div className="flex items-center gap-2.5 rounded-lg bg-white/5 border border-white/10 px-2.5 py-2">
+                          <Avatar id={partyAuthUser.avatar || "smile-blue"} size={28} className="shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-[10px] text-white/45">Signed in as</p>
+                            <p className="text-xs font-bold text-white truncate">{partyAuthUser.name}</p>
+                          </div>
+                        </div>
+                      )}
                       <button
                         type="button"
                         disabled={partyBusy}
@@ -3609,7 +3662,7 @@ const VideoPlayer = ({
         {/* Top-right: Watch together + Quality + Audio & Subtitles + Next Episode */}
         <div className="flex items-center gap-1 sm:gap-5 touch-land:gap-2 shrink-0">
           <button
-            onClick={(e) => { openerBtnRef.current = e.currentTarget; setPartyPanelError(""); setShowSettings(showSettings === 'party' ? null : 'party'); }}
+            onClick={(e) => openWatchTogether(e.currentTarget)}
             aria-label="Watch together"
             className={`min-h-11 min-w-11 flex items-center justify-center gap-2 px-1.5 rounded-full transition-colors active:scale-95 ${showSettings === 'party' || partyActive ? 'text-blue-400' : 'text-white hover:text-white/80'}`}
           >

@@ -1,15 +1,17 @@
 import React, { useState, useContext } from 'react';
 import { absUrl } from "../utils/seo";
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'react-toastify';
 import { assets } from '../assets/assets';
 import { AppContext } from '../context/AppContext';
+import { consumePartyReturnPath } from '../utils/partyAuth';
 import { Helmet } from 'react-helmet';
 import { Loader2 } from 'lucide-react'; // Import Loader icon for better UX
 
 const Login = () => {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
   // We keep backendUrl in context but will use a relative path for local development
   const { backendUrl, setIsLoggedIn, setUserData, setIsAdmin } = useContext(AppContext); 
 
@@ -46,8 +48,11 @@ const Login = () => {
        toast.success(`✅ Login successful! Welcome, ${data.user.name || data.user.email}`);
     }
     
-    // Navigate to the home page
-    navigate('/');
+    // Navigate back to requested party/return path or home page
+    const rawTarget = params.get('returnTo') || params.get('next');
+    const safeTarget = typeof rawTarget === 'string' && /^\/(?!\/)/.test(rawTarget) ? rawTarget : null;
+    const savedParty = consumePartyReturnPath();
+    navigate(safeTarget || savedParty || '/');
   };
   // --- End Session Setup Helper ---
 

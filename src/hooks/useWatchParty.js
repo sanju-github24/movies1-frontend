@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getPartyAuthSession } from "../utils/partyAuth";
 
 const DEFAULT_PARTY_URL = "https://party.1anchormovies.buzz";
-const MEMBER_ID_KEY = "anchorhd_party_member_id";
-const HOST_TOKENS_KEY = "anchorhd_party_host_tokens";
-const NAME_PREF_KEY = "anchorhd_party_display_name";
 
 function getPartyHttpBase() {
   const raw = String(import.meta.env.VITE_PARTY_URL || DEFAULT_PARTY_URL).trim();
@@ -16,58 +14,14 @@ function toWsBase(httpBase) {
   return httpBase;
 }
 
-function getOrCreateMemberId() {
+function genClientReactionId() {
   try {
-    const existing = sessionStorage.getItem(MEMBER_ID_KEY);
-    if (existing) return existing;
-    const bytes = new Uint8Array(8);
-    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-      crypto.getRandomValues(bytes);
-    } else {
-      for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-    }
-    const id = "m_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-    sessionStorage.setItem(MEMBER_ID_KEY, id);
-    return id;
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    return "rx_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   } catch {
-    return "m_" + Math.random().toString(36).slice(2, 12);
+    return "rx_" + Math.random().toString(36).slice(2, 10);
   }
-}
-
-function loadHostToken(code) {
-  if (!code) return null;
-  try {
-    const map = JSON.parse(sessionStorage.getItem(HOST_TOKENS_KEY) || "{}") || {};
-    return map[String(code).toUpperCase()] || null;
-  } catch {
-    return null;
-  }
-}
-
-function saveHostToken(code, token) {
-  if (!code || !token) return;
-  try {
-    const map = JSON.parse(sessionStorage.getItem(HOST_TOKENS_KEY) || "{}") || {};
-    map[String(code).toUpperCase()] = token;
-    sessionStorage.setItem(HOST_TOKENS_KEY, JSON.stringify(map));
-  } catch {
-    /* ignore storage unavailable */
-  }
-}
-
-export function loadSavedPartyName(fallback = "") {
-  try {
-    return sessionStorage.getItem(NAME_PREF_KEY) || localStorage.getItem(NAME_PREF_KEY) || fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-export function savePartyName(name) {
-  const cleaned = String(name || "").trim().slice(0, 32);
-  if (!cleaned) return;
-  try { sessionStorage.setItem(NAME_PREF_KEY, cleaned); } catch { /* ignore */ }
-  try { localStorage.setItem(NAME_PREF_KEY, cleaned); } catch { /* ignore */ }
 }
 
 export function computeDesiredPosition(state, offsetMs = 0, nowMs = Date.now()) {
@@ -89,9 +43,16 @@ export async function fetchPartySummary(rawCode) {
   const code = String(rawCode || "").trim().toUpperCase();
   if (!code) return { ok: false, error: "invalid_code", message: "Invalid room code" };
   try {
+    const auth = await getPartyAuthSession();
+    if (!auth.loggedIn || !auth.token) {
+      return { ok: false, status: 401, error: "unauthorized", message: "Please sign in to join" };
+    }
     const res = await fetch(`${getPartyHttpBase()}/rooms/${encodeURIComponent(code)}`, {
       method: "GET",
-      headers: { Accept: "application/json" },
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Accept: "application/json",
+      },
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -99,16 +60,24 @@ export async function fetchPartySummary(rawCode) {
         ok: false,
         status: res.status,
         error: data.error || "room_unavailable",
-        message: data.message || (res.status === 410 ? "This watch party has ended" : "Watch party not found"),
+        message:
+          data.message ||
+          (res.status === 401
+            ? "Please sign in again"
+            : res.status === 410
+              ? "This watch party has ended"
+              : "Watch party not found"),
       };
     }
     const members = data.state?.members || [];
-    const full = members.length >= (data.state?.maxMembers || 5);
+    const alreadyMember = members.some((m) => m.id === auth.userId);
+    const full = !alreadyMember && members.length >= (data.state?.maxMembers || 5);
     return {
       ok: true,
       serverNowMs: data.serverNowMs,
       state: data.state,
       full,
+      auth,
     };
   } catch (err) {
     return { ok: false, error: "network_error", message: err?.message || "Could not reach watch party server" };
@@ -116,25 +85,30 @@ export async function fetchPartySummary(rawCode) {
 }
 
 /**
- * Watch Party sync hook (1–5 members, playback state only).
- * Connects over WebSocket first with a 4s fallback to HTTP polling.
+ * Watch Party sync hook (1–5 authenticated members).
+ * Uses verified auth -> one-time 60s ?ticket= for WS -> HTTP poll fallback -> silent token refresh.
  */
-export default function useWatchParty() {
-  const memberIdRef = useRef(getOrCreateMemberId());
+export default function useWatchParty({ onReactions } = {}) {
+  const [userId, setUserId] = useState("");
   const [code, setCode] = useState("");
   const [state, setState] = useState(null);
   const [transport, setTransport] = useState(null); // "ws" | "poll" | null
   const [roomError, setRoomError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [joinedAtInfo, setJoinedAtInfo] = useState(null); // { position, title }
   const [offsetMs, setOffsetMs] = useState(0);
   const [rttMs, setRttMs] = useState(null);
 
   const codeRef = useRef("");
-  const nameRef = useRef(loadSavedPartyName("Guest"));
+  const userIdRef = useRef("");
+  const userProfileRef = useRef({ userId: "", name: "Member", avatar: "" });
   const readyRef = useRef(true);
   const wsRef = useRef(null);
   const stateRef = useRef(null);
   const offsetRef = useRef(0);
+  const onReactionsRef = useRef(onReactions);
+  onReactionsRef.current = onReactions;
+
   const pingBestRef = useRef({ rtt: Infinity, offset: 0 });
   const noticeTimerRef = useRef(null);
   const wsOpenTimeoutRef = useRef(null);
@@ -144,6 +118,8 @@ export default function useWatchParty() {
   const reconnectTimerRef = useRef(null);
   const reconnectAttemptRef = useRef(0);
   const closedByUserRef = useRef(false);
+  const joinedShownRef = useRef("");
+  const seenReactionIdsRef = useRef(new Set());
 
   stateRef.current = state;
 
@@ -215,36 +191,81 @@ export default function useWatchParty() {
   const disconnect = useCallback(() => {
     stopAll();
     codeRef.current = "";
+    joinedShownRef.current = "";
     setCode("");
     setState(null);
     setTransport(null);
     setRoomError(null);
     setNotice(null);
+    setJoinedAtInfo(null);
   }, [stopAll]);
 
-  const startPollFallback = useCallback((roomCode) => {
+  const requestTicket = useCallback(async (roomCode) => {
+    const auth = await getPartyAuthSession();
+    if (!auth.loggedIn || !auth.token) {
+      return { ok: false, status: 401, error: "unauthorized", message: "Please sign in again" };
+    }
+    userIdRef.current = auth.userId;
+    userProfileRef.current = auth;
+    setUserId(auth.userId);
+
+    const res = await fetch(`${getPartyHttpBase()}/rooms/${encodeURIComponent(roomCode)}/ticket`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Accept: "application/json",
+      },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: data.error || "ticket_failed",
+        message: data.message || (res.status === 401 ? "Please sign in again" : "Could not connect to party"),
+      };
+    }
+    if (data.userId) {
+      userIdRef.current = data.userId;
+      setUserId(data.userId);
+    }
+    return { ok: true, ticket: data.ticket, auth };
+  }, []);
+
+  const startPollFallback = useCallback((roomCode, initialTicket = "") => {
     if (closedByUserRef.current || !roomCode) return;
     clearInterval(pollTimerRef.current);
     setTransport("poll");
+    let ticketForOnce = initialTicket;
 
     const pollOnce = async () => {
       if (closedByUserRef.current || codeRef.current !== roomCode) return;
       const since = stateRef.current?.seq || 0;
       const sent = Date.now();
       try {
-        const qs = new URLSearchParams({
-          since: String(since),
-          memberId: memberIdRef.current,
-          name: nameRef.current || "Guest",
-        });
+        const auth = await getPartyAuthSession();
+        if (!auth.loggedIn || !auth.token) {
+          setRoomError({ code: "auth_expired", message: "Please sign in again" });
+          clearInterval(pollTimerRef.current);
+          return;
+        }
+        const headers = { Authorization: `Bearer ${auth.token}`, Accept: "application/json" };
+        const qs = new URLSearchParams({ since: String(since) });
+        if (ticketForOnce) {
+          qs.set("ticket", ticketForOnce);
+          ticketForOnce = "";
+        }
         const res = await fetch(`${getPartyHttpBase()}/rooms/${encodeURIComponent(roomCode)}/poll?${qs}`, {
           method: "GET",
-          headers: { Accept: "application/json" },
+          headers,
         });
         const recv = Date.now();
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          if (data.error === "room_full") {
+          if (res.status === 401) {
+            setRoomError({ code: "auth_expired", message: "Please sign in again" });
+            clearInterval(pollTimerRef.current);
+          } else if (data.error === "room_full") {
             setRoomError({ code: "room_full", message: "This room is full (5/5)" });
             clearInterval(pollTimerRef.current);
           } else if (res.status === 404 || res.status === 410 || data.error === "room_ended") {
@@ -252,6 +273,14 @@ export default function useWatchParty() {
             clearInterval(pollTimerRef.current);
           }
           return;
+        }
+        if (data.userId) {
+          userIdRef.current = data.userId;
+          setUserId(data.userId);
+        }
+        if (data.joinedAtPosition > 30 && data.state?.playing && joinedShownRef.current !== roomCode) {
+          joinedShownRef.current = roomCode;
+          setJoinedAtInfo({ position: data.joinedAtPosition, title: data.state?.title });
         }
         if (data.serverNowMs) updateOffsetSample(sent, data.serverNowMs, recv);
         if (data.notice) pushNotice(data.notice);
@@ -265,6 +294,21 @@ export default function useWatchParty() {
     pollTimerRef.current = setInterval(pollOnce, 1000);
   }, [pushNotice, updateOffsetSample]);
 
+  const handleIncomingReactions = useCallback((items) => {
+    if (!Array.isArray(items) || items.length === 0) return;
+    const fresh = [];
+    for (const item of items) {
+      if (!item || !item.id || seenReactionIdsRef.current.has(item.id)) continue;
+      seenReactionIdsRef.current.add(item.id);
+      if (seenReactionIdsRef.current.size > 200) {
+        const oldest = seenReactionIdsRef.current.values().next().value;
+        seenReactionIdsRef.current.delete(oldest);
+      }
+      fresh.push(item);
+    }
+    if (fresh.length > 0) onReactionsRef.current?.(fresh);
+  }, []);
+
   const connect = useCallback((rawCode, opts = {}) => {
     const cleanCode = String(rawCode || "").trim().toUpperCase();
     if (!cleanCode) return;
@@ -272,10 +316,6 @@ export default function useWatchParty() {
     closedByUserRef.current = false;
     reconnectAttemptRef.current = 0;
 
-    if (opts.name) {
-      nameRef.current = String(opts.name).trim().slice(0, 32) || "Guest";
-      savePartyName(nameRef.current);
-    }
     if (typeof opts.ready === "boolean") {
       readyRef.current = opts.ready;
     }
@@ -283,28 +323,42 @@ export default function useWatchParty() {
     codeRef.current = cleanCode;
     setCode(cleanCode);
     setRoomError(null);
+    setJoinedAtInfo(null);
 
-    const openSocket = () => {
+    const openSocket = async () => {
       if (closedByUserRef.current || codeRef.current !== cleanCode) return;
       clearTimeout(wsOpenTimeoutRef.current);
+
+      const ticketRes = await requestTicket(cleanCode);
+      if (closedByUserRef.current || codeRef.current !== cleanCode) return;
+      if (!ticketRes.ok) {
+        if (ticketRes.status === 401 || ticketRes.error === "unauthorized") {
+          closedByUserRef.current = true;
+          setRoomError({ code: "auth_expired", message: "Please sign in again" });
+        } else if (ticketRes.error === "room_full") {
+          closedByUserRef.current = true;
+          setRoomError({ code: "room_full", message: ticketRes.message || "This room is full (5/5)" });
+        } else if (ticketRes.error === "room_ended" || ticketRes.error === "room_not_found") {
+          closedByUserRef.current = true;
+          setRoomError({ code: ticketRes.error, message: ticketRes.message || "This watch party has ended" });
+        } else {
+          startPollFallback(cleanCode);
+        }
+        return;
+      }
 
       let ws;
       try {
         const wsBase = toWsBase(getPartyHttpBase());
-        const qs = new URLSearchParams({
-          memberId: memberIdRef.current,
-          name: nameRef.current || "Guest",
-        });
-        ws = new WebSocket(`${wsBase}/rooms/${encodeURIComponent(cleanCode)}/ws?${qs}`);
+        ws = new WebSocket(`${wsBase}/rooms/${encodeURIComponent(cleanCode)}/ws?ticket=${encodeURIComponent(ticketRes.ticket)}`);
       } catch {
-        startPollFallback(cleanCode);
+        startPollFallback(cleanCode, ticketRes.ticket);
         return;
       }
 
       wsRef.current = ws;
       let opened = false;
 
-      // Fall back to HTTP polling if WebSocket cannot establish within 4 seconds.
       wsOpenTimeoutRef.current = setTimeout(() => {
         if (!opened && !closedByUserRef.current) {
           startPollFallback(cleanCode);
@@ -318,15 +372,9 @@ export default function useWatchParty() {
         clearInterval(pollTimerRef.current);
         setTransport("ws");
         try {
-          ws.send(JSON.stringify({
-            type: "hello",
-            memberId: memberIdRef.current,
-            name: nameRef.current || "Guest",
-            ready: readyRef.current,
-            hostToken: loadHostToken(cleanCode),
-          }));
+          ws.send(JSON.stringify({ type: "ready", ready: readyRef.current }));
         } catch {
-          /* ignore hello error */
+          /* ignore */
         }
         startClockBurst(ws);
         clearInterval(pingIntervalRef.current);
@@ -347,8 +395,16 @@ export default function useWatchParty() {
           updateOffsetSample(data.clientSentMs, data.serverNowMs, recvMs);
           return;
         }
+        if (data.type === "reactions") {
+          handleIncomingReactions(data.items);
+          return;
+        }
         if (data.type === "error") {
-          if (data.error === "room_full") {
+          if (data.error === "joined_elsewhere") {
+            closedByUserRef.current = true;
+            setRoomError({ code: "joined_elsewhere", message: data.message || "Joined in another tab or window" });
+            clearTimers();
+          } else if (data.error === "room_full") {
             closedByUserRef.current = true;
             setRoomError({ code: "room_full", message: data.message || "This room is full (5/5)" });
             clearTimers();
@@ -367,10 +423,24 @@ export default function useWatchParty() {
           clearTimers();
           return;
         }
-        if (data.type === "welcome" || data.type === "state") {
+        if (data.type === "welcome" || data.type === "state" || data.type === "hostChanged") {
+          if (data.userId) {
+            userIdRef.current = data.userId;
+            setUserId(data.userId);
+          }
           if (data.serverNowMs && !Number.isFinite(pingBestRef.current.rtt)) {
             offsetRef.current = data.serverNowMs - recvMs;
             setOffsetMs(Math.round(offsetRef.current));
+          }
+          if (
+            data.type === "welcome" &&
+            data.joinedAtPosition > 30 &&
+            data.state?.playing &&
+            data.userId !== data.state?.hostId &&
+            joinedShownRef.current !== cleanCode
+          ) {
+            joinedShownRef.current = cleanCode;
+            setJoinedAtInfo({ position: data.joinedAtPosition, title: data.state?.title });
           }
           if (data.notice) pushNotice(data.notice);
           if (data.state) setState(data.state);
@@ -381,15 +451,23 @@ export default function useWatchParty() {
         clearTimeout(wsOpenTimeoutRef.current);
         clearInterval(pingIntervalRef.current);
         if (closedByUserRef.current || codeRef.current !== cleanCode) return;
+        if (ev?.code === 4009) {
+          closedByUserRef.current = true;
+          setRoomError({ code: "joined_elsewhere", message: "Joined in another tab or window" });
+          clearTimers();
+          return;
+        }
         if (ev?.code === 4003) {
+          closedByUserRef.current = true;
           setRoomError({ code: "room_full", message: "This room is full (5/5)" });
           return;
         }
         if (ev?.code === 4000 || ev?.code === 4001 || ev?.code === 4004) {
+          closedByUserRef.current = true;
           setRoomError({ code: "room_ended", message: "This watch party has ended" });
           return;
         }
-        // Keep sync alive via poll fallback while attempting WS backoff reconnect.
+        // Keep sync alive via poll fallback while attempting WS backoff reconnect + fresh ticket
         startPollFallback(cleanCode);
         const attempt = reconnectAttemptRef.current;
         reconnectAttemptRef.current = Math.min(attempt + 1, 5);
@@ -404,22 +482,26 @@ export default function useWatchParty() {
     };
 
     openSocket();
-  }, [clearTimers, pushNotice, startClockBurst, startPollFallback, stopAll, updateOffsetSample]);
+  }, [clearTimers, handleIncomingReactions, pushNotice, requestTicket, startClockBurst, startPollFallback, stopAll, updateOffsetSample]);
 
-  const createRoom = useCallback(async ({ title, name, position = 0 }) => {
-    const cleanName = String(name || loadSavedPartyName("Host") || "Host").trim().slice(0, 32) || "Host";
-    savePartyName(cleanName);
-    nameRef.current = cleanName;
+  const createRoom = useCallback(async ({ title, position = 0 }) => {
     try {
+      const auth = await getPartyAuthSession();
+      if (!auth.loggedIn || !auth.token) {
+        return { ok: false, error: "unauthorized", message: "Please sign in to start a party" };
+      }
+      userIdRef.current = auth.userId;
+      userProfileRef.current = auth;
+      setUserId(auth.userId);
+
       const res = await fetch(`${getPartyHttpBase()}/rooms`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          memberId: memberIdRef.current,
-          hostName: cleanName,
-          title,
-          position,
-        }),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.token}`,
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ title, position }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.code) {
@@ -429,9 +511,12 @@ export default function useWatchParty() {
           message: data.message || "Could not start watch party",
         };
       }
-      saveHostToken(data.code, data.hostToken);
+      if (data.userId) {
+        userIdRef.current = data.userId;
+        setUserId(data.userId);
+      }
       setState(data.state);
-      connect(data.code, { name: cleanName, ready: true });
+      connect(data.code, { ready: true });
       return { ok: true, code: data.code, state: data.state };
     } catch (err) {
       return { ok: false, error: "network_error", message: err?.message || "Watch party server unreachable" };
@@ -445,7 +530,6 @@ export default function useWatchParty() {
       type,
       ...payload,
       seq: stateRef.current?.seq ?? 0,
-      hostToken: loadHostToken(roomCode),
     };
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -457,16 +541,21 @@ export default function useWatchParty() {
       }
     }
     try {
+      const auth = await getPartyAuthSession();
+      if (!auth.loggedIn || !auth.token) return false;
       const res = await fetch(`${getPartyHttpBase()}/rooms/${encodeURIComponent(roomCode)}/act`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          memberId: memberIdRef.current,
-          name: nameRef.current,
-          hostToken: loadHostToken(roomCode),
-          action: msg,
-        }),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.token}`,
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ action: msg }),
       });
+      if (res.status === 401) {
+        setRoomError({ code: "auth_expired", message: "Please sign in again" });
+        return false;
+      }
       const data = await res.json().catch(() => ({}));
       if (data.state) setState(data.state);
       return res.ok;
@@ -475,10 +564,23 @@ export default function useWatchParty() {
     }
   }, []);
 
+  const sendReaction = useCallback((emoji) => {
+    if (!codeRef.current || closedByUserRef.current) return null;
+    const id = genClientReactionId();
+    // Optimistic emission (deduped cleanly when server batch echoes the same id)
+    handleIncomingReactions([{
+      id,
+      emoji,
+      from: { userId: userIdRef.current, name: userProfileRef.current?.name || "You" },
+    }]);
+    sendAction("react", { emoji, id });
+    return id;
+  }, [handleIncomingReactions, sendAction]);
+
   const sendReady = useCallback((ready) => {
     readyRef.current = Boolean(ready);
     if (!codeRef.current || closedByUserRef.current) return;
-    if (readyRef.current === stateRef.current?.members?.find((m) => m.id === memberIdRef.current)?.ready) {
+    if (readyRef.current === stateRef.current?.members?.find((m) => m.id === userIdRef.current)?.ready) {
       return;
     }
     sendAction("ready", { ready: readyRef.current });
@@ -494,17 +596,23 @@ export default function useWatchParty() {
     }
   }, [clearTimers]);
 
-  const memberId = memberIdRef.current;
+  const currentUserId = userId || userIdRef.current;
   const members = state?.members || [];
-  const isHost = Boolean(state && state.hostId === memberId);
-  const canControl = Boolean(state && (state.hostId === memberId || state.controlMode === "everyone"));
+  const isHost = Boolean(state && currentUserId && state.hostId === currentUserId);
+  const canControl = Boolean(
+    state && currentUserId && (state.hostId === currentUserId || state.controlMode === "everyone"),
+  );
 
   return {
     code,
     state,
-    memberId,
+    userId: currentUserId,
+    memberId: currentUserId,
     members,
     waitingFor: state?.waitingFor || [],
+    readyCheck: state?.readyCheck || null,
+    joinedAtInfo,
+    dismissJoinedAt: () => setJoinedAtInfo(null),
     isHost,
     canControl,
     controlMode: state?.controlMode || "host",
@@ -519,7 +627,13 @@ export default function useWatchParty() {
     connect,
     disconnect,
     sendAction,
+    sendReaction,
     sendReady,
+    startReadyCheck: () => sendAction("readyCheckStart"),
+    answerReadyCheck: (id, ready) => sendAction("readyCheckAnswer", { id, ready }),
+    startReadyCheckNow: () => sendAction("readyCheckGo"),
+    cancelReadyCheck: () => sendAction("readyCheckCancel"),
+    transferHost: (toUserId) => sendAction("transferHost", { toUserId }),
     computeDesiredPosition: (overrideState, nowMs) =>
       computeDesiredPosition(overrideState || stateRef.current, offsetRef.current, nowMs),
   };

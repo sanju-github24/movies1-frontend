@@ -1,9 +1,10 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { Users, Play, Loader2, Crown, AlertCircle, Film } from "lucide-react";
-import { AppContext } from "../context/AppContext";
 import { supabase } from "../utils/supabaseClient";
-import { fetchPartySummary, loadSavedPartyName, savePartyName } from "../hooks/useWatchParty";
+import { Avatar } from "../utils/avatars";
+import { fetchPartySummary } from "../hooks/useWatchParty";
+import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
 
 const generateSlug = (title) =>
   String(title || "")
@@ -17,12 +18,8 @@ export default function PartyJoinPage() {
   const { code: rawCode } = useParams();
   const code = String(rawCode || "").trim().toUpperCase();
   const navigate = useNavigate();
-  const { userData } = useContext(AppContext) || {};
 
-  const defaultName = loadSavedPartyName(
-    userData?.name || (userData?.email ? userData.email.split("@")[0] : "") || "Guest",
-  );
-  const [displayName, setDisplayName] = useState(defaultName);
+  const [authInfo, setAuthInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState(null);
   const [errorInfo, setErrorInfo] = useState(null);
@@ -34,9 +31,22 @@ export default function PartyJoinPage() {
     const load = async () => {
       setLoading(true);
       setErrorInfo(null);
+
+      const auth = await getPartyAuthSession();
+      if (!alive) return;
+      if (!auth.loggedIn || !auth.token) {
+        navigate(buildLoginReturnUrl(`/party/${code}`), { replace: true });
+        return;
+      }
+      setAuthInfo(auth);
+
       const res = await fetchPartySummary(code);
       if (!alive) return;
       if (!res.ok) {
+        if (res.status === 401 || res.error === "unauthorized") {
+          navigate(buildLoginReturnUrl(`/party/${code}`), { replace: true });
+          return;
+        }
         setErrorInfo({ code: res.error || "room_ended", message: res.message || "This watch party has ended" });
         setLoading(false);
         return;
@@ -63,11 +73,11 @@ export default function PartyJoinPage() {
               .maybeSingle();
             row = data;
           }
-          if (!row && pt.title) {
+          if (!row && (pt.name || pt.title)) {
             const { data } = await supabase
               .from("watch_html")
               .select("*")
-              .ilike("title", pt.title)
+              .ilike("title", pt.name || pt.title)
               .limit(1)
               .maybeSingle();
             row = data;
@@ -81,17 +91,15 @@ export default function PartyJoinPage() {
     };
     load();
     return () => { alive = false; };
-  }, [code]);
+  }, [code, navigate]);
 
   const pt = summary?.state?.title;
-  const targetSlug = titleRow?.slug || pt?.slug || generateSlug(pt?.title) || "";
+  const targetSlug = titleRow?.slug || pt?.slug || generateSlug(pt?.name || pt?.title) || "";
   const isTv = pt?.type === "tv" || pt?.type === "series" || (pt?.season != null && pt?.episode != null);
   const members = summary?.state?.members || [];
   const host = members.find((m) => m.isHost);
 
   const navigateToPlayer = (extraState = {}) => {
-    const cleanName = displayName.trim().slice(0, 32) || "Guest";
-    savePartyName(cleanName);
     if (!targetSlug) {
       navigate("/");
       return;
@@ -100,7 +108,7 @@ export default function PartyJoinPage() {
       state: {
         movie: titleRow || (pt ? {
           slug: targetSlug,
-          title: pt.title || "Watch Party",
+          title: pt.name || pt.title || "Watch Party",
           tmdb_id: /^\d+$/.test(String(pt.id)) ? pt.id : undefined,
           content_type: isTv ? "tv" : "movie",
         } : undefined),
@@ -108,7 +116,6 @@ export default function PartyJoinPage() {
         autoPlayEpisode: isTv && pt?.episode != null
           ? { season: pt.season || 1, episode: pt.episode }
           : undefined,
-        partyName: cleanName,
         fromParty: true,
         ...extraState,
       },
@@ -121,6 +128,10 @@ export default function PartyJoinPage() {
     setJoining(true);
     const recheck = await fetchPartySummary(code);
     if (!recheck.ok) {
+      if (recheck.status === 401 || recheck.error === "unauthorized") {
+        navigate(buildLoginReturnUrl(`/party/${code}`), { replace: true });
+        return;
+      }
       setErrorInfo({ code: recheck.error, message: recheck.message || "This watch party has ended" });
       setJoining(false);
       return;
@@ -138,17 +149,17 @@ export default function PartyJoinPage() {
     <div className="min-h-[100dvh] bg-[#0a0b10] text-white flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md rounded-2xl bg-[#131622] border border-white/10 shadow-2xl overflow-hidden">
         <div className="relative h-40 bg-gradient-to-br from-blue-950/80 via-[#151a2e] to-black flex items-end p-5">
-          {(titleRow?.background || titleRow?.poster) && (
+          {(titleRow?.background || titleRow?.poster || pt?.poster) && (
             <img
-              src={titleRow.background || titleRow.poster}
+              src={titleRow?.background || titleRow?.poster || pt?.poster}
               alt=""
               className="absolute inset-0 w-full h-full object-cover opacity-35"
             />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-[#131622] via-black/45 to-transparent" />
           <div className="relative z-10 flex items-center gap-3 min-w-0">
-            {titleRow?.poster ? (
-              <img src={titleRow.poster} alt="" className="w-12 h-18 rounded-md object-cover border border-white/20 shrink-0" />
+            {(titleRow?.poster || pt?.poster) ? (
+              <img src={titleRow?.poster || pt?.poster} alt="" className="w-12 h-18 rounded-md object-cover border border-white/20 shrink-0" />
             ) : (
               <div className="w-12 h-16 rounded-md bg-white/10 flex items-center justify-center shrink-0">
                 <Film className="w-6 h-6 text-white/50" />
@@ -160,7 +171,7 @@ export default function PartyJoinPage() {
                 <span>Watch Party · {code}</span>
               </div>
               <h1 className="text-lg sm:text-xl font-bold text-white truncate mt-0.5">
-                {titleRow?.title || pt?.title || "1AnchorMovies Watch Party"}
+                {titleRow?.title || pt?.name || pt?.title || "1AnchorMovies Watch Party"}
               </h1>
               {isTv && pt?.season != null && pt?.episode != null && (
                 <p className="text-xs text-white/70 font-medium">Season {pt.season} · Episode {pt.episode}</p>
@@ -184,7 +195,7 @@ export default function PartyJoinPage() {
                   <p className="text-xs text-red-200/75 mt-1">
                     {errorInfo.code === "room_full"
                       ? "Rooms allow up to 5 synced viewers. You can start a new party of your own or watch solo."
-                      : "This party link may have expired after 6 hours or been ended by the host."}
+                      : "This party link may have expired or been ended by the host."}
                   </p>
                 </div>
               </div>
@@ -226,18 +237,16 @@ export default function PartyJoinPage() {
                 <span className="text-xs font-bold text-blue-300">{members.length}/5 in room</span>
               </div>
 
-              <label className="block">
-                <span className="text-xs font-semibold text-white/75">Your name</span>
-                <input
-                  type="text"
-                  required
-                  maxLength={32}
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Enter your name"
-                  className="mt-1.5 w-full min-h-11 px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/15 text-sm text-white placeholder-white/40 focus:outline-none focus:border-blue-400"
-                />
-              </label>
+              {authInfo && (
+                <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10">
+                  <Avatar id={authInfo.avatar || "smile-blue"} size={40} className="shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs text-white/55 font-medium">Joining as</p>
+                    <p className="text-sm font-bold text-white truncate">{authInfo.name}</p>
+                    {authInfo.email && <p className="text-[11px] text-white/45 truncate">{authInfo.email}</p>}
+                  </div>
+                </div>
+              )}
 
               <button
                 type="submit"
