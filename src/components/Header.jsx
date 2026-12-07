@@ -5,7 +5,7 @@ import { isIndiaMensMatch } from "../utils/indiaMatch";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
 import { FaWhatsapp } from "react-icons/fa";
-import { Copy, Zap, MonitorPlay, Sparkles, ChevronRight,
+import { Copy, Zap, Sparkles, ChevronRight,
          Goal, Trophy, Play, ImageOff, Flame, Star, Download } from "lucide-react";
 import { AppContext } from "../context/AppContext";
 import MobileDetailSheet from "./MobileDetailSheet";
@@ -1444,9 +1444,8 @@ const STORY_WINDOW = 48 * 3600e3;
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 const Header = () => {
-  const { userData, movies = [] } = useContext(AppContext);
+  const { movies = [] } = useContext(AppContext);
   const [copied, setCopied] = useState(false);
-  const [currentUserEmail, setCurrentUserEmail] = useState("");
 
   const [stories, setStories] = useState([]);
   const [storiesLoading, setStoriesLoading] = useState(true);
@@ -1505,8 +1504,6 @@ const Header = () => {
   const movieGridRef = useRef(null);
   const navigate = useNavigate();
 
-  const adminEmail = "sanjusanjay0444@gmail.com";
-  const isAdmin = (userData?.email?.toLowerCase() === adminEmail) || (currentUserEmail?.toLowerCase() === adminEmail);
   /* The share button was copying 1anchormovies.live — a domain that no longer
      resolves — so every link a visitor shared was dead on arrival. */
   const siteUrl = SITE_ORIGIN;
@@ -1687,12 +1684,6 @@ const Header = () => {
   // Pool for "More Like This" — the sheet scores it on shared genres (ours and
   // TMDB's) and tops it up with TMDB's own recommendations.
   const sheetRelated = useMemo(() => (sheetMovie ? movies : []), [sheetMovie, movies]);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) setCurrentUserEmail(session.user.email);
-    });
-  }, []);
 
   // Open the mobile sheet, then enrich it from watch_html (matched by slug, then
   // title) — that table holds the title logo, backdrop and trailer for our uploads,
@@ -2102,21 +2093,6 @@ const Header = () => {
           page, so they start immediately under the hero; language is still
           browsable from the rail, and inviting moved to the footer. */}
       <section className="w-full max-w-[1800px] mt-6 mb-10 sm:mb-12">
-
-        {/* Admin panel */}
-        {isAdmin && (
-          <div className="w-full p-4 mb-6 bg-red-950/20 border border-red-500/30 rounded-2xl text-center space-y-3">
-            <Link to="/admin" target="_blank" rel="noopener noreferrer"
-              className="flex items-center justify-center gap-2 text-red-400 hover:text-red-300 font-black uppercase italic tracking-tighter transition-colors">
-              <span className="w-2 h-2 bg-red-500 rounded-full animate-ping motion-reduce:animate-none" aria-hidden="true" />
-              Access secure admin panel
-            </Link>
-            <a href="https://upload.1anchormovies.buzz" target="_blank" rel="noopener noreferrer"
-              className="flex items-center justify-center gap-2 text-cyan-400 hover:text-cyan-300 font-black uppercase italic tracking-tighter transition-colors">
-              <MonitorPlay className="w-4 h-4" aria-hidden="true" /> R2 movie uploader
-            </a>
-          </div>
-        )}
 
         {/* ── ROWS ── */}
         {/* Hotstar-style headings: one plain bold line, and "View all" on the

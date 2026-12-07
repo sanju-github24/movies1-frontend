@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Loader2, Settings, Pencil, Plus, Check, Play, X, ChevronRight, User } from "lucide-react";
 import { supabase } from "../utils/supabaseClient";
+import { AppContext } from "../context/AppContext";
 import { Avatar } from "../utils/avatars";
 import { readProfiles, saveProfiles, newProfileId, MAX_PROFILES } from "../utils/profiles";
 import { readContinueList, removeProgress, progressPercent, timeLeft } from "../utils/continueWatching";
 import ProfileEditor from "../components/ProfileEditor";
+import AdminToolsCard from "../components/AdminToolsCard";
 import { readWatchlist, removeFromWatchlist } from "../utils/watchlist";
 
 /* The viewer's own page: who is watching, and what they were in the middle
@@ -73,6 +75,7 @@ function ContinueCard({ r, editing, onRemove }) {
 }
 
 export default function Profile() {
+  const { isAdmin: isSiteAdmin } = useContext(AppContext);
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
   const [profiles, setProfiles] = useState([]);
@@ -109,6 +112,7 @@ export default function Profile() {
 
   const greeting = useMemo(() => GREETINGS[new Date().getDate() % GREETINGS.length], []);
   const current = profiles.find((p) => p.id === active) || profiles[0];
+  const isAdmin = Boolean(isSiteAdmin || user?.email?.toLowerCase() === "sanjusanjay0444@gmail.com");
 
   const persist = useCallback(async (list, a) => {
     setSaving(true);
@@ -177,6 +181,8 @@ export default function Profile() {
       </div>
 
       <div className="max-w-[1600px] mx-auto px-5 sm:px-10 lg:px-16 pb-24">
+        <AdminToolsCard isAdmin={isAdmin} />
+
         {/* ── Profiles ── */}
         <section className="mt-8 sm:mt-12">
           <div className="flex items-center justify-between mb-6 sm:mb-8">
