@@ -10,7 +10,7 @@ import {
   Volume1, Loader2, Check, Music, Layers, Activity, Languages,
   Timer, Captions, X as CloseIcon, UploadCloud, ListVideo, ChevronRight,
   Clock, Layers3, Sparkles, MonitorPlay, MessageSquare, ChevronUp, Plus,
-  Lock, Unlock, Sun
+  Lock, Unlock, Sun, Ratio
 } from "lucide-react";
 // The main controls in JioHotstar's style (our own drawings, same names and props).
 import {
@@ -74,6 +74,12 @@ const savePlayerPrefs = (patch) => {
     localStorage.setItem(PLAYER_PREFS_KEY, JSON.stringify({ ...loadPlayerPrefs(), ...patch }));
   } catch { /* ignore storage errors */ }
 };
+const ASPECT_MODES = [
+  { id: "fit", label: "Fit", desc: "Original ratio" },
+  { id: "fill", label: "Fill", desc: "Crop black bars" },
+  { id: "stretch", label: "Stretch", desc: "Fill edges" },
+  { id: "zoom", label: "Zoom", desc: "Cinema 20:9 zoom" },
+];
 
 // A stream we fetch through a proxy — the StreamX worker or the backend's CORS
 // proxy — where every request costs an extra hop.
@@ -469,6 +475,17 @@ const VideoPlayer = ({
   const [swipeHud, setSwipeHud] = useState(null); // { kind, text }
   const swipeHudTimerRef = useRef(null);
   const swipeRef = useRef(null);
+  const pinchRef = useRef(null);
+  const [aspectMode, setAspectMode] = useState(() => {
+    const m = loadPlayerPrefs().aspectMode;
+    return ["fit", "fill", "stretch", "zoom"].includes(m) ? m : "fit";
+  });
+  const aspectModeRef = useRef(aspectMode);
+  aspectModeRef.current = aspectMode;
+  const applyAspectMode = useCallback((mode) => {
+    setAspectMode(mode);
+    savePlayerPrefs({ aspectMode: mode });
+  }, []);
   useEffect(() => () => {
     clearTimeout(unlockTimerRef.current);
     clearTimeout(swipeHudTimerRef.current);
@@ -1070,6 +1087,16 @@ const VideoPlayer = ({
   const onVideoTouchStart = useCallback((e) => {
     heldRef.current = false;
     swipeRef.current = null;
+    if (!locked && !showSettings && !showMoreLike && e.touches && e.touches.length === 2) {
+      clearTimeout(holdTimer.current);
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY,
+      );
+      pinchRef.current = { startDist: dist, handled: false };
+      return;
+    }
+    pinchRef.current = null;
     if (locked || showSettings || showMoreLike || (e.touches && e.touches.length !== 1)) {
       clearTimeout(holdTimer.current);
       return;
@@ -1112,6 +1139,25 @@ const VideoPlayer = ({
   }, [playbackRate]);
 
   const onVideoTouchMove = useCallback((e) => {
+    if (pinchRef.current && e.touches && e.touches.length === 2) {
+      if (!pinchRef.current.handled && pinchRef.current.startDist > 10) {
+        const dist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY,
+        );
+        const ratio = dist / pinchRef.current.startDist;
+        if (ratio >= 1.18) {
+          pinchRef.current.handled = true;
+          applyAspectMode("fill");
+          flashSwipeHud("aspect", "Picture: Fill");
+        } else if (ratio <= 0.85) {
+          pinchRef.current.handled = true;
+          applyAspectMode("fit");
+          flashSwipeHud("aspect", "Picture: Fit");
+        }
+      }
+      return;
+    }
     const sw = swipeRef.current;
     if (!sw || locked || showSettings || showMoreLike || (e.touches && e.touches.length !== 1)) return;
     if (heldRef.current) return;
@@ -1152,9 +1198,13 @@ const VideoPlayer = ({
         flashSwipeHud("bright", `Brightness ${Math.round((1 - nextDim / 0.75) * 100)}%`, true);
       }
     }
-  }, [locked, showSettings, showMoreLike, playerCoords, duration, flashSwipeHud]);
+  }, [locked, showSettings, showMoreLike, playerCoords, duration, flashSwipeHud, applyAspectMode]);
 
   const onVideoTouchEnd = useCallback((e) => {
+    if (pinchRef.current) {
+      if (!e.touches || e.touches.length === 0) pinchRef.current = null;
+      return;
+    }
     const sw = swipeRef.current;
     swipeRef.current = null;
     if (sw?.dir) {
@@ -1987,7 +2037,8 @@ const VideoPlayer = ({
   const positionCues = useCallback((track) => {
     if (!track || !track.cues) return;
     const { line, delay } = subStyleRef.current;
-    const effectiveLine = showControlsRef.current ? Math.min(line, 72) : line;
+    const zoomCap = aspectModeRef.current === "zoom" ? 78 : 100;
+    const effectiveLine = Math.min(line, zoomCap, showControlsRef.current ? 72 : 100);
     for (const cue of track.cues) {
       cue.snapToLines = false;
       cue.line = effectiveLine; // % from the top — lift clear of bottom bar when HUD is visible
@@ -2029,7 +2080,7 @@ const VideoPlayer = ({
       tracks.removeEventListener?.("change", attach);
       for (let i = 0; i < tracks.length; i++) tracks[i].removeEventListener("cuechange", onCueChange);
     };
-  }, [currentSubtitleId, positionCues, externalSubUrl, subStyle.line, subStyle.delay, showControls]);
+  }, [currentSubtitleId, positionCues, externalSubUrl, subStyle.line, subStyle.delay, showControls, aspectMode]);
 
   const changeSubtitles = (id) => {
     if (hlsRef.current) {
@@ -2101,6 +2152,13 @@ const VideoPlayer = ({
     return quality || "HD";
   })();
 
+  const videoFitClass =
+    aspectMode === "fill" || aspectMode === "zoom"
+      ? "object-cover"
+      : aspectMode === "stretch"
+        ? "object-fill"
+        : "object-contain";
+
   return (
     <div
       ref={containerRef}
@@ -2121,11 +2179,14 @@ const VideoPlayer = ({
       {/* cursor-none while the HUD is hidden — otherwise the pointer sits on top
           of a fullscreen movie forever */}
       <style>{subtitleCss("video.anchorhd-video", subStyle)}</style>
-      <video ref={videoRef} webkit-playsinline="true" preload="auto" className={`anchorhd-video w-full h-full object-contain bg-black ${showControls && !locked ? "cursor-pointer" : "cursor-none"}`} playsInline autoPlay
+      <video ref={videoRef} webkit-playsinline="true" preload="auto"
+        className={`anchorhd-video w-full h-full ${videoFitClass} bg-black transition-transform duration-300 ${showControls && !locked ? "cursor-pointer" : "cursor-none"}`}
+        style={aspectMode === "zoom" ? { transform: "scale(1.18)" } : undefined}
+        playsInline autoPlay
         onTouchStart={(e) => { lastTouchRef.current = Date.now(); onVideoTouchStart(e); }}
         onTouchMove={onVideoTouchMove}
         onTouchEnd={(e) => { lastTouchRef.current = Date.now(); onVideoTouchEnd(e); }}
-        onTouchCancel={() => { swipeRef.current = null; setSwipeHud(null); endHold(); }}
+        onTouchCancel={() => { swipeRef.current = null; pinchRef.current = null; setSwipeHud(null); endHold(); }}
         onClick={() => {
           // Touch devices emit a click after touchend — the gesture handler
           // already dealt with it.
@@ -2233,6 +2294,7 @@ const VideoPlayer = ({
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 backdrop-blur-md border border-white/20 text-white text-sm font-bold shadow-2xl">
             {swipeHud.kind === "vol" && <Volume2 className="w-4 h-4 text-blue-400" />}
             {swipeHud.kind === "bright" && <Sun className="w-4 h-4 text-amber-300" />}
+            {swipeHud.kind === "aspect" && <Ratio className="w-4 h-4 text-blue-400" />}
             <span>{swipeHud.text}</span>
           </div>
         </div>
@@ -2457,14 +2519,14 @@ const VideoPlayer = ({
         <>
           <div className="absolute inset-0 z-[95]" onClick={() => setShowSettings(null)} />
           <div role="dialog" aria-modal="true"
-            aria-label={{ quality: "Quality", audiosubs: "Audio & Subtitles", subs: "Subtitles", audio: "Audio", speed: "Playback Speed" }[showSettings] || "Settings"}
+            aria-label={{ quality: "Quality", audiosubs: "Audio & Subtitles", subs: "Subtitles", audio: "Audio", speed: "Playback Speed", picture: "Picture" }[showSettings] || "Settings"}
             className={`absolute z-[100] max-w-[88vw] bg-neutral-900/95 backdrop-blur-xl border border-white/10 rounded-2xl overflow-hidden shadow-2xl text-white animate-in fade-in duration-200 ${
               topAnchoredMenu
                 ? `top-[68px] sm:top-[84px] right-3 sm:right-8 slide-in-from-top-2 ${showSettings === 'audiosubs' ? 'w-[330px]' : 'w-60'}`
                 : 'bottom-24 right-6 w-64 slide-in-from-bottom-2'}`} onClick={(e) => e.stopPropagation()}>
             {!topAnchoredMenu && (
               <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-                <h3 className="text-sm font-semibold text-white">{{ subs: "Subtitles", audio: "Audio", speed: "Playback Speed" }[showSettings] || showSettings}</h3>
+                <h3 className="text-sm font-semibold text-white">{{ subs: "Subtitles", audio: "Audio", speed: "Playback Speed", picture: "Picture" }[showSettings] || showSettings}</h3>
                 <button onClick={() => setShowSettings(null)} className="p-1 text-white/60 hover:text-white transition-colors"><CloseIcon size={18}/></button>
               </div>
             )}
@@ -2580,6 +2642,16 @@ const VideoPlayer = ({
               {showSettings === 'audio' && streamLangs && langOptions.map((v) => (
                 <button key={v.lang} onClick={() => { switchVersion(v); setShowSettings(null); }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${v.lang === playingVersion.lang ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
                   <span className="text-sm font-medium">{versionLangName(v)}</span>{v.lang === playingVersion.lang && <Check size={16} className="text-blue-400"/>}
+                </button>
+              ))}
+              {showSettings === 'picture' && ASPECT_MODES.map((m) => (
+                <button key={m.id} onClick={() => { applyAspectMode(m.id); setShowSettings(null); }}
+                  className={`w-full min-h-11 flex items-center justify-between px-4 py-2.5 transition-colors ${aspectMode === m.id ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                  <span className="flex flex-col text-left">
+                    <span className="text-sm font-medium">{m.label}</span>
+                    <span className="text-[11px] text-white/45">{m.desc}</span>
+                  </span>
+                  {aspectMode === m.id && <Check size={16} className="text-blue-400 shrink-0" />}
                 </button>
               ))}
               {showSettings === 'speed' && (
@@ -3010,6 +3082,11 @@ const VideoPlayer = ({
           </div>
 
           <div className="flex items-center justify-end gap-1 sm:gap-2.5 min-w-0">
+            <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('picture'); }} aria-label="Picture mode"
+              className={`min-h-11 min-w-11 inline-flex items-center justify-center gap-1 px-2 py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-semibold active:scale-90 ${showSettings === 'picture' || aspectMode !== 'fit' ? 'text-blue-400' : 'text-white/85 hover:text-white'}`}>
+              <Ratio className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+              <span className="hidden md:inline">{ASPECT_MODES.find((m) => m.id === aspectMode)?.label || "Fit"}</span>
+            </button>
             <button onClick={() => { setLocked(true); setShowSettings(null); bumpControls(false); }} aria-label="Lock controls"
               className="min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all text-white/85 hover:text-white active:scale-90">
               <Lock className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
