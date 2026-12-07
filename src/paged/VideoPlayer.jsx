@@ -463,10 +463,10 @@ const VideoPlayer = ({
 
   // New Feature: Auto-Play Logic
   const handleVideoEnd = useCallback(() => {
-    if (hasNextEpisode) {
+    if (hasNextEpisode && !endCardDismissed) {
       onEpisodeClick(nextEpData, currentIndex + 1);
     }
-  }, [hasNextEpisode, nextEpData, currentIndex, onEpisodeClick]);
+  }, [hasNextEpisode, endCardDismissed, nextEpData, currentIndex, onEpisodeClick]);
 
   /* ── Controls visibility ───────────────────────────────────────────────
      One helper for every input (mouse, touch, keyboard): show the HUD and
