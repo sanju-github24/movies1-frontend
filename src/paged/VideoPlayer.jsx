@@ -563,7 +563,9 @@ const VideoPlayer = ({
   const creditsAt = segments?.credits && duration && segments.credits.start < duration - 5 && segments.credits.start > duration * 0.5
     ? segments.credits.start : (duration ? Math.max(0, duration - 30) : Infinity);
   const [endCardDismissed, setEndCardDismissed] = useState(false);
-  useEffect(() => { setEndCardDismissed(false); }, [src, currentIndex]);
+  const [movieEnded, setMovieEnded] = useState(false);
+  useEffect(() => { setEndCardDismissed(false); setMovieEnded(false); }, [src, currentIndex]);
+  useEffect(() => { if (!showMoreLike) setMovieEnded(false); }, [showMoreLike]);
   const showEndCard = hasNextEpisode && !!nextEpData && !!duration && currentTime >= creditsAt && !endCardDismissed;
   const NEXT_COUNT = 10;
   const [endCount, setEndCount] = useState(NEXT_COUNT);
@@ -593,8 +595,13 @@ const VideoPlayer = ({
 
   // New Feature: Auto-Play Logic
   const handleVideoEnd = useCallback(() => {
-    if (hasNextEpisode && !endCardDismissed) {
-      onEpisodeClick(nextEpData, currentIndex + 1);
+    if (hasNextEpisode) {
+      if (!endCardDismissed) {
+        onEpisodeClick(nextEpData, currentIndex + 1);
+      }
+    } else {
+      setMovieEnded(true);
+      setShowMoreLike(true);
     }
   }, [hasNextEpisode, endCardDismissed, nextEpData, currentIndex, onEpisodeClick]);
 
@@ -1766,6 +1773,7 @@ const VideoPlayer = ({
             refreshRef.current?.(0);
             return;
           }
+          setMovieEnded(false);
           setIsPlaying(true);
         }}
         onPause={() => setIsPlaying(false)}
@@ -2095,39 +2103,71 @@ const VideoPlayer = ({
         </>
       )}
 
-      {/* --- MORE LIKE THIS — full grid overlay (Hotstar-style) --- */}
+      {/* --- MORE LIKE THIS — full grid overlay (Hotstar-style), reused as Movie End Screen --- */}
       {showMoreLike && (
-        <div role="dialog" aria-modal="true" aria-label="More Like This"
+        <div role="dialog" aria-modal="true" aria-label={movieEnded ? "End of title" : "More Like This"}
           className="absolute inset-0 z-[160] bg-black/92 backdrop-blur-sm flex flex-col animate-in fade-in duration-200">
-          <div className="relative flex items-center justify-center px-6 py-5 sm:py-6 shrink-0">
-            <h2 className="text-lg sm:text-2xl font-semibold text-white">More Like This</h2>
-            <button onClick={() => setShowMoreLike(false)} aria-label="Close"
-              className="absolute right-5 sm:right-8 top-1/2 -translate-y-1/2 p-2 text-white/70 hover:text-white transition-colors"><CloseIcon size={26}/></button>
+          <div className="relative flex items-center justify-center px-6 py-4 sm:py-6 touch-land:py-2.5 shrink-0">
+            <h2 className="text-lg sm:text-2xl font-semibold text-white">
+              {movieEnded ? (recommendations.length > 0 ? "More Like This" : (title || "Playback Finished")) : "More Like This"}
+            </h2>
+            <button onClick={() => { setShowMoreLike(false); setMovieEnded(false); }} aria-label="Close"
+              className="absolute right-4 sm:right-8 top-1/2 -translate-y-1/2 min-h-11 min-w-11 flex items-center justify-center p-2 text-white/70 hover:text-white transition-colors"><CloseIcon size={26}/></button>
           </div>
           <div className="flex-1 overflow-y-auto custom-scrollbar px-5 sm:px-10 pb-10">
-            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5 max-w-[1500px] mx-auto">
-              {recommendations.map((m, i) => (
-                <button key={m.id || m.slug || i} onClick={() => { setShowMoreLike(false); onSelectRecommendation?.(m); }}
-                  title={m.title || m.slug}
-                  className="group/rec relative rounded-xl overflow-hidden ring-1 ring-white/10 hover:ring-white/40 transition-all hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
-                  <span className="block aspect-[2/3] bg-white/5">
-                    <img src={m.poster || m.poster_url || m.cover_poster || "/default-poster.jpg"} alt=""
-                      loading="lazy" className="w-full h-full object-cover transition-transform duration-500 group-hover/rec:scale-105"
-                      onError={(e) => { e.currentTarget.src = "/default-poster.jpg"; }} />
-                    <span className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent opacity-0 group-hover/rec:opacity-100 transition-opacity" />
-                    <span className="absolute inset-x-0 bottom-0 p-2.5 flex items-center gap-1.5 opacity-0 group-hover/rec:opacity-100 transition-opacity">
-                      <span className="flex-1 flex items-center justify-center gap-1 bg-white text-black text-[11px] font-bold py-1.5 rounded-md">
-                        <Play size={12} fill="currentColor" /> Watch Now
+            {movieEnded && (
+              <div className={`max-w-[1500px] mx-auto flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/[0.06] border border-white/10 px-4 sm:px-6 py-3 sm:py-4 touch-land:py-2.5 ${recommendations.length > 0 ? 'mb-5 sm:mb-7 touch-land:mb-3' : 'mt-6 max-w-lg flex-col text-center py-8 gap-4'}`}>
+                <div className="min-w-0">
+                  <p className="text-xs uppercase tracking-wider text-white/50 font-semibold">Finished Watching</p>
+                  {title && <p className="text-sm sm:text-base font-semibold text-white truncate">{title}</p>}
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <button
+                    onClick={() => {
+                      setMovieEnded(false);
+                      setShowMoreLike(false);
+                      jumpToTime(0, { autoResume: true });
+                    }}
+                    className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white text-black text-sm font-bold hover:bg-white/90 active:scale-95 transition-all"
+                  >
+                    <RotateCcw size={17} /> Replay
+                  </button>
+                  {onBackClick && (
+                    <button
+                      onClick={() => { setMovieEnded(false); setShowMoreLike(false); onBackClick(); }}
+                      className="min-h-11 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 border border-white/15 text-white text-sm font-semibold hover:bg-white/20 active:scale-95 transition-all"
+                    >
+                      Back
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {recommendations.length > 0 && (
+              <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5 max-w-[1500px] mx-auto">
+                {recommendations.map((m, i) => (
+                  <button key={m.id || m.slug || i} onClick={() => { setMovieEnded(false); setShowMoreLike(false); onSelectRecommendation?.(m); }}
+                    title={m.title || m.slug}
+                    className="group/rec relative rounded-xl overflow-hidden ring-1 ring-white/10 hover:ring-white/40 transition-all hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
+                    <span className="block aspect-[2/3] bg-white/5">
+                      <img src={m.poster || m.poster_url || m.cover_poster || "/default-poster.jpg"} alt=""
+                        loading="lazy" className="w-full h-full object-cover transition-transform duration-500 group-hover/rec:scale-105"
+                        onError={(e) => { e.currentTarget.src = "/default-poster.jpg"; }} />
+                      <span className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent opacity-0 group-hover/rec:opacity-100 transition-opacity" />
+                      <span className="absolute inset-x-0 bottom-0 p-2.5 flex items-center gap-1.5 opacity-0 group-hover/rec:opacity-100 transition-opacity">
+                        <span className="flex-1 flex items-center justify-center gap-1 bg-white text-black text-[11px] font-bold py-1.5 rounded-md">
+                          <Play size={12} fill="currentColor" /> Watch Now
+                        </span>
+                        <span className="p-1.5 bg-white/15 border border-white/25 rounded-md text-white"><Plus size={13} /></span>
                       </span>
-                      <span className="p-1.5 bg-white/15 border border-white/25 rounded-md text-white"><Plus size={13} /></span>
                     </span>
-                  </span>
-                  <span className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/80 to-transparent group-hover/rec:opacity-0 transition-opacity">
-                    <span className="block text-[11px] sm:text-xs font-semibold text-white truncate">{m.title || m.slug}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
+                    <span className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/80 to-transparent group-hover/rec:opacity-0 transition-opacity">
+                      <span className="block text-[11px] sm:text-xs font-semibold text-white truncate">{m.title || m.slug}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
