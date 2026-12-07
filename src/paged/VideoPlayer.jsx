@@ -407,6 +407,7 @@ const VideoPlayer = ({
     if (on) setShowNextCard(true);
     else nextCardTimer.current = setTimeout(() => setShowNextCard(false), 200);   // time to move onto the card
   };
+  const playPrev = () => { setShowNextCard(false); if (hasPrevEpisode && prevEpData) onEpisodeClick(prevEpData, currentIndex - 1); };
   const playNext = () => { setShowNextCard(false); if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); };
 
   // Media Session API (lock-screen / notification metadata and transport controls)
@@ -690,10 +691,11 @@ const VideoPlayer = ({
       case ">": case ".": doApplySpeed?.(Math.min(2, playbackRate + 0.25)); break;
       case "<": case ",": doApplySpeed?.(Math.max(0.5, playbackRate - 0.25)); break;
       case "n": if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); break;
+      case "p": if (hasPrevEpisode && prevEpData) onEpisodeClick(prevEpData, currentIndex - 1); break;
       default: break;
     }
     bumpControls();
-  }, [showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, nextEpData, currentIndex, onEpisodeClick,
+  }, [showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick,
       bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
@@ -2267,6 +2269,12 @@ const VideoPlayer = ({
             never sit on top of the others on a narrow phone. */}
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
           <div className="flex items-center gap-3 sm:gap-6 md:gap-10 min-w-0">
+            {episodes.length > 0 && (
+              <button onClick={playPrev} disabled={!hasPrevEpisode} aria-label="Previous episode"
+                className="hidden sm:inline-flex touch-land:hidden min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-white/10 text-white active:scale-90 transition-all disabled:opacity-30 disabled:pointer-events-none shrink-0">
+                <SkipForward className="w-5 h-5 rotate-180" />
+              </button>
+            )}
             {/* ±10s: desktop only. On a phone the double-tap gesture does this,
                 and a series needs the width for Episodes / Next Episode. */}
             <button onClick={() => nudgeSeek(-10, "back")} aria-label="Back 10 seconds"
