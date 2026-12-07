@@ -47,6 +47,7 @@ export default function AdminProviderMappings() {
   const [savingPin, setSavingPin] = useState(false);
   const [refetchForm, setRefetchForm] = useState({ tmdbId: "", title: "", type: "movie", provider: "" });
   const [refetchingTitle, setRefetchingTitle] = useState(false);
+  const [syncingHdLatest, setSyncingHdLatest] = useState(false);
 
   // Upstream ID Lookup (MoviBox subjectId/detailPath & Castle movieId)
   const [lookupForm, setLookupForm] = useState({ q: "", tmdbId: "", type: "movie", provider: "all" });
@@ -69,6 +70,22 @@ export default function AdminProviderMappings() {
     } catch (e) { toast.error(e.message); }
     setLoading(false);
   }, [q, provider, status]);
+
+  const syncHdplay4uLatest = async () => {
+    setSyncingHdLatest(true);
+    try {
+      const r = await fetch(`${backendUrl}/api/provider-mappings/hdplay4u/sync-latest`, {
+        method: "POST",
+        headers: await authHeaders(),
+        body: JSON.stringify({ pages: 2, warmLimit: 20 }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.success) throw new Error(d.message || `Sync failed (${r.status})`);
+      toast.success(d.message || "HDPlay4u latest synced");
+      load();
+    } catch (e) { toast.error(e.message); }
+    setSyncingHdLatest(false);
+  };
 
   useEffect(() => { load(); }, [load]);
 
@@ -239,14 +256,25 @@ export default function AdminProviderMappings() {
   return (
     <AdminLayout>
       <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6 text-white">
-        <div>
-          <h1 className="text-2xl font-black flex items-center gap-2">
-            <Database className="w-6 h-6 text-red-500" /> Source ID Mappings
-          </h1>
-          <p className="text-sm text-gray-400 mt-1">
-            Cached MoviBox, Castle &amp; HDPlay4u title IDs stored in MongoDB for instant AnchorHD recovery without re-searching.
-            Pin custom overrides here instead of editing code.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-black flex items-center gap-2">
+              <Database className="w-6 h-6 text-red-500" /> Source ID Mappings
+            </h1>
+            <p className="text-sm text-gray-400 mt-1">
+              Cached MoviBox, Castle &amp; HDPlay4u title IDs stored in MongoDB for instant AnchorHD recovery without re-searching.
+              Pin custom overrides here instead of editing code.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={syncHdplay4uLatest}
+            disabled={syncingHdLatest}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white disabled:opacity-50 shrink-0"
+          >
+            {syncingHdLatest ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Pin className="w-3.5 h-3.5" />}
+            {syncingHdLatest ? "Syncing Latest…" : "Sync HDPlay4u Latest"}
+          </button>
         </div>
 
         {/* Summary pills */}
