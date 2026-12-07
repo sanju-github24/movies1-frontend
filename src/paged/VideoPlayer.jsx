@@ -192,6 +192,7 @@ const VideoPlayer = ({
   imdbId = "",
   drmClearKey = "",           // "KID:KEY" (hex) for ClearKey DASH (Cricfy premium servers)
   allowShort = false,         // true → skip short-notice (<180s) duration blocking for short clips
+  episodeProgress = {},       // optional { [episodeIndex]: 0..1 } watched fraction per episode
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -1929,7 +1930,12 @@ const VideoPlayer = ({
                 .filter(({ ep, i }) => epSeason(ep, i) === activeSeason)
                 .map(({ ep, i }) => {
                   const playing = currentIndex === i;
-                  const pct = playing && duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+                  const rawSaved = episodeProgress?.[i] ?? episodeProgress?.[String(i)];
+                  const savedFrac = Number.isFinite(Number(rawSaved)) ? Math.max(0, Math.min(1, Number(rawSaved))) : null;
+                  const pct = playing && duration > 0
+                    ? Math.min(100, (currentTime / duration) * 100)
+                    : (savedFrac != null ? savedFrac * 100 : 0);
+                  const isWatched = pct >= 90;
                   return (
                     <button key={i} ref={playing ? currentEpRowRef : null}
                       onClick={() => { setShowSettings(null); if (!playing) onEpisodeClick(ep, i); }}
@@ -1940,7 +1946,13 @@ const VideoPlayer = ({
                           : <div className="w-full h-full flex items-center justify-center text-white/25 text-lg font-semibold">E{epNumber(ep, i)}</div>}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
                         <Play className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 touch-land:left-2 touch-land:bottom-2 w-4 h-4 sm:w-6 sm:h-6 touch-land:w-4 touch-land:h-4 text-white drop-shadow" fill="white" />
-                        {playing && (
+                        {isWatched && (
+                          <span aria-label="Watched" title="Watched"
+                            className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 touch-land:top-1.5 touch-land:right-1.5 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-emerald-500/90 text-white flex items-center justify-center shadow">
+                            <Check size={12} strokeWidth={3} />
+                          </span>
+                        )}
+                        {(playing || pct > 0) && (
                           <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
                             <div className="h-full bg-blue-500" style={{ width: `${pct}%` }} />
                           </div>
