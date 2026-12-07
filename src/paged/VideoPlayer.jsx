@@ -4,7 +4,9 @@ import PausedOverlay from "../components/PausedOverlay";
 import OnlineSubtitles from "../components/OnlineSubtitles";
 import SubtitleStyle, { loadSubStyle, saveSubStyle, subtitleCss } from "../components/SubtitleStyle";
 import useWatchParty from "../hooks/useWatchParty";
-import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
+import usePartyReactions from "../hooks/usePartyReactions";
+import { buildLoginReturnUrl, getPartyAuthSession, REACTION_EMOJIS } from "../utils/partyAuth";
+import ReactionLayer from "../components/party/ReactionLayer";
 import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
@@ -13,7 +15,7 @@ import {
   Volume1, Loader2, Check, Music, Layers, Activity, Languages,
   Timer, Captions, X as CloseIcon, UploadCloud, ListVideo, ChevronRight,
   Clock, Layers3, Sparkles, MonitorPlay, MessageSquare, ChevronUp, Plus,
-  Lock, Unlock, Sun, Ratio, PictureInPicture2, Cast, Users, Copy, Crown, LogOut
+  Lock, Unlock, Sun, Ratio, PictureInPicture2, Cast, Users, Copy, Crown, LogOut, Smile
 } from "lucide-react";
 // The main controls in JioHotstar's style (our own drawings, same names and props).
 import {
@@ -386,6 +388,12 @@ const VideoPlayer = ({
   const [partyCopied, setPartyCopied] = useState(false);
   const [partyPanelError, setPartyPanelError] = useState("");
   const partyCopiedTimerRef = useRef(null);
+  const [showReactions, setShowReactions] = useState(() => loadPlayerPrefs().showReactions !== false);
+  const partyReactions = usePartyReactions((emoji) => partyRef.current?.sendReaction?.(emoji));
+  useEffect(() => {
+    party?.setReactionListener?.(showReactions ? partyReactions.pushReactions : null);
+    return () => party?.setReactionListener?.(null);
+  }, [party, showReactions, partyReactions.pushReactions]);
   useEffect(() => {
     let alive = true;
     getPartyAuthSession().then((u) => {
@@ -2893,6 +2901,14 @@ const VideoPlayer = ({
         {externalSubUrl && <track key={externalSubUrl} kind="subtitles" src={externalSubUrl} srcLang="en" label={externalSubLabel} default />}
       </video>
 
+      {/* Floating emoji reactions layer — inside container (rotates with iPhone CSS fullscreen), hidden while PausedOverlay shows */}
+      <ReactionLayer
+        sprites={partyReactions.sprites}
+        currentUserId={party?.userId || ""}
+        visible={partyActive && showReactions && !pausedDetails}
+        onSpriteEnd={partyReactions.removeSprite}
+      />
+
       {/* --- RATING / ADVISORY CARD (Hotstar-style, on start) --- */}
       {/* Only while the HUD is hidden, so it never overlaps the title or the
           top-right Quality / Audio icons — moving the mouse brings the controls
@@ -3437,6 +3453,23 @@ const VideoPlayer = ({
                         </div>
                       )}
 
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={showReactions}
+                        onClick={() => {
+                          const next = !showReactions;
+                          setShowReactions(next);
+                          savePlayerPrefs({ showReactions: next });
+                        }}
+                        className="w-full min-h-11 flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-left transition-colors"
+                      >
+                        <span className="text-xs font-medium text-white/90">Show reactions</span>
+                        <span className={`w-8 h-4.5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${showReactions ? 'bg-blue-500 justify-end' : 'bg-white/20 justify-start'}`}>
+                          <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
+                        </span>
+                      </button>
+
                       {isPartyHost && (
                         <button
                           type="button"
@@ -3965,6 +3998,45 @@ const VideoPlayer = ({
           </div>
 
           <div className="flex items-center justify-end gap-0.5 sm:gap-2 min-w-0">
+            {partyActive && !locked && (
+              <div className="relative flex items-center">
+                {partyReactions.pickerOpen && (
+                  <div
+                    role="group"
+                    aria-label="Send reaction"
+                    className="absolute bottom-full right-0 mb-2 flex items-center gap-1 p-1.5 rounded-full bg-neutral-900/95 backdrop-blur-xl border border-white/15 shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-150 z-[90]"
+                  >
+                    {REACTION_EMOJIS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        disabled={partyReactions.coolingDown}
+                        aria-label={`React ${em}`}
+                        onClick={() => partyReactions.pickEmoji(em)}
+                        className={`min-h-11 min-w-11 flex items-center justify-center rounded-full text-xl sm:text-2xl transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                          partyReactions.coolingDown
+                            ? "opacity-45 scale-95 cursor-wait"
+                            : "hover:bg-white/15 hover:scale-110 active:scale-90"
+                        }`}
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={partyReactions.togglePicker}
+                  aria-label="Open emoji reactions"
+                  aria-expanded={partyReactions.pickerOpen}
+                  className={`min-h-11 min-w-10 sm:min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                    partyReactions.pickerOpen ? "text-blue-400 bg-white/10" : "text-white/85 hover:text-white"
+                  } ${partyReactions.coolingDown ? "opacity-60" : ""}`}
+                >
+                  <Smile className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                </button>
+              </div>
+            )}
             {castMode && (
               <button onClick={openCastPicker} aria-label={castMode === "airplay" ? "AirPlay" : "Cast to device"}
                 className="min-h-11 min-w-10 sm:min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all text-white/85 hover:text-white active:scale-90">

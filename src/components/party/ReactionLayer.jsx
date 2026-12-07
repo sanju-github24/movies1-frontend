@@ -1,0 +1,133 @@
+import React, { memo } from "react";
+import { userColorFromId, userInitials } from "../../utils/partyAuth";
+
+const REACTION_CSS = `
+@keyframes anchorReactionRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.5);
+  }
+  7% {
+    opacity: 1;
+    transform: translate3d(0, -4vh, 0) scale(1.15);
+  }
+  14% {
+    opacity: 1;
+    transform: translate3d(0, -8vh, 0) scale(1);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -44vh, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -60vh, 0) scale(0.96);
+  }
+}
+
+@keyframes anchorReactionSway {
+  0%, 100% {
+    transform: translate3d(-14px, 0, 0) rotate(-12deg);
+  }
+  50% {
+    transform: translate3d(14px, 0, 0) rotate(12deg);
+  }
+}
+
+@keyframes anchorReactionReduced {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.anchor-reaction-sprite {
+  animation-name: anchorReactionRise;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: forwards;
+  will-change: transform, opacity;
+}
+
+.anchor-reaction-sway {
+  animation-name: anchorReactionSway;
+  animation-duration: 1.9s;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anchor-reaction-sprite {
+    animation-name: anchorReactionReduced;
+    animation-duration: 1.2s !important;
+    animation-timing-function: linear;
+  }
+  .anchor-reaction-sway {
+    animation: none !important;
+  }
+}
+`;
+
+const ReactionLayer = memo(function ReactionLayer({
+  sprites = [],
+  currentUserId = "",
+  visible = true,
+  onSpriteEnd,
+}) {
+  if (!visible || sprites.length === 0) return null;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="anchor-reaction-layer absolute inset-0 overflow-hidden pointer-events-none z-[35]"
+    >
+      <style>{REACTION_CSS}</style>
+      {sprites.map((sp) => {
+        const isOwn = Boolean(currentUserId && sp.userId === currentUserId);
+        const isHeart = sp.emoji === "❤️";
+        const combo = sp.count > 1;
+        return (
+          <div
+            key={sp.key}
+            className="anchor-reaction-sprite absolute bottom-[16%]"
+            style={{
+              left: `${sp.xPct}%`,
+              animationDuration: `${sp.durationMs}ms`,
+            }}
+            onAnimationEnd={() => onSpriteEnd?.(sp.key)}
+          >
+            <div className="anchor-reaction-sway flex items-center gap-1.5">
+              <span
+                className={`leading-none select-none ${combo ? "scale-125" : ""}`}
+                style={{
+                  fontSize: "clamp(30px, 5vw, 54px)",
+                  filter: isHeart
+                    ? "drop-shadow(0 0 18px rgba(244,63,94,0.65)) drop-shadow(0 4px 12px rgba(0,0,0,0.65))"
+                    : "drop-shadow(0 4px 12px rgba(0,0,0,0.65))",
+                }}
+              >
+                {sp.emoji}
+              </span>
+              {combo && (
+                <span className="px-2 py-0.5 rounded-full bg-black/80 border border-white/25 text-white text-xs sm:text-sm font-black shadow-lg">
+                  ×{sp.count}
+                </span>
+              )}
+              <span
+                title={sp.name}
+                style={{ backgroundColor: userColorFromId(sp.userId) }}
+                className={`w-6 h-6 rounded-full text-[10px] font-bold text-white flex items-center justify-center shadow-md ${
+                  isOwn ? "ring-2 ring-white/90" : "ring-1 ring-black/40"
+                }`}
+              >
+                {userInitials(sp.name)}
+              </span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+export default ReactionLayer;

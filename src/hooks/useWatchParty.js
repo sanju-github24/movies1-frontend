@@ -634,6 +634,7 @@ export default function useWatchParty({ onReactions } = {}) {
     startReadyCheckNow: () => sendAction("readyCheckGo"),
     cancelReadyCheck: () => sendAction("readyCheckCancel"),
     transferHost: (toUserId) => sendAction("transferHost", { toUserId }),
+    setReactionListener: (fn) => { onReactionsRef.current = fn; },
     computeDesiredPosition: (overrideState, nowMs) =>
       computeDesiredPosition(overrideState || stateRef.current, offsetRef.current, nowMs),
   };
