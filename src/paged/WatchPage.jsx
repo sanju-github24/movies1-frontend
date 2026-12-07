@@ -1243,9 +1243,9 @@ const WatchHtmlPage = () => {
     setFinalSource(maybeProxy(url));
   }, [currentOverlayEp, movieMeta, resolveStreamLink, maybeProxy, nextTmdbStream]);
 
-  /* ── Continue Watching: throttled progress save while our HLS plays ── */
-  const handleProgress = useCallback((time, duration) => {
-    if (!movieMeta || !(time > 0)) return;
+  /* ── Continue Watching: throttled progress save (10s) + immediate on pause/unmount/hide ── */
+  const handleProgress = useCallback((time, duration, opts = {}) => {
+    if (!movieMeta || !(duration > 0) || !(time >= 5)) return;
     // Watch time for Admin → Analytics: every report, before the save throttle below.
     {
       const wep = currentOverlayEp;
@@ -1259,32 +1259,36 @@ const WatchHtmlPage = () => {
         poster: movieMeta.poster || "", source: activeServer?.name || "AnchorHD",
       }, time, duration);
     }
-    const nearEnd = duration && time >= duration - 3;
+    const nearEnd = duration > 0 && time / duration >= 0.95;
     const now = Date.now();
-    if (now - lastSaveRef.current < 4000 && !nearEnd) return;   // throttle to ~4s
+    if (!opts?.immediate && !nearEnd && now - lastSaveRef.current < 10000) return;   // throttle to 10s
     lastSaveRef.current = now;
     const ep = currentOverlayEp;
-    // Next episode (for the "Next Episode" card once this one finishes).
+    // Next episode (for the "Next up" card once this one finishes).
     let next = null;
     if (ep && numberedEpisodes.length) {
       const ci = ep.globalIndex != null && numberedEpisodes[ep.globalIndex] ? ep.globalIndex
         : numberedEpisodes.findIndex(e => String(e.season || 1) === String(ep.season || 1) &&
           String(e.episodeNumberInSeason || e.episode) === String(ep.episodeNumberInSeason || ep.episode));
       const ne = ci >= 0 && ci < numberedEpisodes.length - 1 ? numberedEpisodes[ci + 1] : null;
-      if (ne) next = { season: ne.season || 1, episode: ne.episodeNumberInSeason || ne.episode, epTitle: ne.title || ne.name || null };
+      if (ne) next = { season: ne.season || 1, episode: ne.episodeNumberInSeason || ne.episode, epTitle: ne.title || ne.name || null, still: ne.thumbnail || "" };
     }
     saveProgress({
+      id: movieMeta.tmdb_id ? String(movieMeta.tmdb_id) : (movieMeta.slug || routeSlug),
       slug: movieMeta.slug || routeSlug,
       title: movieMeta.title,
       logo: movieMeta.title_logo,
       poster: movieMeta.poster,
       backdrop: movieMeta.background || movieMeta.cover_poster,
+      still: ep?.thumbnail || "",
+      type: movieMeta.content_type === "tv" ? "tv" : "movie",
       content_type: movieMeta.content_type,
       tmdb_id: movieMeta.tmdb_id,
       imdb_id: movieMeta.imdb_id,
       source: "tmdb",
       season: ep?.season || (movieMeta.content_type === "tv" ? 1 : null),
       episode: ep?.episodeNumberInSeason || ep?.episode || null,
+      episodeTitle: ep?.title || ep?.name || null,
       epTitle: ep?.title || ep?.name || null,
       next,
       time, duration,
@@ -1295,25 +1299,31 @@ const WatchHtmlPage = () => {
   useEffect(() => { loadContinue(); }, [loadContinue]);
 
   // Resume a continue-watching card: rebuild a movie payload and play it.
-  const resumeItem = useCallback((r) => {
+  const resumeItem = useCallback(async (r) => {
     if (!r) return;
     if (r.slug === (movieMeta?.slug || routeSlug)) {
       // same title already open → just start playback (episode or movie)
-      if (r.content_type === "tv" && episodes.length) {
+      if ((r.type === "tv" || r.content_type === "tv") && episodes.length) {
         const ep = episodes.find(e => String(e.season || 1) === String(r.season) &&
           String(e.episodeNumberInSeason || e.episode) === String(r.episode)) || episodes[0];
-        playEpisodeStream(ep);
-      } else { playOurHls(); }
+        if (!(await playEpisodeStream(ep))) {
+          handlePlayActionRef.current?.(ep, "ourhls");
+        }
+      } else if (movieMeta?.hls_url || movieMeta?.video_url) {
+        playOurHls();
+      } else {
+        handlePlayActionRef.current?.(null, "ourhls");
+      }
     } else {
-      navigate(`/watch/${r.slug}`, { state: { movie: { ...r, source: r.source || "tmdb" }, resume: r } });
+      navigate(`/watch/${r.slug}`, { state: { movie: { ...r, source: r.source || "tmdb" }, autoPlay: true, autoPlayEpisode: r.episode ? { season: r.season || 1, episode: r.episode } : undefined, resume: r, fromContinue: true } });
     }
   }, [movieMeta, routeSlug, episodes, playEpisodeStream, playOurHls, navigate]);
 
-  // Auto-resume when we arrived here from a Continue-Watching card (state.resume).
+  // Auto-resume when we arrived here from a Continue-Watching card without autoPlay.
   useEffect(() => {
     const r = location.state?.resume;
-    if (!r || resumedRef.current || !movieMeta) return;
-    if (movieMeta.content_type === "tv" && episodes.length === 0) return;  // wait for episodes
+    if (!r || location.state?.autoPlay || resumedRef.current || !movieMeta) return;
+    if ((movieMeta.content_type === "tv" || r.type === "tv") && episodes.length === 0) return;  // wait for episodes
     resumedRef.current = true;
     resumeItem(r);
   }, [location.state, movieMeta, episodes, resumeItem]);
@@ -1940,6 +1950,12 @@ const WatchHtmlPage = () => {
     return () => { alive = false; };
   }, [movieMeta?.title, movieMeta?.content_type, movieMeta?.mx_web_url, movieMeta?.mx_id, episodes.length]);
 
+  useEffect(() => {
+    if (!loading && !movieMeta && location.state?.fromContinue) {
+      toast.error("This title is unavailable or was removed.");
+    }
+  }, [loading, movieMeta, location.state?.fromContinue]);
+
   /* ── Loading ── */
   if (loading) return (
     <div className="min-h-screen bg-[#070709] flex flex-col items-center justify-center gap-6">
@@ -1962,7 +1978,7 @@ const WatchHtmlPage = () => {
       <AlertCircle className="w-12 h-12 text-red-500" />
       <h2 className="text-white font-black text-xl uppercase tracking-widest">Content Not Found</h2>
       <p className="text-gray-500 text-sm">This title is unavailable or was removed.</p>
-      <button onClick={() => navigate("/watch")}
+      <button onClick={() => navigate(location.state?.fromContinue ? "/" : "/watch")}
         className="mt-4 px-6 py-3 bg-blue-600 text-white font-black rounded-xl text-xs uppercase tracking-widest">
         Back to Home
       </button>

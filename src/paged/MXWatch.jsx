@@ -2,11 +2,13 @@
 // Reached from search (source:"mxplayer"). Uses the site's native VideoPlayer
 // (hls.js) so playback, audio-track selection, episodes and the Back button all
 // stay inside the React app — no dead-end player.html tab.
-import React, { useEffect, useState, useMemo, useContext, useRef, useCallback } from "react";
+import React, { useEffect, useState, useMemo, useContext, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { Loader2, Film } from "lucide-react";
 import { AppContext } from "../context/AppContext";
+import { useContinueWatching } from "../hooks/useContinueWatching";
+import { readOne } from "../utils/continueWatching";
 import VideoPlayer from "./VideoPlayer";
 import axios from "axios";
 
@@ -71,31 +73,68 @@ export default function MXWatch() {
 
   const src = isShow ? episodes[activeEp]?.playUrl : detail?.playUrl;
 
-  // Continue-watching: persist resume progress in the format WatchListPage reads.
+  // Continue-watching: persist resume progress in the shared Continue Watching store.
+  const { save } = useContinueWatching();
   const mxId = useMemo(() => {
     if (paramId) return paramId;
     const m = /-([0-9a-f]{24,})(?:$|[/?])/i.exec(webUrl);
     return m ? m[1] : (webUrl || "mx");
   }, [webUrl, paramId]);
-  const lastSaveRef = useRef(0);
-  const handleProgress = useCallback((time, dur) => {
-    if (!detail || !time || time < 10) return;
-    const now = Date.now();
-    if (now - lastSaveRef.current < 5000) return; // throttle to every 5s
-    lastSaveRef.current = now;
-    try {
-      const movie = {
-        slug: `mx-${mxId}`,
-        title: isShow ? `${detail.title}${episodes[activeEp] ? ` · ${episodes[activeEp].title}` : ""}` : detail.title,
-        cover_poster: detail.backdrop || detail.poster || seed.image || null,
-        poster: detail.poster || seed.image || null,
-        source: "mxplayer",
-        mxWebUrl: webUrl,
-        runtime: dur ? Math.round(dur / 60) : null,
-      };
-      localStorage.setItem(`video_last_time_v1:mx-${mxId}`, JSON.stringify({ movie, time, updatedAt: now }));
-    } catch (e) { /* storage full / disabled */ }
-  }, [detail, isShow, episodes, activeEp, mxId, webUrl, seed.image]);
+  const mxSlug = `mx-${mxId}`;
+
+  useEffect(() => {
+    if (!isShow || !episodes.length) return;
+    const wantSeason = seed.season ?? readOne(mxSlug)?.season;
+    const wantEp = seed.episode ?? readOne(mxSlug)?.episode;
+    if (!wantEp) return;
+    const idx = episodes.findIndex(
+      (e) => String(e.season || 1) === String(wantSeason || 1) && String(e.number) === String(wantEp)
+    );
+    if (idx >= 0) setActiveEp(idx);
+  }, [isShow, episodes, mxSlug, seed.season, seed.episode]);
+
+  const startTime = useMemo(() => {
+    const saved = readOne(mxSlug);
+    if (typeof seed.resumeTime === "number") return seed.resumeTime;
+    if (!saved || saved.nextUp) return 0;
+    if (isShow) {
+      const ep = episodes[activeEp];
+      if (!ep) return 0;
+      const same = String(saved.season || 1) === String(ep.season || 1) && String(saved.episode) === String(ep.number);
+      return same ? saved.time : 0;
+    }
+    return saved.time || 0;
+  }, [mxSlug, seed.resumeTime, isShow, episodes, activeEp]);
+
+  const handleProgress = useCallback((time, dur, opts = {}) => {
+    if (!detail || !(dur > 0) || !(time >= 5)) return;
+    const curEp = isShow ? episodes[activeEp] : null;
+    const nextEp = isShow && episodes[activeEp + 1] ? episodes[activeEp + 1] : null;
+    save({
+      id: mxSlug,
+      slug: mxSlug,
+      type: isShow ? "tv" : "movie",
+      title: detail.title,
+      poster: detail.poster || seed.image || "",
+      backdrop: detail.backdrop || detail.poster || seed.image || "",
+      still: curEp?.poster || "",
+      season: curEp?.season || (isShow ? 1 : null),
+      episode: curEp?.number || null,
+      episodeTitle: curEp?.title || null,
+      next: nextEp ? {
+        season: nextEp.season || 1,
+        episode: nextEp.number,
+        epTitle: nextEp.title || null,
+        still: nextEp.poster || "",
+      } : null,
+      source: "mxplayer",
+      mxWebUrl: webUrl,
+      mxId,
+      mxType,
+      time,
+      duration: dur,
+    }, { immediate: Boolean(opts?.immediate) });
+  }, [detail, isShow, episodes, activeEp, mxSlug, mxId, mxType, webUrl, seed.image, save]);
 
   if (loading) {
     return (
@@ -128,6 +167,9 @@ export default function MXWatch() {
         genres={detail.genres || []}
         logoUrl={detail.logo || ""}
         year={detail.year || ""}
+        poster={detail.poster || seed.image || ""}
+        backdrop={detail.backdrop || detail.poster || seed.image || ""}
+        startTime={startTime}
         onProgress={handleProgress}
       />
     </>
