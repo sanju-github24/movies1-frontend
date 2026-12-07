@@ -314,11 +314,13 @@ const VideoPlayer = ({
 
   // Normalization
   const currentIndex = Number(currentEpisodeIndex);
+  const hasPrevEpisode = Array.isArray(episodes) && currentIndex > 0;
   const hasNextEpisode = Array.isArray(episodes) && currentIndex < episodes.length - 1;
   const epSeason = (ep, i) => ep.season_number || ep.season || 1;
   const seasonNumbers = [...new Set((episodes || []).map((e) => e.season_number || e.season || 1))].sort((a, b) => a - b);
   const currentSeason = episodes[currentIndex]?.season_number || episodes[currentIndex]?.season || 1;
   const activeSeason = selectedSeason != null ? selectedSeason : currentSeason;
+  const prevEpData = hasPrevEpisode ? episodes[currentIndex - 1] : null;
   const nextEpData = hasNextEpisode ? episodes[currentIndex + 1] : null;
 
   // Current episode for the S·E badge (series only; movies show nothing).
@@ -405,6 +407,42 @@ const VideoPlayer = ({
     else nextCardTimer.current = setTimeout(() => setShowNextCard(false), 200);   // time to move onto the card
   };
   const playNext = () => { setShowNextCard(false); if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); };
+
+  // Media Session API (lock-screen / notification metadata and transport controls)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return undefined;
+    const epSub = isSeries ? `S${currentSeason} E${currentEpNum}${currentEp?.title ? ` · ${currentEp.title}` : ""}` : "";
+    const art = (isSeries && currentEp && (currentEp.thumbnail || (currentEp.still_path ? (currentEp.still_path.startsWith("http") ? currentEp.still_path : `https://image.tmdb.org/t/p/w300${currentEp.still_path}`) : ""))) || backdrop || poster || "";
+    try {
+      if (typeof MediaMetadata === "function") {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: title || "AnchorHD",
+          artist: epSub || "AnchorHD",
+          album: title || "",
+          ...(art ? { artwork: [{ src: art, sizes: "512x512" }] } : {}),
+        });
+      }
+    } catch { /* ignore unsupported MediaMetadata */ }
+
+    const setHandler = (action, fn) => {
+      try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* unsupported action */ }
+    };
+    setHandler("play", () => videoRef.current?.play?.().catch(() => { /* ignore */ }));
+    setHandler("pause", () => videoRef.current?.pause?.());
+    setHandler("seekbackward", (d) => nudgeSeek(-(d?.seekOffset || 10), "back"));
+    setHandler("seekforward", (d) => nudgeSeek(d?.seekOffset || 10, "fwd"));
+    setHandler("nexttrack", hasNextEpisode ? () => onEpisodeClick?.(nextEpData, currentIndex + 1) : null);
+    setHandler("previoustrack", hasPrevEpisode && prevEpData ? () => onEpisodeClick?.(prevEpData, currentIndex - 1) : null);
+
+    return () => {
+      ["play", "pause", "seekbackward", "seekforward", "nexttrack", "previoustrack"].forEach((a) => setHandler(a, null));
+    };
+  }, [title, isSeries, currentSeason, currentEpNum, currentEp, poster, backdrop, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick, nudgeSeek]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    try { navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused"; } catch { /* ignore */ }
+  }, [isPlaying]);
 
   /* ── Skip Intro, and Next Episode at the credits ──────────────────────
      Where this title's (or this episode's) intro, recap and credits really
