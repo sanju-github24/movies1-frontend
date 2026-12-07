@@ -1031,14 +1031,18 @@ const VideoPlayer = ({
         if (video.error || video.readyState < 2) reattach();
         else if (!video.paused) video.play().catch(() => {});
       };
+      const nativeTimeUpdate = () => { nativeAt = video.currentTime; };
+      const nativePlaying = () => setReconnecting(false);
       video.addEventListener("error", nativeError);
-      video.addEventListener("timeupdate", () => { nativeAt = video.currentTime; });
-      video.addEventListener("playing", () => setReconnecting(false));
+      video.addEventListener("timeupdate", nativeTimeUpdate);
+      video.addEventListener("playing", nativePlaying);
       window.addEventListener("online", reattach);
       document.addEventListener("visibilitychange", nativeWake);
       window.addEventListener("pageshow", nativeWake);
       nativeCleanupRef.current = () => {
         video.removeEventListener("error", nativeError);
+        video.removeEventListener("timeupdate", nativeTimeUpdate);
+        video.removeEventListener("playing", nativePlaying);
         window.removeEventListener("online", reattach);
         document.removeEventListener("visibilitychange", nativeWake);
         window.removeEventListener("pageshow", nativeWake);
