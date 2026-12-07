@@ -1907,7 +1907,7 @@ const VideoPlayer = ({
       {/* --- HUD: TOP --- */}
       <div className={`absolute top-0 inset-x-0 p-3 sm:p-5 md:p-8 flex items-center justify-between bg-gradient-to-b from-black/70 via-black/15 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}>
         <div className="flex items-center gap-2 sm:gap-4 md:gap-5">
-          <button onClick={onBackClick} className="p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all active:scale-90"><ChevronLeft size={26} /></button>
+          <button onClick={onBackClick} aria-label="Back" className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all active:scale-90"><ChevronLeft size={26} /></button>
           <div className="flex flex-col text-left min-w-0">
             {logoUrl
               ? <img src={logoUrl} alt={title} className="h-8 md:h-11 max-w-[220px] md:max-w-md object-contain drop-shadow-2xl" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
@@ -1923,14 +1923,14 @@ const VideoPlayer = ({
         {/* Top-right: Quality + Audio & Subtitles, Hotstar-style labelled buttons. */}
         <div className="flex items-center gap-4 sm:gap-7 shrink-0">
           <button onClick={() => setShowSettings('quality')} aria-label="Quality"
-            className={`flex items-center gap-2 transition-colors active:scale-95 ${showSettings === 'quality' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
+            className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'quality' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MonitorPlay className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             {/* A phone shows the icons only: the labels ran off its edge. */}
             <span className="hidden sm:inline text-sm sm:text-base font-medium">Quality</span>
             <span className="hidden sm:inline text-[11px] sm:text-xs font-semibold text-white/50">{qualityLabel}</span>
           </button>
           <button onClick={() => setShowSettings('audiosubs')} aria-label="Audio & Subtitles"
-            className={`flex items-center gap-2 transition-colors active:scale-95 ${showSettings === 'audiosubs' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
+            className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'audiosubs' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MessageSquare className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             <span className="hidden sm:inline text-sm sm:text-base font-medium whitespace-nowrap">Audio &amp; Subtitles</span>
           </button>
@@ -2165,13 +2165,13 @@ const VideoPlayer = ({
           <div className="flex justify-center">
             {episodes.length > 0 ? (
               <button onClick={() => setShowSettings('episodes')} aria-label="Episodes"
-                className="flex items-center gap-1.5 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
+                className="min-h-11 min-w-11 flex items-center justify-center gap-1.5 px-2 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
                 <span className="text-sm md:text-base font-semibold">Episodes</span>
                 <ChevronUp className="w-4 h-4" />
               </button>
             ) : onSelectRecommendation && recommendations.length > 0 ? (
               <button onClick={() => setShowMoreLike(true)} aria-label="More like this"
-                className="hidden sm:flex items-center gap-1.5 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
+                className="hidden sm:flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
                 <span className="text-sm md:text-base font-semibold">More Like This</span>
                 <ChevronUp className="w-4 h-4" />
               </button>
@@ -2180,9 +2180,9 @@ const VideoPlayer = ({
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-3 min-w-0">
             <button onClick={() => setShowSettings('speed')} aria-label="Playback speed"
-              className={`px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none min-w-[32px] sm:min-w-[34px] active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>{playbackRate === 1 ? '1x' : `${playbackRate}x`}</button>
+              className={`min-h-11 min-w-11 inline-flex items-center justify-center px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>{playbackRate === 1 ? '1x' : `${playbackRate}x`}</button>
             <button onClick={handleFullscreen} aria-label={isFullScreen || cssFullScreen ? "Exit fullscreen" : "Fullscreen"}
-              className="p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
+              className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
                 ? <Minimize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 : <Maximize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />}</button>
           </div>
