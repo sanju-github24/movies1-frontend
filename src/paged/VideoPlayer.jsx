@@ -440,11 +440,18 @@ const VideoPlayer = ({
   useEffect(() => {
     if (showEndCard && endCount <= 0) { setEndCardDismissed(true); playNext(); }
   }, [showEndCard, endCount]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // The episode playing is scrolled into view when the panel opens.
+  // The episode playing is centered inside the episode list itself without scrolling outer containers.
+  const epListRef = useRef(null);
   const currentEpRowRef = useRef(null);
   useEffect(() => {
     if (showSettings !== 'episodes') return;
-    const t = setTimeout(() => currentEpRowRef.current?.scrollIntoView({ block: "center" }), 50);
+    const t = setTimeout(() => {
+      const list = epListRef.current;
+      const row = currentEpRowRef.current;
+      if (!list || !row) return;
+      const delta = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      list.scrollTop = Math.max(0, list.scrollTop + delta - (list.clientHeight - row.offsetHeight) / 2);
+    }, 50);
     return () => clearTimeout(t);
   }, [showSettings, activeSeason]);
 
@@ -1627,13 +1634,20 @@ const VideoPlayer = ({
       {showSettings === 'episodes' && (
         <div className="absolute inset-0 z-[150] bg-black/95 backdrop-blur-xl flex flex-col animate-in fade-in duration-200"
           onClick={(e) => e.stopPropagation()}>
-          <div className="flex items-center justify-between px-4 sm:px-8 md:px-11 pt-4 sm:pt-8 pb-3 sm:pb-5 shrink-0">
+          <div
+            className="flex items-center justify-between px-4 sm:px-8 md:px-11 pt-4 sm:pt-8 pb-3 sm:pb-5 shrink-0"
+            style={{
+              paddingTop: 'max(1rem, env(safe-area-inset-top))',
+              paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+              paddingRight: 'max(1rem, env(safe-area-inset-right))',
+            }}
+          >
             <div className="min-w-0">
               <h2 className="text-xl sm:text-2xl md:text-[28px] font-semibold text-white leading-tight">Episodes</h2>
               <span className="block text-white/50 text-xs sm:text-sm truncate mt-0.5 sm:hidden">{title}</span>
             </div>
             <button onClick={() => setShowSettings(null)} aria-label="Close episodes"
-              className="p-2 -mr-2 text-white/90 hover:text-white transition-colors active:scale-90"><CloseIcon className="w-7 h-7 sm:w-9 sm:h-9" strokeWidth={1.5}/></button>
+              className="min-h-11 min-w-11 flex items-center justify-center p-2 -mr-2 text-white/90 hover:text-white transition-colors active:scale-90"><CloseIcon className="w-7 h-7 sm:w-9 sm:h-9" strokeWidth={1.5}/></button>
           </div>
           <div className="mx-4 sm:mx-8 md:mx-11 h-px bg-white/15 shrink-0" />
 
@@ -1664,7 +1678,7 @@ const VideoPlayer = ({
               })}
             </div>
 
-            <div className="flex-1 min-w-0 overflow-y-auto custom-scrollbar px-3 sm:px-0 sm:pr-8 md:pr-14 py-3 sm:py-6 space-y-1 sm:space-y-2">
+            <div ref={epListRef} className="flex-1 min-w-0 overflow-y-auto custom-scrollbar px-3 sm:px-0 sm:pr-8 md:pr-14 py-3 sm:py-6 touch-land:py-2 space-y-1 sm:space-y-2 touch-land:space-y-1">
               {episodes
                 .map((ep, i) => ({ ep, i }))
                 .filter(({ ep, i }) => epSeason(ep, i) === activeSeason)
@@ -1674,26 +1688,26 @@ const VideoPlayer = ({
                   return (
                     <button key={i} ref={playing ? currentEpRowRef : null}
                       onClick={() => { setShowSettings(null); if (!playing) onEpisodeClick(ep, i); }}
-                      className={`w-full group flex gap-3 sm:gap-6 md:gap-10 p-2 sm:p-3 md:p-3.5 rounded-lg sm:rounded-xl text-left transition-colors ${playing ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'}`}>
-                      <div className="relative w-36 sm:w-56 md:w-72 lg:w-[300px] shrink-0 aspect-video rounded-md sm:rounded-lg overflow-hidden bg-white/5">
+                      className={`w-full group flex gap-3 sm:gap-6 md:gap-10 touch-land:gap-3 p-2 sm:p-3 md:p-3.5 touch-land:p-1.5 rounded-lg sm:rounded-xl text-left transition-colors ${playing ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'}`}>
+                      <div className="relative w-36 sm:w-56 md:w-72 lg:w-[300px] touch-land:w-36 shrink-0 aspect-video rounded-md sm:rounded-lg overflow-hidden bg-white/5">
                         {epStill(ep)
                           ? <img src={epStill(ep)} className="w-full h-full object-cover" alt="" loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} />
                           : <div className="w-full h-full flex items-center justify-center text-white/25 text-lg font-semibold">E{epNumber(ep, i)}</div>}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-                        <Play className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 w-4 h-4 sm:w-6 sm:h-6 text-white drop-shadow" fill="white" />
+                        <Play className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 touch-land:left-2 touch-land:bottom-2 w-4 h-4 sm:w-6 sm:h-6 touch-land:w-4 touch-land:h-4 text-white drop-shadow" fill="white" />
                         {playing && (
                           <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
                             <div className="h-full bg-blue-500" style={{ width: `${pct}%` }} />
                           </div>
                         )}
                       </div>
-                      <div className="flex-1 min-w-0 py-0.5 sm:py-1.5">
-                        <h4 className="text-sm sm:text-lg md:text-2xl font-semibold text-white line-clamp-2 sm:line-clamp-1">{ep.title || `Episode ${epNumber(ep, i)}`}</h4>
-                        <p className="text-[11px] sm:text-sm md:text-lg font-medium text-white/85 mt-0.5 sm:mt-1.5">
+                      <div className="flex-1 min-w-0 py-0.5 sm:py-1.5 touch-land:py-0.5">
+                        <h4 className="text-sm sm:text-lg md:text-2xl touch-land:text-sm font-semibold text-white line-clamp-2 sm:line-clamp-1">{ep.title || `Episode ${epNumber(ep, i)}`}</h4>
+                        <p className="text-[11px] sm:text-sm md:text-lg touch-land:text-xs font-medium text-white/85 mt-0.5 sm:mt-1.5 touch-land:mt-0.5">
                           {epLine(ep, i)}{playing && <span className="ml-2 text-blue-400 font-semibold">· Playing</span>}
                         </p>
                         {ep.description && (
-                          <p className="hidden sm:block text-sm md:text-lg text-white/55 leading-snug mt-1.5 md:mt-3 line-clamp-2 md:line-clamp-3">{ep.description}</p>
+                          <p className="hidden sm:block touch-land:hidden text-sm md:text-lg text-white/55 leading-snug mt-1.5 md:mt-3 line-clamp-2 md:line-clamp-3">{ep.description}</p>
                         )}
                       </div>
                     </button>

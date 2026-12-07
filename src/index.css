@@ -4,6 +4,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
 
 @import "tailwindcss";
+@custom-variant touch-land (@media (pointer: coarse) and (max-height: 500px));
 
 
 
