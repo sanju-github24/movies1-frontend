@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { memo, useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Hls from "hls.js";
 import PausedOverlay from "../components/PausedOverlay";
 import OnlineSubtitles from "../components/OnlineSubtitles";
@@ -64,6 +64,15 @@ const AUDIO_PREF_KEY = "preferred_audio_lang";
 // Last sustained throughput (bits/s) — seeds the ABR estimate on the next load so
 // the very first fragment is already the right quality.
 const BW_KEY = "hls_bw_estimate_v1";
+const PLAYER_PREFS_KEY = "anchorhd_player_prefs_v1";
+const loadPlayerPrefs = () => {
+  try { return JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) || "{}") || {}; } catch { return {}; }
+};
+const savePlayerPrefs = (patch) => {
+  try {
+    localStorage.setItem(PLAYER_PREFS_KEY, JSON.stringify({ ...loadPlayerPrefs(), ...patch }));
+  } catch { /* ignore storage errors */ }
+};
 
 // A stream we fetch through a proxy — the StreamX worker or the backend's CORS
 // proxy — where every request costs an extra hop.
@@ -153,6 +162,123 @@ const pickAudio = (h, t) => {
   if (i >= 0) h.audioTrack = i;
 };
 
+/* Extracted into a memoized component so hover-scrub moves don't re-render the
+   entire player, and unrelated HUD/state updates don't re-render the timeline. */
+const PlayerProgressBar = memo(function PlayerProgressBar({
+  src,
+  currentTime,
+  duration,
+  bufferedEnd,
+  segmentMarkers,
+  backdrop,
+  poster,
+  previewRef,
+  previewHasFrame,
+  onPreviewReady,
+  ensurePreview,
+  previewSeekTimer,
+  alongPlayer,
+  onBumpControls,
+  onSeekTo,
+}) {
+  const progressBarRef = useRef(null);
+  const scrubbingRef = useRef(false);
+  const [hoverTime, setHoverTime] = useState(null);
+  const [hoverPct, setHoverPct] = useState(0);
+
+  useEffect(() => {
+    setHoverTime(null);
+  }, [src]);
+
+  const hoverSegment = useMemo(() => {
+    if (hoverTime == null || !segmentMarkers.length || !(duration > 0)) return null;
+    const pad = Math.max(1, duration * 0.005);
+    return segmentMarkers.find((m) => hoverTime >= m.start - pad && hoverTime <= m.end + pad) || null;
+  }, [hoverTime, segmentMarkers, duration]);
+
+  const pctFromEvent = (pt) => {
+    const rect = progressBarRef.current?.getBoundingClientRect();
+    if (!rect) return 0;
+    const { pos, len } = alongPlayer(pt, rect);
+    return len ? Math.min(1, Math.max(0, pos / len)) : 0;
+  };
+
+  const showScrubAt = (pt) => {
+    if (!duration) return;
+    const pct = pctFromEvent(pt);
+    const t = pct * duration;
+    setHoverPct(pct * 100);
+    setHoverTime(t);
+    ensurePreview();
+    if (previewSeekTimer.current) clearTimeout(previewSeekTimer.current);
+    previewSeekTimer.current = setTimeout(() => {
+      const pv = previewRef.current;
+      if (pv) { try { pv.currentTime = Math.max(0, Math.min(t, (pv.duration || duration) - 0.2)); } catch { /* ignore */ } }
+    }, 140);
+  };
+
+  const pct = duration ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const bufPct = duration ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0;
+
+  return (
+    <div className="relative mb-2 sm:mb-4 touch-land:mb-1">
+      {/* Scrub thumbnail preview (like Netflix/Hotstar) */}
+      <div className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-10 transition-opacity duration-100" style={{ left: `${hoverPct}%`, opacity: hoverTime != null ? 1 : 0 }}>
+        <div className="relative w-28 sm:w-40 aspect-video rounded-lg overflow-hidden border border-white/25 bg-black shadow-2xl">
+          {(backdrop || poster) && <img src={backdrop || poster} alt="" className="absolute inset-0 w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
+          <video ref={previewRef} muted playsInline className="absolute inset-0 w-full h-full object-cover transition-opacity duration-150" style={{ opacity: previewHasFrame ? 1 : 0 }}
+            onSeeked={onPreviewReady} onLoadedData={onPreviewReady} />
+        </div>
+        <div className="text-center text-[11px] font-black text-white mt-1 drop-shadow whitespace-nowrap">
+          {formatTime(hoverTime || 0)}
+          {hoverSegment && <span className="ml-1.5 text-amber-300 font-bold">· {hoverSegment.label}</span>}
+        </div>
+      </div>
+      <div className="flex justify-between text-[10px] font-semibold mb-1.5 px-1 text-white/70">
+        <span>{formatTime(currentTime)}</span>
+        <span>{formatTime(duration)}</span>
+      </div>
+      <div ref={progressBarRef} className="relative py-3.5 sm:py-2.5 touch-land:py-3 cursor-pointer group/progress"
+        style={{ touchAction: "none" }}
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse" && e.button !== 0) return;
+          scrubbingRef.current = true;
+          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+          onBumpControls(true);
+          showScrubAt(e);
+        }}
+        onPointerMove={(e) => {
+          if (scrubbingRef.current) onBumpControls(true);
+          if (scrubbingRef.current || e.pointerType === "mouse") showScrubAt(e);
+        }}
+        onPointerUp={(e) => {
+          if (!scrubbingRef.current) return;
+          scrubbingRef.current = false;
+          if (duration) onSeekTo(pctFromEvent(e) * duration);
+          if (e.pointerType !== "mouse") setHoverTime(null);
+        }}
+        onPointerCancel={() => { scrubbingRef.current = false; setHoverTime(null); }}
+        onMouseLeave={() => { if (!scrubbingRef.current) setHoverTime(null); }}>
+        <div className="relative h-[4px] group-hover/progress:h-[6px] w-full bg-white/25 rounded-full transition-all">
+          <div className="absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] duration-200" style={{ width: `${bufPct}%` }} />
+          {segmentMarkers.map((seg) => (
+            <div
+              key={seg.kind}
+              aria-hidden="true"
+              className="absolute inset-y-0 bg-amber-300/75 rounded-sm pointer-events-none z-[1]"
+              style={{ left: `${seg.leftPct}%`, width: `${seg.widthPct}%` }}
+            />
+          ))}
+          <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff] z-[2]" style={{ width: `${pct}%` }} />
+          {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70 z-[3]" style={{ left: `${hoverPct}%` }} />}
+          <div className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform z-[4]"
+            style={{ left: `${pct}%` }} />
+        </div>
+      </div>
+    </div>
+  );
+});
+
 const VideoPlayer = ({ 
   src, 
   title, 
@@ -183,6 +309,7 @@ const VideoPlayer = ({
   imdbId = "",
   drmClearKey = "",           // "KID:KEY" (hex) for ClearKey DASH (Cricfy premium servers)
   allowShort = false,         // true → skip short-notice (<180s) duration blocking for short clips
+  episodeProgress = {},       // optional { [episodeIndex]: 0..1 } watched fraction per episode
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -195,7 +322,6 @@ const VideoPlayer = ({
   const langBarTimer = useRef(null);
   const previewRef = useRef(null);         // hidden <video> for scrub-thumbnail preview
   const previewHlsRef = useRef(null);
-  const progressBarRef = useRef(null);
   const previewSeekTimer = useRef(null);
   const startTimeRef = useRef(startTime);
   startTimeRef.current = startTime;   // read by the loader effect without re-running it
@@ -236,6 +362,12 @@ const VideoPlayer = ({
   const [pausedDetails, setPausedDetails] = useState(false);
   isPlayingRef.current = isPlaying;
   const [isBuffering, setIsBuffering] = useState(true);
+  const [showBuffering, setShowBuffering] = useState(false);
+  useEffect(() => {
+    if (!isBuffering) { setShowBuffering(false); return undefined; }
+    const t = setTimeout(() => setShowBuffering(true), 400);
+    return () => clearTimeout(t);
+  }, [isBuffering]);
   const [currentTime, setCurrentTime] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -251,11 +383,16 @@ const VideoPlayer = ({
   const rotatedRef = useRef(false);
   rotatedRef.current = rotated;
   // Where a touch is along the player's own width, rotated or not.
-  const alongPlayer = (pt, rect) => (rotatedRef.current
+  const alongPlayer = useCallback((pt, rect) => (rotatedRef.current
     ? { pos: (pt?.clientY ?? 0) - rect.top, len: rect.height }
-    : { pos: (pt?.clientX ?? 0) - rect.left, len: rect.width });
-  const [volume, setVolume] = useState(1);
-  const [isMuted, setIsMuted] = useState(false);
+    : { pos: (pt?.clientX ?? 0) - rect.left, len: rect.width }), []);
+  const [volume, setVolume] = useState(() => {
+    const v = Number(loadPlayerPrefs().volume);
+    return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 1;
+  });
+  const [isMuted, setIsMuted] = useState(() => Boolean(loadPlayerPrefs().isMuted));
+  const [autoMutedNotice, setAutoMutedNotice] = useState(false);
+  useEffect(() => { if (!isMuted) setAutoMutedNotice(false); }, [isMuted]);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
   /* On a phone the slider closes itself 3 s after the last touch on it; with a
      mouse it follows hover instead, so this only runs from touch paths. */
@@ -269,6 +406,7 @@ const VideoPlayer = ({
   // HLS/Track State
   const [levels, setLevels] = useState([]);
   const [currentLevel, setCurrentLevel] = useState(-1);
+  const [playingLevel, setPlayingLevel] = useState(-1);
   const [audioTracks, setAudioTracks] = useState([]);
   const [currentAudioTrackId, setCurrentAudioTrackId] = useState(-1);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
@@ -283,14 +421,25 @@ const VideoPlayer = ({
   subStyleRef.current = subStyle;
   const cueShift = useRef(new WeakMap());   // cue → the sync delay already applied to it
   const [showSettings, setShowSettings] = useState(null);
-  const [playbackRate, setPlaybackRate] = useState(1);
-  const [hoverTime, setHoverTime] = useState(null);   // scrub preview time (null = hidden)
-  const [hoverPct, setHoverPct] = useState(0);
+  const openerBtnRef = useRef(null);
+  const prevPanelOpenRef = useRef(false);
+  const [playbackRate, setPlaybackRate] = useState(() => {
+    const r = Number(loadPlayerPrefs().playbackRate);
+    return [0.5, 0.75, 1, 1.25, 1.5, 2].includes(r) ? r : 1;
+  });
   const [previewHasFrame, setPreviewHasFrame] = useState(false);  // hide black until a frame decodes
+  const handlePreviewReady = useCallback(() => setPreviewHasFrame(true), []);
   const [showLangBar, setShowLangBar] = useState(false);   // Hotstar-style audio-language chooser on load
   const [langIntro, setLangIntro] = useState(false);       // intro phase: only the bar shows, controls stay hidden
   const [showRating, setShowRating] = useState(false);     // Hotstar-style rating/advisory card on start
   const [showMoreLike, setShowMoreLike] = useState(false); // "More Like This" grid overlay
+  useEffect(() => {
+    const open = Boolean(showSettings || showMoreLike);
+    if (prevPanelOpenRef.current && !open) {
+      try { openerBtnRef.current?.focus?.({ preventScroll: true }); } catch { /* ignore focus error */ }
+    }
+    prevPanelOpenRef.current = open;
+  }, [showSettings, showMoreLike]);
   const ratingShownRef = useRef(false);
   const [selectedSeason, setSelectedSeason] = useState(null); // season tab in the episodes panel
   const [seekFlash, setSeekFlash] = useState(null);   // {side:'back'|'fwd', secs} double-tap ripple
@@ -299,11 +448,13 @@ const VideoPlayer = ({
 
   // Normalization
   const currentIndex = Number(currentEpisodeIndex);
+  const hasPrevEpisode = Array.isArray(episodes) && currentIndex > 0;
   const hasNextEpisode = Array.isArray(episodes) && currentIndex < episodes.length - 1;
   const epSeason = (ep, i) => ep.season_number || ep.season || 1;
   const seasonNumbers = [...new Set((episodes || []).map((e) => e.season_number || e.season || 1))].sort((a, b) => a - b);
   const currentSeason = episodes[currentIndex]?.season_number || episodes[currentIndex]?.season || 1;
   const activeSeason = selectedSeason != null ? selectedSeason : currentSeason;
+  const prevEpData = hasPrevEpisode ? episodes[currentIndex - 1] : null;
   const nextEpData = hasNextEpisode ? episodes[currentIndex + 1] : null;
 
   // Current episode for the S·E badge (series only; movies show nothing).
@@ -389,7 +540,82 @@ const VideoPlayer = ({
     if (on) setShowNextCard(true);
     else nextCardTimer.current = setTimeout(() => setShowNextCard(false), 200);   // time to move onto the card
   };
+  const playPrev = () => { setShowNextCard(false); if (hasPrevEpisode && prevEpData) onEpisodeClick(prevEpData, currentIndex - 1); };
   const playNext = () => { setShowNextCard(false); if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); };
+
+  // Media Session API (lock-screen / notification metadata and transport controls)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return undefined;
+    const epSub = isSeries ? `S${currentSeason} E${currentEpNum}${currentEp?.title ? ` · ${currentEp.title}` : ""}` : "";
+    const art = (isSeries && currentEp && (currentEp.thumbnail || (currentEp.still_path ? (currentEp.still_path.startsWith("http") ? currentEp.still_path : `https://image.tmdb.org/t/p/w300${currentEp.still_path}`) : ""))) || backdrop || poster || "";
+    try {
+      if (typeof MediaMetadata === "function") {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: title || "AnchorHD",
+          artist: epSub || "AnchorHD",
+          album: title || "",
+          ...(art ? { artwork: [{ src: art, sizes: "512x512" }] } : {}),
+        });
+      }
+    } catch { /* ignore unsupported MediaMetadata */ }
+
+    const setHandler = (action, fn) => {
+      try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* unsupported action */ }
+    };
+    setHandler("play", () => videoRef.current?.play?.().catch(() => { /* ignore */ }));
+    setHandler("pause", () => videoRef.current?.pause?.());
+    setHandler("seekbackward", (d) => nudgeSeek(-(d?.seekOffset || 10), "back"));
+    setHandler("seekforward", (d) => nudgeSeek(d?.seekOffset || 10, "fwd"));
+    setHandler("nexttrack", hasNextEpisode ? () => onEpisodeClick?.(nextEpData, currentIndex + 1) : null);
+    setHandler("previoustrack", hasPrevEpisode && prevEpData ? () => onEpisodeClick?.(prevEpData, currentIndex - 1) : null);
+
+    return () => {
+      ["play", "pause", "seekbackward", "seekforward", "nexttrack", "previoustrack"].forEach((a) => setHandler(a, null));
+    };
+  }, [title, isSeries, currentSeason, currentEpNum, currentEp, poster, backdrop, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick, nudgeSeek]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    try { navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused"; } catch { /* ignore */ }
+  }, [isPlaying]);
+
+  // Screen Wake Lock while playing: acquire on play, release on pause/unmount, re-acquire on visibilitychange
+  const wakeLockRef = useRef(null);
+  useEffect(() => {
+    let active = true;
+    const releaseLock = () => {
+      try {
+        const wl = wakeLockRef.current;
+        wakeLockRef.current = null;
+        wl?.release?.().catch(() => { /* ignore */ });
+      } catch { /* ignore */ }
+    };
+    const requestLock = async () => {
+      if (!active || !isPlaying || typeof navigator === "undefined" || !navigator.wakeLock?.request) return;
+      if (document.visibilityState !== "visible") return;
+      if (wakeLockRef.current && !wakeLockRef.current.released) return;
+      try {
+        const sentinel = await navigator.wakeLock.request("screen");
+        if (!active) {
+          sentinel?.release?.().catch(() => { /* ignore */ });
+          return;
+        }
+        wakeLockRef.current = sentinel;
+      } catch { /* unsupported or blocked */ }
+    };
+    const onVis = () => { if (document.visibilityState === "visible") requestLock(); };
+    if (isPlaying) {
+      requestLock();
+      document.addEventListener("visibilitychange", onVis);
+    } else {
+      releaseLock();
+    }
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVis);
+      releaseLock();
+    };
+  }, [isPlaying]);
 
   /* ── Skip Intro, and Next Episode at the credits ──────────────────────
      Where this title's (or this episode's) intro, recap and credits really
@@ -423,12 +649,47 @@ const VideoPlayer = ({
   })();
   const skipTo = (t) => { const v = videoRef.current; if (v) { v.currentTime = t; if (v.paused) v.play().catch(() => {}); } };
 
+  const segmentMarkers = useMemo(() => {
+    if (!segments || !(duration > 0)) return [];
+    const list = [];
+    for (const [kind, label] of [["intro", "Intro"], ["recap", "Recap"], ["credits", "Credits"]]) {
+      const sp = segments[kind];
+      if (!sp || !(sp.start >= 0)) continue;
+      const start = Math.max(0, Math.min(duration, Number(sp.start) || 0));
+      const end = Math.max(start, Math.min(duration, Number(sp.end) || duration));
+      if (end <= start) continue;
+      list.push({
+        kind,
+        label,
+        start,
+        end,
+        leftPct: (start / duration) * 100,
+        widthPct: Math.max(0.6, ((end - start) / duration) * 100),
+      });
+    }
+    return list;
+  }, [segments, duration]);
+
   // When the end card comes up: at the credits, if they are timed and fall inside this file.
   const creditsAt = segments?.credits && duration && segments.credits.start < duration - 5 && segments.credits.start > duration * 0.5
     ? segments.credits.start : (duration ? Math.max(0, duration - 30) : Infinity);
   const [endCardDismissed, setEndCardDismissed] = useState(false);
-  useEffect(() => { setEndCardDismissed(false); }, [src, currentIndex]);
-  const showEndCard = hasNextEpisode && !!nextEpData && !!duration && currentTime >= creditsAt && !endCardDismissed;
+  const [movieEnded, setMovieEnded] = useState(false);
+  const [sleepTimer, setSleepTimer] = useState(null); // null | "episode" | { mins, endsAt }
+  const [sleepNow, setSleepNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!sleepTimer || sleepTimer === "episode") return undefined;
+    const ms = Math.max(0, sleepTimer.endsAt - Date.now());
+    const fire = setTimeout(() => {
+      try { videoRef.current?.pause?.(); } catch { /* ignore */ }
+      setSleepTimer(null);
+    }, ms);
+    const tick = setInterval(() => setSleepNow(Date.now()), 30000);
+    return () => { clearTimeout(fire); clearInterval(tick); };
+  }, [sleepTimer]);
+  useEffect(() => { setEndCardDismissed(false); setMovieEnded(false); }, [src, currentIndex]);
+  useEffect(() => { if (!showMoreLike) setMovieEnded(false); }, [showMoreLike]);
+  const showEndCard = hasNextEpisode && !!nextEpData && !!duration && currentTime >= creditsAt && !endCardDismissed && sleepTimer !== "episode";
   const NEXT_COUNT = 10;
   const [endCount, setEndCount] = useState(NEXT_COUNT);
   useEffect(() => {
@@ -440,20 +701,37 @@ const VideoPlayer = ({
   useEffect(() => {
     if (showEndCard && endCount <= 0) { setEndCardDismissed(true); playNext(); }
   }, [showEndCard, endCount]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // The episode playing is scrolled into view when the panel opens.
+  // The episode playing is centered inside the episode list itself without scrolling outer containers.
+  const epListRef = useRef(null);
   const currentEpRowRef = useRef(null);
   useEffect(() => {
     if (showSettings !== 'episodes') return;
-    const t = setTimeout(() => currentEpRowRef.current?.scrollIntoView({ block: "center" }), 50);
+    const t = setTimeout(() => {
+      const list = epListRef.current;
+      const row = currentEpRowRef.current;
+      if (!list || !row) return;
+      const delta = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      list.scrollTop = Math.max(0, list.scrollTop + delta - (list.clientHeight - row.offsetHeight) / 2);
+    }, 50);
     return () => clearTimeout(t);
   }, [showSettings, activeSeason]);
 
   // New Feature: Auto-Play Logic
   const handleVideoEnd = useCallback(() => {
-    if (hasNextEpisode) {
-      onEpisodeClick(nextEpData, currentIndex + 1);
+    if (sleepTimer === "episode") {
+      try { videoRef.current?.pause?.(); } catch { /* ignore */ }
+      setSleepTimer(null);
+      return;
     }
-  }, [hasNextEpisode, nextEpData, currentIndex, onEpisodeClick]);
+    if (hasNextEpisode) {
+      if (!endCardDismissed) {
+        onEpisodeClick(nextEpData, currentIndex + 1);
+      }
+    } else {
+      setMovieEnded(true);
+      setShowMoreLike(true);
+    }
+  }, [sleepTimer, hasNextEpisode, endCardDismissed, nextEpData, currentIndex, onEpisodeClick]);
 
   /* ── Controls visibility ───────────────────────────────────────────────
      One helper for every input (mouse, touch, keyboard): show the HUD and
@@ -522,46 +800,64 @@ const VideoPlayer = ({
     if (autoResume && v.paused) v.play().catch(() => {});
   }, [syncBuffered]);
 
-  /** Relative seek that stays inside the media and flashes the ±10s ripple. */
+  const seekFlashRef = useRef({ side: null, total: 0, at: 0, timer: null });
+  /** Relative seek that stays inside the media and accumulates rapid seeks in the ripple. */
   const nudgeSeek = useCallback((secs, side) => {
     const v = videoRef.current;
     if (!v) return;
     jumpToTime((v.currentTime || 0) + secs);
     if (side) {
-      setSeekFlash({ side, secs: Math.abs(secs) });
-      setTimeout(() => setSeekFlash(null), 550);
+      const now = Date.now();
+      const prev = seekFlashRef.current;
+      const stacked = prev.side === side && now - prev.at < 850 ? prev.total + Math.abs(secs) : Math.abs(secs);
+      if (prev.timer) clearTimeout(prev.timer);
+      const timer = setTimeout(() => {
+        setSeekFlash(null);
+        seekFlashRef.current = { side: null, total: 0, at: 0, timer: null };
+      }, 700);
+      seekFlashRef.current = { side, total: stacked, at: now, timer };
+      setSeekFlash({ side, secs: stacked });
     }
   }, [jumpToTime]);
 
+  const keyActionsRef = useRef({});
   const handleKeyDown = useCallback((e) => {
-    if (showSettings) return;
+    const k = e.key.toLowerCase();
+    if (k === "escape") {
+      e.preventDefault();
+      if (showSettings) { setShowSettings(null); bumpControls(); return; }
+      if (showMoreLike) { setShowMoreLike(false); bumpControls(); return; }
+      if (onBackClick) onBackClick();
+      return;
+    }
+    if (showSettings || showMoreLike) return;
     const v = videoRef.current;
     if (!v) return;
-    const k = e.key.toLowerCase();
     if (/^[0-9]$/.test(k) && v.duration) {          // 0-9 → jump to 0%…90%
       e.preventDefault();
       jumpToTime((Number(k) / 10) * v.duration);
       bumpControls();
       return;
     }
+    const { togglePlay: doTogglePlay, handleFullscreen: doFullscreen, changeSubtitles: doChangeSubtitles, applySpeed: doApplySpeed } = keyActionsRef.current;
     switch (k) {
-      case " ": case "k": e.preventDefault(); togglePlay(); break;
-      case "f": e.preventDefault(); handleFullscreen(); break;
-      case "m": setIsMuted(prev => !prev); break;
+      case " ": case "k": e.preventDefault(); doTogglePlay?.(); break;
+      case "f": e.preventDefault(); doFullscreen?.(); break;
+      case "m": setIsMuted(prev => { const next = !prev; savePlayerPrefs({ isMuted: next }); return next; }); break;
       case "arrowright": case "l": nudgeSeek(10, "fwd"); break;
       case "arrowleft":  case "j": nudgeSeek(-10, "back"); break;
-      case "arrowup":   e.preventDefault(); setVolume(v2 => Math.min(1, +(v2 + 0.1).toFixed(2))); setIsMuted(false); break;
-      case "arrowdown": e.preventDefault(); setVolume(v2 => Math.max(0, +(v2 - 0.1).toFixed(2))); break;
-      case "c": changeSubtitles(currentSubtitleId === -1 ? (subtitleTracks.length ? 0 : -1) : -1); break;
-      case ">": case ".": applySpeed(Math.min(2, playbackRate + 0.25)); break;
-      case "<": case ",": applySpeed(Math.max(0.5, playbackRate - 0.25)); break;
+      case "arrowup":   e.preventDefault(); setVolume(v2 => { const n = Math.min(1, +(v2 + 0.1).toFixed(2)); savePlayerPrefs({ volume: n, isMuted: false }); return n; }); setIsMuted(false); break;
+      case "arrowdown": e.preventDefault(); setVolume(v2 => { const n = Math.max(0, +(v2 - 0.1).toFixed(2)); savePlayerPrefs({ volume: n }); return n; }); break;
+      case "c": doChangeSubtitles?.(currentSubtitleId === -1 ? (subtitleTracks.length ? 0 : -1) : -1); break;
+      case ">": case ".": doApplySpeed?.(Math.min(2, playbackRate + 0.25)); break;
+      case "<": case ",": doApplySpeed?.(Math.max(0.5, playbackRate - 0.25)); break;
       case "n": if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); break;
-      case "escape": if (onBackClick) onBackClick(); break;
+      case "p": if (hasPrevEpisode && prevEpData) onEpisodeClick(prevEpData, currentIndex - 1); break;
       default: break;
     }
     bumpControls();
-  }, [showSettings, isPlaying, hasNextEpisode, nextEpData, currentIndex, onEpisodeClick,
-      bumpControls, nudgeSeek, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
+  }, [showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick,
+      bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
      Tap #1 only reveals the controls — it never pauses, which is what makes
@@ -603,6 +899,14 @@ const VideoPlayer = ({
     const zone = a && a.len ? a.pos / a.len : 0.5;
     const now = Date.now();
     const prev = tapRef.current;
+    const zoneSide = zone < 0.35 ? "back" : zone > 0.65 ? "fwd" : null;
+
+    if (zoneSide && seekFlashRef.current.side === zoneSide && now - seekFlashRef.current.at < 700) {
+      tapRef.current = { t: 0, x, id: 0 };
+      nudgeSeek(zoneSide === "back" ? -10 : 10, zoneSide);
+      bumpControls();
+      return;
+    }
 
     if (now - prev.t < 320 && Math.abs(x - prev.x) < 80) {   // ── double tap ──
       tapRef.current = { t: 0, x, id: 0 };
@@ -621,7 +925,7 @@ const VideoPlayer = ({
       else if (videoRef.current?.paused) { togglePlay(); bumpControls(true); }
       else { togglePlay(); bumpControls(true); }            // tap 2 → play/pause
     }, 300);
-  }, [endHold, showSettings, nudgeSeek, bumpControls]);
+  }, [alongPlayer, endHold, showSettings, nudgeSeek, bumpControls]);
 
   useEffect(() => {
     window.addEventListener("keydown", handleKeyDown);
@@ -633,7 +937,12 @@ const VideoPlayer = ({
     const v = videoRef.current;
     if (!v) return;
     const p = v.play();
-    if (p && p.catch) p.catch(() => { v.muted = true; setIsMuted(true); v.play().catch(() => {}); });
+    if (p && p.catch) p.catch(() => {
+      v.muted = true;
+      setIsMuted(true);
+      setAutoMutedNotice(true);
+      v.play().catch(() => { /* ignore */ });
+    });
   };
 
   /* MoviBox's MP4 server refuses any request that carries a Referer — it
@@ -669,6 +978,8 @@ const VideoPlayer = ({
     }
     setIsBuffering(true);
     setBufferedEnd(0);
+    setPlayingLevel(-1);
+    setCurrentLevel(-1);
     didSeekRef.current = false;        // new source → allow one resume-seek
     appliedAudioRef.current = false;   // new source → re-apply preferred audio
     appliedSubRef.current = false;     // new source → re-apply default subtitle
@@ -676,7 +987,6 @@ const VideoPlayer = ({
     // tear down the old scrub-preview so it re-inits against the new source
     if (previewHlsRef.current) { try { previewHlsRef.current.destroy(); } catch {} previewHlsRef.current = null; }
     if (previewRef.current) { try { previewRef.current.removeAttribute("src"); delete previewRef.current.dataset.ready; } catch {} }
-    setHoverTime(null);
     setPreviewHasFrame(false);
 
     if (isHlsUrl(src) && Hls.isSupported()) {
@@ -770,13 +1080,25 @@ const VideoPlayer = ({
         setLevels(hls.levels || []);
       };
 
-      // Turn ON the default embedded subtitle once, when tracks first appear. Streams
-      // without subtitles simply stay off. The user can still switch/disable it.
+      // Restore remembered subtitle preference (on/off + language), else turn ON default embedded track.
       const maybeEnableDefaultSub = (h) => {
         if (appliedSubRef.current) return;
         const tracks = h.subtitleTracks || [];
         if (!tracks.length) return;
-        const di = Math.max(0, tracks.findIndex((t) => t.default));
+        const prefs = loadPlayerPrefs();
+        if (prefs.subOn === false) {
+          h.subtitleTrack = -1;
+          h.subtitleDisplay = false;
+          setCurrentSubtitleId(-1);
+          appliedSubRef.current = true;
+          return;
+        }
+        let di = -1;
+        if (prefs.subLang) {
+          di = tracks.findIndex((t) => audioMatchesLang(t, prefs.subLang)
+            || String(t.name || "").toLowerCase() === String(prefs.subLang).toLowerCase());
+        }
+        if (di < 0) di = Math.max(0, tracks.findIndex((t) => t.default));
         h.subtitleTrack = di;
         h.subtitleDisplay = true;
         setCurrentSubtitleId(di);
@@ -848,7 +1170,10 @@ const VideoPlayer = ({
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => setCurrentAudioTrackId(playingAudioIndex(hls, allAudio(hls))));
       hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_, data) => setCurrentSubtitleId(data.id));
       // Keep the quality menu honest about what's actually playing (-1 = Auto).
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => setCurrentLevel(hls.autoLevelEnabled ? -1 : data.level));
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+        setCurrentLevel(hls.autoLevelEnabled ? -1 : data.level);
+        setPlayingLevel(data.level);
+      });
 
       /* Recovery ───────────────────────────────────────────────────────────
          The player must never end up dead: we retry for as long as the page is
@@ -1012,14 +1337,18 @@ const VideoPlayer = ({
         if (video.error || video.readyState < 2) reattach();
         else if (!video.paused) video.play().catch(() => {});
       };
+      const nativeTimeUpdate = () => { nativeAt = video.currentTime; };
+      const nativePlaying = () => setReconnecting(false);
       video.addEventListener("error", nativeError);
-      video.addEventListener("timeupdate", () => { nativeAt = video.currentTime; });
-      video.addEventListener("playing", () => setReconnecting(false));
+      video.addEventListener("timeupdate", nativeTimeUpdate);
+      video.addEventListener("playing", nativePlaying);
       window.addEventListener("online", reattach);
       document.addEventListener("visibilitychange", nativeWake);
       window.addEventListener("pageshow", nativeWake);
       nativeCleanupRef.current = () => {
         video.removeEventListener("error", nativeError);
+        video.removeEventListener("timeupdate", nativeTimeUpdate);
+        video.removeEventListener("playing", nativePlaying);
         window.removeEventListener("online", reattach);
         document.removeEventListener("visibilitychange", nativeWake);
         window.removeEventListener("pageshow", nativeWake);
@@ -1030,8 +1359,17 @@ const VideoPlayer = ({
         setIsBuffering(false);
         const tt = Array.from(video.textTracks || []).map((t, i) => ({ id: i, name: t.label || t.language, lang: t.language }));
         setSubtitleTracks(tt);
-        for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = "disabled"; // default OFF
-        setCurrentSubtitleId(-1);
+        const prefs = loadPlayerPrefs();
+        let pick = -1;
+        if (prefs.subOn === true && tt.length > 0) {
+          if (prefs.subLang) {
+            pick = tt.findIndex((t) => audioMatchesLang(t, prefs.subLang)
+              || String(t.name || "").toLowerCase() === String(prefs.subLang).toLowerCase());
+          }
+          if (pick < 0) pick = 0;
+        }
+        for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = i === pick ? "showing" : "disabled";
+        setCurrentSubtitleId(pick);
         tryAutoplay();
       };
 
@@ -1264,6 +1602,7 @@ const VideoPlayer = ({
 
   const applySpeed = (rate) => {
     setPlaybackRate(rate);
+    savePlayerPrefs({ playbackRate: rate });
     if (videoRef.current) videoRef.current.playbackRate = rate;
     setShowSettings(null);
   };
@@ -1309,36 +1648,11 @@ const VideoPlayer = ({
     pv.dataset.ready = "1";
   }, [src]);
 
-  // pt: a mouse event or a touch — anything with clientX/clientY.
-  const pctFromEvent = (pt) => {
-    const rect = progressBarRef.current?.getBoundingClientRect();
-    if (!rect) return 0;
-    const { pos, len } = alongPlayer(pt, rect);
-    return len ? Math.min(1, Math.max(0, pos / len)) : 0;
-  };
-  const showScrubAt = (pt) => {
-    if (!duration) return;
-    const pct = pctFromEvent(pt);
-    const t = pct * duration;
-    setHoverPct(pct * 100);      // time label + box follow the cursor instantly
-    setHoverTime(t);
-    ensurePreview();
-    // Debounce the actual seek so we only load the segment the pointer settles on,
-    // instead of thrashing through every position as it drags.
-    if (previewSeekTimer.current) clearTimeout(previewSeekTimer.current);
-    previewSeekTimer.current = setTimeout(() => {
-      const pv = previewRef.current;
-      if (pv) { try { pv.currentTime = Math.max(0, Math.min(t, (pv.duration || duration) - 0.2)); } catch {} }
-    }, 140);
-  };
-  const barTouchRef = useRef(0);   // when the progress bar was last touched
-  const scrubbingRef = useRef(false);   // a finger (or button) is down on the progress bar
-  // Seek to that point and carry on playing from there.
-  const seekTo = (pt) => {
-    const v = videoRef.current;
-    if (!duration || !v) return;
-    jumpToTime(pctFromEvent(pt) * duration, { autoResume: true });
-  };
+  // Seek from the memoized progress bar and carry on playing from there.
+  const handleSeekTo = useCallback((secs) => {
+    if (!duration || !videoRef.current) return;
+    jumpToTime(secs, { autoResume: true });
+  }, [duration, jumpToTime]);
 
   /* ── Where the subtitles sit ─────────────────────────────────────────────
      The browser puts cues at the very bottom of the VIDEO ELEMENT, which is
@@ -1409,9 +1723,20 @@ const VideoPlayer = ({
     for (let i = 0; i < tracks.length; i++) {
         tracks[i].mode = (id === 999 && i === tracks.length - 1) || (id !== -1 && id !== 999 && i === id) ? 'showing' : 'disabled';
     }
+    if (id === -1) {
+      savePlayerPrefs({ subOn: false });
+    } else if (id === 999) {
+      savePlayerPrefs({ subOn: true });
+    } else {
+      const hSub = hlsRef.current?.subtitleTracks?.[id];
+      const vSub = tracks?.[id];
+      const subLang = hSub?.lang || hSub?.name || vSub?.language || vSub?.label || "";
+      savePlayerPrefs({ subOn: true, ...(subLang ? { subLang } : {}) });
+    }
     setCurrentSubtitleId(id);
     setShowSettings(null);
   };
+  keyActionsRef.current = { togglePlay, handleFullscreen, changeSubtitles, applySpeed };
 
   const handleSubtitleUpload = async (e) => {
     const file = e.target.files[0];
@@ -1449,8 +1774,12 @@ const VideoPlayer = ({
   const topAnchoredMenu = showSettings === 'quality' || showSettings === 'audiosubs';
 
   /* Short label beside the top-right Quality button — the level playing now. */
+  const playingHeight = levels[playingLevel]?.height;
   const qualityLabel = (() => {
-    if (levels.length > 1) return currentLevel === -1 ? "Auto" : `${levels[currentLevel]?.height || ""}p`;
+    if (levels.length > 1) {
+      if (currentLevel === -1) return playingHeight ? `Auto · ${playingHeight}p` : "Auto";
+      return levels[currentLevel]?.height ? `${levels[currentLevel].height}p` : "Auto";
+    }
     if (streamQualities.length > 1) { const cur = streamQualities.find((v) => v.url === src); return cur?.height ? `${cur.height}p` : (quality || "HD"); }
     return quality || "HD";
   })();
@@ -1546,6 +1875,7 @@ const VideoPlayer = ({
             refreshRef.current?.(0);
             return;
           }
+          setMovieEnded(false);
           setIsPlaying(true);
         }}
         onPause={() => setIsPlaying(false)}
@@ -1586,8 +1916,8 @@ const VideoPlayer = ({
         onShowChange={setPausedDetails}
       />
 
-      {isBuffering && (
-        <div className="absolute inset-0 flex items-center justify-center z-40 bg-black/40 backdrop-blur-sm">
+      {showBuffering && (
+        <div className={`absolute inset-0 flex items-center justify-center z-40 pointer-events-none ${(videoRef.current?.readyState || 0) >= 2 ? "" : "bg-black/40 backdrop-blur-sm"}`}>
           <Loader2 className="w-12 h-12 sm:w-14 sm:h-14 text-blue-500 animate-spin" />
         </div>
       )}
@@ -1597,6 +1927,29 @@ const VideoPlayer = ({
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-white text-[11px] sm:text-xs font-bold">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" /> Reconnecting…
           </div>
+        </div>
+      )}
+
+      {autoMutedNotice && isMuted && (
+        <div className="absolute top-16 sm:top-24 touch-land:top-14 inset-x-0 z-[75] flex justify-center pointer-events-none px-4">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const v = videoRef.current;
+              if (v) {
+                v.muted = false;
+                if (v.volume === 0) { v.volume = 1; setVolume(1); savePlayerPrefs({ volume: 1 }); }
+              }
+              setIsMuted(false);
+              setAutoMutedNotice(false);
+              savePlayerPrefs({ isMuted: false });
+            }}
+            className="pointer-events-auto min-h-11 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 hover:bg-black/95 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-bold shadow-2xl transition-all active:scale-95"
+          >
+            <VolumeX className="w-4 h-4 text-blue-400" />
+            Tap to unmute
+          </button>
         </div>
       )}
 
@@ -1625,15 +1978,23 @@ const VideoPlayer = ({
            each with its still, title, "S1 E2 • date • length" and synopsis.
            The one playing is marked and shows how far in it is. --- */}
       {showSettings === 'episodes' && (
-        <div className="absolute inset-0 z-[150] bg-black/95 backdrop-blur-xl flex flex-col animate-in fade-in duration-200"
+        <div role="dialog" aria-modal="true" aria-label="Episodes"
+          className="absolute inset-0 z-[150] bg-black/95 backdrop-blur-xl flex flex-col animate-in fade-in duration-200"
           onClick={(e) => e.stopPropagation()}>
-          <div className="flex items-center justify-between px-4 sm:px-8 md:px-11 pt-4 sm:pt-8 pb-3 sm:pb-5 shrink-0">
+          <div
+            className="flex items-center justify-between px-4 sm:px-8 md:px-11 pt-4 sm:pt-8 pb-3 sm:pb-5 shrink-0"
+            style={{
+              paddingTop: 'max(1rem, env(safe-area-inset-top))',
+              paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+              paddingRight: 'max(1rem, env(safe-area-inset-right))',
+            }}
+          >
             <div className="min-w-0">
               <h2 className="text-xl sm:text-2xl md:text-[28px] font-semibold text-white leading-tight">Episodes</h2>
               <span className="block text-white/50 text-xs sm:text-sm truncate mt-0.5 sm:hidden">{title}</span>
             </div>
             <button onClick={() => setShowSettings(null)} aria-label="Close episodes"
-              className="p-2 -mr-2 text-white/90 hover:text-white transition-colors active:scale-90"><CloseIcon className="w-7 h-7 sm:w-9 sm:h-9" strokeWidth={1.5}/></button>
+              className="min-h-11 min-w-11 flex items-center justify-center p-2 -mr-2 text-white/90 hover:text-white transition-colors active:scale-90"><CloseIcon className="w-7 h-7 sm:w-9 sm:h-9" strokeWidth={1.5}/></button>
           </div>
           <div className="mx-4 sm:mx-8 md:mx-11 h-px bg-white/15 shrink-0" />
 
@@ -1664,36 +2025,47 @@ const VideoPlayer = ({
               })}
             </div>
 
-            <div className="flex-1 min-w-0 overflow-y-auto custom-scrollbar px-3 sm:px-0 sm:pr-8 md:pr-14 py-3 sm:py-6 space-y-1 sm:space-y-2">
+            <div ref={epListRef} className="flex-1 min-w-0 overflow-y-auto custom-scrollbar px-3 sm:px-0 sm:pr-8 md:pr-14 py-3 sm:py-6 touch-land:py-2 space-y-1 sm:space-y-2 touch-land:space-y-1">
               {episodes
                 .map((ep, i) => ({ ep, i }))
                 .filter(({ ep, i }) => epSeason(ep, i) === activeSeason)
                 .map(({ ep, i }) => {
                   const playing = currentIndex === i;
-                  const pct = playing && duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+                  const rawSaved = episodeProgress?.[i] ?? episodeProgress?.[String(i)];
+                  const savedFrac = Number.isFinite(Number(rawSaved)) ? Math.max(0, Math.min(1, Number(rawSaved))) : null;
+                  const pct = playing && duration > 0
+                    ? Math.min(100, (currentTime / duration) * 100)
+                    : (savedFrac != null ? savedFrac * 100 : 0);
+                  const isWatched = pct >= 90;
                   return (
                     <button key={i} ref={playing ? currentEpRowRef : null}
                       onClick={() => { setShowSettings(null); if (!playing) onEpisodeClick(ep, i); }}
-                      className={`w-full group flex gap-3 sm:gap-6 md:gap-10 p-2 sm:p-3 md:p-3.5 rounded-lg sm:rounded-xl text-left transition-colors ${playing ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'}`}>
-                      <div className="relative w-36 sm:w-56 md:w-72 lg:w-[300px] shrink-0 aspect-video rounded-md sm:rounded-lg overflow-hidden bg-white/5">
+                      className={`w-full group flex gap-3 sm:gap-6 md:gap-10 touch-land:gap-3 p-2 sm:p-3 md:p-3.5 touch-land:p-1.5 rounded-lg sm:rounded-xl text-left transition-colors ${playing ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'}`}>
+                      <div className="relative w-36 sm:w-56 md:w-72 lg:w-[300px] touch-land:w-36 shrink-0 aspect-video rounded-md sm:rounded-lg overflow-hidden bg-white/5">
                         {epStill(ep)
                           ? <img src={epStill(ep)} className="w-full h-full object-cover" alt="" loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} />
                           : <div className="w-full h-full flex items-center justify-center text-white/25 text-lg font-semibold">E{epNumber(ep, i)}</div>}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-                        <Play className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 w-4 h-4 sm:w-6 sm:h-6 text-white drop-shadow" fill="white" />
-                        {playing && (
+                        <Play className="absolute left-2 bottom-2 sm:left-3 sm:bottom-3 touch-land:left-2 touch-land:bottom-2 w-4 h-4 sm:w-6 sm:h-6 touch-land:w-4 touch-land:h-4 text-white drop-shadow" fill="white" />
+                        {isWatched && (
+                          <span aria-label="Watched" title="Watched"
+                            className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 touch-land:top-1.5 touch-land:right-1.5 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-emerald-500/90 text-white flex items-center justify-center shadow">
+                            <Check size={12} strokeWidth={3} />
+                          </span>
+                        )}
+                        {(playing || pct > 0) && (
                           <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
                             <div className="h-full bg-blue-500" style={{ width: `${pct}%` }} />
                           </div>
                         )}
                       </div>
-                      <div className="flex-1 min-w-0 py-0.5 sm:py-1.5">
-                        <h4 className="text-sm sm:text-lg md:text-2xl font-semibold text-white line-clamp-2 sm:line-clamp-1">{ep.title || `Episode ${epNumber(ep, i)}`}</h4>
-                        <p className="text-[11px] sm:text-sm md:text-lg font-medium text-white/85 mt-0.5 sm:mt-1.5">
+                      <div className="flex-1 min-w-0 py-0.5 sm:py-1.5 touch-land:py-0.5">
+                        <h4 className="text-sm sm:text-lg md:text-2xl touch-land:text-sm font-semibold text-white line-clamp-2 sm:line-clamp-1">{ep.title || `Episode ${epNumber(ep, i)}`}</h4>
+                        <p className="text-[11px] sm:text-sm md:text-lg touch-land:text-xs font-medium text-white/85 mt-0.5 sm:mt-1.5 touch-land:mt-0.5">
                           {epLine(ep, i)}{playing && <span className="ml-2 text-blue-400 font-semibold">· Playing</span>}
                         </p>
                         {ep.description && (
-                          <p className="hidden sm:block text-sm md:text-lg text-white/55 leading-snug mt-1.5 md:mt-3 line-clamp-2 md:line-clamp-3">{ep.description}</p>
+                          <p className="hidden sm:block touch-land:hidden text-sm md:text-lg text-white/55 leading-snug mt-1.5 md:mt-3 line-clamp-2 md:line-clamp-3">{ep.description}</p>
                         )}
                       </div>
                     </button>
@@ -1708,7 +2080,9 @@ const VideoPlayer = ({
       {showSettings && showSettings !== 'episodes' && showSettings !== 'substyle' && (
         <>
           <div className="absolute inset-0 z-[95]" onClick={() => setShowSettings(null)} />
-          <div className={`absolute z-[100] max-w-[88vw] bg-neutral-900/95 backdrop-blur-xl border border-white/10 rounded-2xl overflow-hidden shadow-2xl text-white animate-in fade-in duration-200 ${
+          <div role="dialog" aria-modal="true"
+            aria-label={{ quality: "Quality", audiosubs: "Audio & Subtitles", subs: "Subtitles", audio: "Audio", speed: "Playback Speed" }[showSettings] || "Settings"}
+            className={`absolute z-[100] max-w-[88vw] bg-neutral-900/95 backdrop-blur-xl border border-white/10 rounded-2xl overflow-hidden shadow-2xl text-white animate-in fade-in duration-200 ${
               topAnchoredMenu
                 ? `top-[68px] sm:top-[84px] right-3 sm:right-8 slide-in-from-top-2 ${showSettings === 'audiosubs' ? 'w-[330px]' : 'w-60'}`
                 : 'bottom-24 right-6 w-64 slide-in-from-bottom-2'}`} onClick={(e) => e.stopPropagation()}>
@@ -1832,57 +2206,139 @@ const VideoPlayer = ({
                   <span className="text-sm font-medium">{versionLangName(v)}</span>{v.lang === playingVersion.lang && <Check size={16} className="text-blue-400"/>}
                 </button>
               ))}
-              {showSettings === 'speed' && [0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
-                <button key={r} onClick={() => applySpeed(r)} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${playbackRate === r ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
-                  <span className="text-sm font-medium">{r === 1 ? "Normal" : `${r}x`}</span>{playbackRate === r && <Check size={16} className="text-blue-400"/>}
-                </button>
-              ))}
+              {showSettings === 'speed' && (
+                <>
+                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
+                    <button key={r} onClick={() => applySpeed(r)} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${playbackRate === r ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                      <span className="text-sm font-medium">{r === 1 ? "Normal" : `${r}x`}</span>{playbackRate === r && <Check size={16} className="text-blue-400"/>}
+                    </button>
+                  ))}
+                  <div className="my-1 border-t border-white/10" />
+                  <div className="px-4 py-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-white/45">
+                    <span>Sleep Timer</span>
+                    {sleepTimer && (
+                      <span className="text-blue-400 normal-case tracking-normal font-medium">
+                        {sleepTimer === "episode" ? "End of ep" : `${Math.max(1, Math.ceil((sleepTimer.endsAt - sleepNow) / 60000))}m left`}
+                      </span>
+                    )}
+                  </div>
+                  {[
+                    { id: null, label: "Turn off" },
+                    { id: "episode", label: "End of episode" },
+                    { id: 30, label: "30 min" },
+                    { id: 60, label: "60 min" },
+                  ].map((opt) => {
+                    const active = opt.id === null
+                      ? !sleepTimer
+                      : opt.id === "episode"
+                        ? sleepTimer === "episode"
+                        : sleepTimer?.mins === opt.id;
+                    const onPick = () => {
+                      if (opt.id === null) setSleepTimer(null);
+                      else if (opt.id === "episode") setSleepTimer("episode");
+                      else {
+                        const now = Date.now();
+                        setSleepNow(now);
+                        setSleepTimer({ mins: opt.id, endsAt: now + opt.id * 60 * 1000 });
+                      }
+                      setShowSettings(null);
+                    };
+                    return (
+                      <button key={String(opt.id)} onClick={onPick}
+                        className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${active ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                        <span className="text-sm font-medium">{opt.label}</span>{active && <Check size={16} className="text-blue-400"/>}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
             </div>
           </div>
         </>
       )}
 
-      {/* --- MORE LIKE THIS — full grid overlay (Hotstar-style) --- */}
+      {/* --- MORE LIKE THIS — full grid overlay (Hotstar-style), reused as Movie End Screen --- */}
       {showMoreLike && (
-        <div className="absolute inset-0 z-[160] bg-black/92 backdrop-blur-sm flex flex-col animate-in fade-in duration-200">
-          <div className="relative flex items-center justify-center px-6 py-5 sm:py-6 shrink-0">
-            <h2 className="text-lg sm:text-2xl font-semibold text-white">More Like This</h2>
-            <button onClick={() => setShowMoreLike(false)} aria-label="Close"
-              className="absolute right-5 sm:right-8 top-1/2 -translate-y-1/2 p-2 text-white/70 hover:text-white transition-colors"><CloseIcon size={26}/></button>
+        <div role="dialog" aria-modal="true" aria-label={movieEnded ? "End of title" : "More Like This"}
+          className="absolute inset-0 z-[160] bg-black/92 backdrop-blur-sm flex flex-col animate-in fade-in duration-200">
+          <div className="relative flex items-center justify-center px-6 py-4 sm:py-6 touch-land:py-2.5 shrink-0">
+            <h2 className="text-lg sm:text-2xl font-semibold text-white">
+              {movieEnded ? (recommendations.length > 0 ? "More Like This" : (title || "Playback Finished")) : "More Like This"}
+            </h2>
+            <button onClick={() => { setShowMoreLike(false); setMovieEnded(false); }} aria-label="Close"
+              className="absolute right-4 sm:right-8 top-1/2 -translate-y-1/2 min-h-11 min-w-11 flex items-center justify-center p-2 text-white/70 hover:text-white transition-colors"><CloseIcon size={26}/></button>
           </div>
           <div className="flex-1 overflow-y-auto custom-scrollbar px-5 sm:px-10 pb-10">
-            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5 max-w-[1500px] mx-auto">
-              {recommendations.map((m, i) => (
-                <button key={m.id || m.slug || i} onClick={() => { setShowMoreLike(false); onSelectRecommendation?.(m); }}
-                  title={m.title || m.slug}
-                  className="group/rec relative rounded-xl overflow-hidden ring-1 ring-white/10 hover:ring-white/40 transition-all hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
-                  <span className="block aspect-[2/3] bg-white/5">
-                    <img src={m.poster || m.poster_url || m.cover_poster || "/default-poster.jpg"} alt=""
-                      loading="lazy" className="w-full h-full object-cover transition-transform duration-500 group-hover/rec:scale-105"
-                      onError={(e) => { e.currentTarget.src = "/default-poster.jpg"; }} />
-                    <span className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent opacity-0 group-hover/rec:opacity-100 transition-opacity" />
-                    <span className="absolute inset-x-0 bottom-0 p-2.5 flex items-center gap-1.5 opacity-0 group-hover/rec:opacity-100 transition-opacity">
-                      <span className="flex-1 flex items-center justify-center gap-1 bg-white text-black text-[11px] font-bold py-1.5 rounded-md">
-                        <Play size={12} fill="currentColor" /> Watch Now
+            {movieEnded && (
+              <div className={`max-w-[1500px] mx-auto flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/[0.06] border border-white/10 px-4 sm:px-6 py-3 sm:py-4 touch-land:py-2.5 ${recommendations.length > 0 ? 'mb-5 sm:mb-7 touch-land:mb-3' : 'mt-6 max-w-lg flex-col text-center py-8 gap-4'}`}>
+                <div className="min-w-0">
+                  <p className="text-xs uppercase tracking-wider text-white/50 font-semibold">Finished Watching</p>
+                  {title && <p className="text-sm sm:text-base font-semibold text-white truncate">{title}</p>}
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <button
+                    onClick={() => {
+                      setMovieEnded(false);
+                      setShowMoreLike(false);
+                      jumpToTime(0, { autoResume: true });
+                    }}
+                    className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white text-black text-sm font-bold hover:bg-white/90 active:scale-95 transition-all"
+                  >
+                    <RotateCcw size={17} /> Replay
+                  </button>
+                  {onBackClick && (
+                    <button
+                      onClick={() => { setMovieEnded(false); setShowMoreLike(false); onBackClick(); }}
+                      className="min-h-11 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/10 border border-white/15 text-white text-sm font-semibold hover:bg-white/20 active:scale-95 transition-all"
+                    >
+                      Back
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {recommendations.length > 0 && (
+              <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5 max-w-[1500px] mx-auto">
+                {recommendations.map((m, i) => (
+                  <button key={m.id || m.slug || i} onClick={() => { setMovieEnded(false); setShowMoreLike(false); onSelectRecommendation?.(m); }}
+                    title={m.title || m.slug}
+                    className="group/rec relative rounded-xl overflow-hidden ring-1 ring-white/10 hover:ring-white/40 transition-all hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
+                    <span className="block aspect-[2/3] bg-white/5">
+                      <img src={m.poster || m.poster_url || m.cover_poster || "/default-poster.jpg"} alt=""
+                        loading="lazy" className="w-full h-full object-cover transition-transform duration-500 group-hover/rec:scale-105"
+                        onError={(e) => { e.currentTarget.src = "/default-poster.jpg"; }} />
+                      <span className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent opacity-0 group-hover/rec:opacity-100 transition-opacity" />
+                      <span className="absolute inset-x-0 bottom-0 p-2.5 flex items-center gap-1.5 opacity-0 group-hover/rec:opacity-100 transition-opacity">
+                        <span className="flex-1 flex items-center justify-center gap-1 bg-white text-black text-[11px] font-bold py-1.5 rounded-md">
+                          <Play size={12} fill="currentColor" /> Watch Now
+                        </span>
+                        <span className="p-1.5 bg-white/15 border border-white/25 rounded-md text-white"><Plus size={13} /></span>
                       </span>
-                      <span className="p-1.5 bg-white/15 border border-white/25 rounded-md text-white"><Plus size={13} /></span>
                     </span>
-                  </span>
-                  <span className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/80 to-transparent group-hover/rec:opacity-0 transition-opacity">
-                    <span className="block text-[11px] sm:text-xs font-semibold text-white truncate">{m.title || m.slug}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
+                    <span className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/80 to-transparent group-hover/rec:opacity-0 transition-opacity">
+                      <span className="block text-[11px] sm:text-xs font-semibold text-white truncate">{m.title || m.slug}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {/* --- HUD: TOP --- */}
-      <div className={`absolute top-0 inset-x-0 p-3 sm:p-5 md:p-8 flex items-center justify-between bg-gradient-to-b from-black/70 via-black/15 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}>
-        <div className="flex items-center gap-2 sm:gap-4 md:gap-5">
-          <button onClick={onBackClick} className="p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all active:scale-90"><ChevronLeft size={26} /></button>
-          <div className="flex flex-col text-left min-w-0">
+      <div
+        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute top-0 inset-x-0 py-3 sm:py-5 md:py-8 touch-land:py-1.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}
+        style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
+      >
+        <div className="flex items-center gap-2 sm:gap-4 md:gap-5 flex-1 min-w-0">
+          <button onClick={onBackClick} aria-label="Back" className="min-h-11 min-w-11 shrink-0 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all active:scale-90"><ChevronLeft size={26} /></button>
+          <p className="sm:hidden touch-land:block text-sm font-bold text-white truncate drop-shadow min-w-0">
+            {isSeries
+              ? `${title} · S${currentSeason} E${currentEpNum}${currentEp?.title ? ` · ${currentEp.title}` : ""}`
+              : title}
+          </p>
+          <div className="hidden sm:flex touch-land:hidden flex-col text-left min-w-0">
             {logoUrl
               ? <img src={logoUrl} alt={title} className="h-8 md:h-11 max-w-[220px] md:max-w-md object-contain drop-shadow-2xl" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
               : <h1 className="text-lg md:text-2xl font-bold truncate max-w-xs md:max-w-xl drop-shadow-2xl">{title}</h1>}
@@ -1895,16 +2351,16 @@ const VideoPlayer = ({
         </div>
 
         {/* Top-right: Quality + Audio & Subtitles, Hotstar-style labelled buttons. */}
-        <div className="flex items-center gap-4 sm:gap-7 shrink-0">
-          <button onClick={() => setShowSettings('quality')} aria-label="Quality"
-            className={`flex items-center gap-2 transition-colors active:scale-95 ${showSettings === 'quality' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
+        <div className="flex items-center gap-1 sm:gap-7 touch-land:gap-2 shrink-0">
+          <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('quality'); }} aria-label="Quality"
+            className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'quality' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MonitorPlay className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             {/* A phone shows the icons only: the labels ran off its edge. */}
             <span className="hidden sm:inline text-sm sm:text-base font-medium">Quality</span>
             <span className="hidden sm:inline text-[11px] sm:text-xs font-semibold text-white/50">{qualityLabel}</span>
           </button>
-          <button onClick={() => setShowSettings('audiosubs')} aria-label="Audio & Subtitles"
-            className={`flex items-center gap-2 transition-colors active:scale-95 ${showSettings === 'audiosubs' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
+          <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('audiosubs'); }} aria-label="Audio & Subtitles"
+            className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'audiosubs' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MessageSquare className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             <span className="hidden sm:inline text-sm sm:text-base font-medium whitespace-nowrap">Audio &amp; Subtitles</span>
           </button>
@@ -2023,70 +2479,39 @@ const VideoPlayer = ({
       )}
 
       {/* --- HUD: BOTTOM (CLEAN HUD) --- */}
-      <div className={`absolute bottom-0 inset-x-0 p-3 pt-16 sm:p-5 sm:pt-24 md:p-8 md:pt-28 bg-gradient-to-t from-black/75 via-black/30 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}>
-        <div className="relative mb-2 sm:mb-4">
-            {/* Scrub thumbnail preview (like Netflix/Hotstar) */}
-            <div className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-10 transition-opacity duration-100" style={{ left: `${hoverPct}%`, opacity: hoverTime != null ? 1 : 0 }}>
-                <div className="relative w-28 sm:w-40 aspect-video rounded-lg overflow-hidden border border-white/25 bg-black shadow-2xl">
-                    {/* poster/backdrop fallback so the box is never black while the frame loads */}
-                    {(backdrop || poster) && <img src={backdrop || poster} alt="" className="absolute inset-0 w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
-                    <video ref={previewRef} muted playsInline className="absolute inset-0 w-full h-full object-cover transition-opacity duration-150" style={{ opacity: previewHasFrame ? 1 : 0 }}
-                        onSeeked={() => setPreviewHasFrame(true)} onLoadedData={() => setPreviewHasFrame(true)} />
-                </div>
-                <div className="text-center text-[11px] font-black text-white mt-1 drop-shadow">{formatTime(hoverTime || 0)}</div>
-            </div>
-            <div className="flex justify-between text-[10px] font-semibold mb-1.5 px-1 text-white/70">
-                <span>{formatTime(currentTime)}</span>
-                <span>{formatTime(duration)}</span>
-            </div>
-            {/* thin progress bar with a taller invisible hit area for easy hover/drag */}
-            {/* The bar takes the gesture for itself. On a phone a finger sliding
-                along it was being claimed by the browser — as a page scroll, or a
-                back-swipe — which cancels the touch: no "lifted" event came, and
-                no seek happened. touch-action:none keeps it ours, and the
-                pointer is captured so the release reaches the bar even off its
-                edge. Finger, pen and mouse alike: press, slide, let go — it
-                seeks where it was let go, the preview following the finger, the
-                controls held up meanwhile. A taller hit area on a phone. */}
-            <div ref={progressBarRef} className="relative py-3 sm:py-2 cursor-pointer group/progress"
-                style={{ touchAction: "none" }}
-                onPointerDown={(e) => {
-                  if (e.pointerType === "mouse" && e.button !== 0) return;
-                  scrubbingRef.current = true;
-                  try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
-                  bumpControls(true);
-                  showScrubAt(e);
-                }}
-                onPointerMove={(e) => {
-                  if (scrubbingRef.current) bumpControls(true);
-                  if (scrubbingRef.current || e.pointerType === "mouse") showScrubAt(e);
-                }}
-                onPointerUp={(e) => {
-                  if (!scrubbingRef.current) return;
-                  scrubbingRef.current = false;
-                  barTouchRef.current = Date.now();
-                  seekTo(e);
-                  if (e.pointerType !== "mouse") setHoverTime(null);
-                }}
-                onPointerCancel={() => { scrubbingRef.current = false; setHoverTime(null); }}
-                onMouseLeave={() => { if (!scrubbingRef.current) setHoverTime(null); }}>
-              {/* As JioHotstar draws it: a thin grey track, blue up to the playhead,
-                  a white knob on it — shown always, not only on hover. */}
-              <div className="relative h-[3px] group-hover/progress:h-[5px] w-full bg-white/25 rounded-full transition-all">
-                <div className="absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] duration-200" style={{ width: `${duration ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0}%` }} />
-                <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff]" style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
-                {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70" style={{ left: `${hoverPct}%` }} />}
-                <div className="absolute top-1/2 w-3.5 h-3.5 -mt-[7px] -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform"
-                  style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
-              </div>
-            </div>
-        </div>
+      <div
+        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/85 via-black/50 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
+        style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
+      >
+        <PlayerProgressBar
+          src={src}
+          currentTime={currentTime}
+          duration={duration}
+          bufferedEnd={bufferedEnd}
+          segmentMarkers={segmentMarkers}
+          backdrop={backdrop}
+          poster={poster}
+          previewRef={previewRef}
+          previewHasFrame={previewHasFrame}
+          onPreviewReady={handlePreviewReady}
+          ensurePreview={ensurePreview}
+          previewSeekTimer={previewSeekTimer}
+          alongPlayer={alongPlayer}
+          onBumpControls={bumpControls}
+          onSeekTo={handleSeekTo}
+        />
 
         {/* Three columns — playback, then Episodes (or More Like This) in the
             middle as Hotstar has it, then settings — so the middle one can
             never sit on top of the others on a narrow phone. */}
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
           <div className="flex items-center gap-3 sm:gap-6 md:gap-10 min-w-0">
+            {episodes.length > 0 && (
+              <button onClick={playPrev} disabled={!hasPrevEpisode} aria-label="Previous episode"
+                className="hidden sm:inline-flex touch-land:hidden min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-white/10 text-white active:scale-90 transition-all disabled:opacity-30 disabled:pointer-events-none shrink-0">
+                <SkipForward className="w-5 h-5 rotate-180" />
+              </button>
+            )}
             {/* ±10s: desktop only. On a phone the double-tap gesture does this,
                 and a series needs the width for Episodes / Next Episode. */}
             <button onClick={() => nudgeSeek(-10, "back")} aria-label="Back 10 seconds"
@@ -2116,7 +2541,9 @@ const VideoPlayer = ({
                        while it is open mutes / unmutes. It tucks away on its own. */
                     const touch = window.matchMedia?.("(hover: none)").matches;
                     if (touch && !showVolumeSlider) { setShowVolumeSlider(true); armVolumeHide(); return; }
-                    setIsMuted(!isMuted);
+                    const nextMuted = !isMuted;
+                    setIsMuted(nextMuted);
+                    savePlayerPrefs({ isMuted: nextMuted });
                     if (touch) armVolumeHide();
                   }}
                   className="hover:text-blue-500 transition-colors active:scale-90">{isMuted ? <VolumeX className="w-[22px] h-[22px] sm:w-7 sm:h-7"/> : <Volume2 className="w-[22px] h-[22px] sm:w-7 sm:h-7"/>}</button>
@@ -2129,7 +2556,7 @@ const VideoPlayer = ({
                   showVolumeSlider ? "ml-2 w-28 md:w-36 opacity-100 px-2" : "w-0 opacity-0 px-0"}`}>
                     <input type="range" min="0" max="1" step="0.01" aria-label="Volume"
                       value={isMuted ? 0 : volume}
-                      onChange={(e) => { const v = parseFloat(e.target.value); setVolume(v); setIsMuted(v === 0); armVolumeHide(); }}
+                      onChange={(e) => { const v = parseFloat(e.target.value); setVolume(v); setIsMuted(v === 0); savePlayerPrefs({ volume: v, isMuted: v === 0 }); armVolumeHide(); }}
                       className="hs-volume w-full cursor-pointer"
                       style={{ "--fill": `${Math.round((isMuted ? 0 : volume) * 100)}%` }} />
                 </div>
@@ -2138,14 +2565,14 @@ const VideoPlayer = ({
 
           <div className="flex justify-center">
             {episodes.length > 0 ? (
-              <button onClick={() => setShowSettings('episodes')} aria-label="Episodes"
-                className="flex items-center gap-1.5 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
+              <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('episodes'); }} aria-label="Episodes"
+                className="min-h-11 min-w-11 flex items-center justify-center gap-1.5 px-2 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
                 <span className="text-sm md:text-base font-semibold">Episodes</span>
                 <ChevronUp className="w-4 h-4" />
               </button>
             ) : onSelectRecommendation && recommendations.length > 0 ? (
-              <button onClick={() => setShowMoreLike(true)} aria-label="More like this"
-                className="hidden sm:flex items-center gap-1.5 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
+              <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowMoreLike(true); }} aria-label="More like this"
+                className="hidden sm:flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
                 <span className="text-sm md:text-base font-semibold">More Like This</span>
                 <ChevronUp className="w-4 h-4" />
               </button>
@@ -2153,10 +2580,13 @@ const VideoPlayer = ({
           </div>
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-3 min-w-0">
-            <button onClick={() => setShowSettings('speed')} aria-label="Playback speed"
-              className={`px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none min-w-[32px] sm:min-w-[34px] active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>{playbackRate === 1 ? '1x' : `${playbackRate}x`}</button>
+            <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('speed'); }} aria-label="Playback speed"
+              className={`min-h-11 min-w-11 inline-flex items-center justify-center px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>
+              {playbackRate === 1 ? '1x' : `${playbackRate}x`}
+              {sleepTimer && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" aria-label="Sleep timer active" />}
+            </button>
             <button onClick={handleFullscreen} aria-label={isFullScreen || cssFullScreen ? "Exit fullscreen" : "Fullscreen"}
-              className="p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
+              className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
                 ? <Minimize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 : <Maximize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />}</button>
           </div>
