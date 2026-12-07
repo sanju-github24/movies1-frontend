@@ -543,80 +543,6 @@ const VideoPlayer = ({
   const playPrev = () => { setShowNextCard(false); if (hasPrevEpisode && prevEpData) onEpisodeClick(prevEpData, currentIndex - 1); };
   const playNext = () => { setShowNextCard(false); if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); };
 
-  // Media Session API (lock-screen / notification metadata and transport controls)
-  useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return undefined;
-    const epSub = isSeries ? `S${currentSeason} E${currentEpNum}${currentEp?.title ? ` · ${currentEp.title}` : ""}` : "";
-    const art = (isSeries && currentEp && (currentEp.thumbnail || (currentEp.still_path ? (currentEp.still_path.startsWith("http") ? currentEp.still_path : `https://image.tmdb.org/t/p/w300${currentEp.still_path}`) : ""))) || backdrop || poster || "";
-    try {
-      if (typeof MediaMetadata === "function") {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: title || "AnchorHD",
-          artist: epSub || "AnchorHD",
-          album: title || "",
-          ...(art ? { artwork: [{ src: art, sizes: "512x512" }] } : {}),
-        });
-      }
-    } catch { /* ignore unsupported MediaMetadata */ }
-
-    const setHandler = (action, fn) => {
-      try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* unsupported action */ }
-    };
-    setHandler("play", () => videoRef.current?.play?.().catch(() => { /* ignore */ }));
-    setHandler("pause", () => videoRef.current?.pause?.());
-    setHandler("seekbackward", (d) => nudgeSeek(-(d?.seekOffset || 10), "back"));
-    setHandler("seekforward", (d) => nudgeSeek(d?.seekOffset || 10, "fwd"));
-    setHandler("nexttrack", hasNextEpisode ? () => onEpisodeClick?.(nextEpData, currentIndex + 1) : null);
-    setHandler("previoustrack", hasPrevEpisode && prevEpData ? () => onEpisodeClick?.(prevEpData, currentIndex - 1) : null);
-
-    return () => {
-      ["play", "pause", "seekbackward", "seekforward", "nexttrack", "previoustrack"].forEach((a) => setHandler(a, null));
-    };
-  }, [title, isSeries, currentSeason, currentEpNum, currentEp, poster, backdrop, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick, nudgeSeek]);
-
-  useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-    try { navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused"; } catch { /* ignore */ }
-  }, [isPlaying]);
-
-  // Screen Wake Lock while playing: acquire on play, release on pause/unmount, re-acquire on visibilitychange
-  const wakeLockRef = useRef(null);
-  useEffect(() => {
-    let active = true;
-    const releaseLock = () => {
-      try {
-        const wl = wakeLockRef.current;
-        wakeLockRef.current = null;
-        wl?.release?.().catch(() => { /* ignore */ });
-      } catch { /* ignore */ }
-    };
-    const requestLock = async () => {
-      if (!active || !isPlaying || typeof navigator === "undefined" || !navigator.wakeLock?.request) return;
-      if (document.visibilityState !== "visible") return;
-      if (wakeLockRef.current && !wakeLockRef.current.released) return;
-      try {
-        const sentinel = await navigator.wakeLock.request("screen");
-        if (!active) {
-          sentinel?.release?.().catch(() => { /* ignore */ });
-          return;
-        }
-        wakeLockRef.current = sentinel;
-      } catch { /* unsupported or blocked */ }
-    };
-    const onVis = () => { if (document.visibilityState === "visible") requestLock(); };
-    if (isPlaying) {
-      requestLock();
-      document.addEventListener("visibilitychange", onVis);
-    } else {
-      releaseLock();
-    }
-    return () => {
-      active = false;
-      document.removeEventListener("visibilitychange", onVis);
-      releaseLock();
-    };
-  }, [isPlaying]);
-
   /* ── Skip Intro, and Next Episode at the credits ──────────────────────
      Where this title's (or this episode's) intro, recap and credits really
      are, from community timing databases (our /api/skip). The button shows
@@ -819,6 +745,80 @@ const VideoPlayer = ({
       setSeekFlash({ side, secs: stacked });
     }
   }, [jumpToTime]);
+
+  // Media Session API (lock-screen / notification metadata and transport controls)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return undefined;
+    const epSub = isSeries ? `S${currentSeason} E${currentEpNum}${currentEp?.title ? ` · ${currentEp.title}` : ""}` : "";
+    const art = (isSeries && currentEp && (currentEp.thumbnail || (currentEp.still_path ? (currentEp.still_path.startsWith("http") ? currentEp.still_path : `https://image.tmdb.org/t/p/w300${currentEp.still_path}`) : ""))) || backdrop || poster || "";
+    try {
+      if (typeof MediaMetadata === "function") {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: title || "AnchorHD",
+          artist: epSub || "AnchorHD",
+          album: title || "",
+          ...(art ? { artwork: [{ src: art, sizes: "512x512" }] } : {}),
+        });
+      }
+    } catch { /* ignore unsupported MediaMetadata */ }
+
+    const setHandler = (action, fn) => {
+      try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* unsupported action */ }
+    };
+    setHandler("play", () => videoRef.current?.play?.().catch(() => { /* ignore */ }));
+    setHandler("pause", () => videoRef.current?.pause?.());
+    setHandler("seekbackward", (d) => nudgeSeek(-(d?.seekOffset || 10), "back"));
+    setHandler("seekforward", (d) => nudgeSeek(d?.seekOffset || 10, "fwd"));
+    setHandler("nexttrack", hasNextEpisode ? () => onEpisodeClick?.(nextEpData, currentIndex + 1) : null);
+    setHandler("previoustrack", hasPrevEpisode && prevEpData ? () => onEpisodeClick?.(prevEpData, currentIndex - 1) : null);
+
+    return () => {
+      ["play", "pause", "seekbackward", "seekforward", "nexttrack", "previoustrack"].forEach((a) => setHandler(a, null));
+    };
+  }, [title, isSeries, currentSeason, currentEpNum, currentEp, poster, backdrop, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick, nudgeSeek]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    try { navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused"; } catch { /* ignore */ }
+  }, [isPlaying]);
+
+  // Screen Wake Lock while playing: acquire on play, release on pause/unmount, re-acquire on visibilitychange
+  const wakeLockRef = useRef(null);
+  useEffect(() => {
+    let active = true;
+    const releaseLock = () => {
+      try {
+        const wl = wakeLockRef.current;
+        wakeLockRef.current = null;
+        wl?.release?.().catch(() => { /* ignore */ });
+      } catch { /* ignore */ }
+    };
+    const requestLock = async () => {
+      if (!active || !isPlaying || typeof navigator === "undefined" || !navigator.wakeLock?.request) return;
+      if (document.visibilityState !== "visible") return;
+      if (wakeLockRef.current && !wakeLockRef.current.released) return;
+      try {
+        const sentinel = await navigator.wakeLock.request("screen");
+        if (!active) {
+          sentinel?.release?.().catch(() => { /* ignore */ });
+          return;
+        }
+        wakeLockRef.current = sentinel;
+      } catch { /* unsupported or blocked */ }
+    };
+    const onVis = () => { if (document.visibilityState === "visible") requestLock(); };
+    if (isPlaying) {
+      requestLock();
+      document.addEventListener("visibilitychange", onVis);
+    } else {
+      releaseLock();
+    }
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVis);
+      releaseLock();
+    };
+  }, [isPlaying]);
 
   const keyActionsRef = useRef({});
   const handleKeyDown = useCallback((e) => {
