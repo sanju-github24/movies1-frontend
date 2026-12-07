@@ -274,6 +274,8 @@ const VideoPlayer = ({
     return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 1;
   });
   const [isMuted, setIsMuted] = useState(() => Boolean(loadPlayerPrefs().isMuted));
+  const [autoMutedNotice, setAutoMutedNotice] = useState(false);
+  useEffect(() => { if (!isMuted) setAutoMutedNotice(false); }, [isMuted]);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
   /* On a phone the slider closes itself 3 s after the last touch on it; with a
      mouse it follows hover instead, so this only runs from touch paths. */
@@ -783,7 +785,12 @@ const VideoPlayer = ({
     const v = videoRef.current;
     if (!v) return;
     const p = v.play();
-    if (p && p.catch) p.catch(() => { v.muted = true; setIsMuted(true); v.play().catch(() => {}); });
+    if (p && p.catch) p.catch(() => {
+      v.muted = true;
+      setIsMuted(true);
+      setAutoMutedNotice(true);
+      v.play().catch(() => { /* ignore */ });
+    });
   };
 
   /* MoviBox's MP4 server refuses any request that carries a Referer — it
@@ -1793,6 +1800,29 @@ const VideoPlayer = ({
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-white text-[11px] sm:text-xs font-bold">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" /> Reconnecting…
           </div>
+        </div>
+      )}
+
+      {autoMutedNotice && isMuted && (
+        <div className="absolute top-16 sm:top-24 touch-land:top-14 inset-x-0 z-[75] flex justify-center pointer-events-none px-4">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const v = videoRef.current;
+              if (v) {
+                v.muted = false;
+                if (v.volume === 0) { v.volume = 1; setVolume(1); savePlayerPrefs({ volume: 1 }); }
+              }
+              setIsMuted(false);
+              setAutoMutedNotice(false);
+              savePlayerPrefs({ isMuted: false });
+            }}
+            className="pointer-events-auto min-h-11 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 hover:bg-black/95 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-bold shadow-2xl transition-all active:scale-95"
+          >
+            <VolumeX className="w-4 h-4 text-blue-400" />
+            Tap to unmute
+          </button>
         </div>
       )}
 
