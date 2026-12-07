@@ -310,6 +310,7 @@ const VideoPlayer = ({
   drmClearKey = "",           // "KID:KEY" (hex) for ClearKey DASH (Cricfy premium servers)
   allowShort = false,         // true → skip short-notice (<180s) duration blocking for short clips
   episodeProgress = {},       // optional { [episodeIndex]: 0..1 } watched fraction per episode
+  getNextSource = null,       // optional async (nextEpData) => streamUrl for preloading next episode
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -333,6 +334,11 @@ const VideoPlayer = ({
   const hideTimer = useRef(null);
   const lastTouchRef = useRef(0);            // suppress the click that follows a tap
   const nativeCleanupRef = useRef(null);     // listener teardown for the native-HLS path
+  const nextPrefetchRef = useRef({ key: "", hls: null, video: null, aborted: false });
+  const getNextSourceRef = useRef(getNextSource);
+  getNextSourceRef.current = getNextSource;
+  const pausedSinceRef = useRef(0);
+  const lastPrefetchCheckTimeRef = useRef(0);
   const refreshRef = useRef(onRefreshSource);
   refreshRef.current = onRefreshSource;      // used by the loader effect without re-running it
   const mbSkipShortRef = useRef(getCachedMovieboxSkipShort());
@@ -361,6 +367,9 @@ const VideoPlayer = ({
      leaving the details and a progress strip (PausedOverlay). */
   const [pausedDetails, setPausedDetails] = useState(false);
   isPlayingRef.current = isPlaying;
+  useEffect(() => {
+    pausedSinceRef.current = isPlaying ? 0 : Date.now();
+  }, [isPlaying]);
   const [isBuffering, setIsBuffering] = useState(true);
   const [showBuffering, setShowBuffering] = useState(false);
   useEffect(() => {
@@ -627,6 +636,95 @@ const VideoPlayer = ({
   useEffect(() => {
     if (showEndCard && endCount <= 0) { setEndCardDismissed(true); playNext(); }
   }, [showEndCard, endCount]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A1: Prefetch next episode manifest + first 2-3 segments on direct streams near credits/last 2 min
+  const destroyNextPrefetch = useCallback(() => {
+    const p = nextPrefetchRef.current;
+    p.aborted = true;
+    if (p.hls) { try { p.hls.destroy(); } catch { /* ignore */ } p.hls = null; }
+    if (p.video) {
+      try { p.video.removeAttribute("src"); p.video.load?.(); } catch { /* ignore */ }
+      p.video = null;
+    }
+    p.key = "";
+  }, []);
+
+  useEffect(() => () => destroyNextPrefetch(), [destroyNextPrefetch, src, currentIndex]);
+
+  useEffect(() => {
+    const cur = lastPrefetchCheckTimeRef.current;
+    lastPrefetchCheckTimeRef.current = currentTime;
+    const pref = nextPrefetchRef.current;
+    // Destroy prefetch if user sought backwards significantly
+    if (pref.key && cur - currentTime > 5) {
+      destroyNextPrefetch();
+      return;
+    }
+    if (!hasNextEpisode || !nextEpData || !(duration > 0) || !src || isProxied(src)) return;
+    const isPhone = typeof window !== "undefined" && Math.min(window.innerWidth, window.innerHeight) <= 820;
+    let saveData = false;
+    try { saveData = Boolean(navigator.connection?.saveData); } catch { /* ignore */ }
+    if (isPhone && saveData) return;
+    const pausedLong = !isPlaying && pausedSinceRef.current > 0 && (Date.now() - pausedSinceRef.current > 15000);
+    if (pausedLong) return;
+
+    const triggerAt = Math.min(creditsAt, Math.max(0, duration - 120));
+    if (currentTime < triggerAt) return;
+
+    const key = `${src}|${currentIndex}`;
+    if (pref.key === key) return;
+    destroyNextPrefetch();
+    const state = { key, hls: null, video: null, aborted: false };
+    nextPrefetchRef.current = state;
+
+    const resolveUrl = async () => {
+      try {
+        if (typeof getNextSourceRef.current === "function") {
+          return await getNextSourceRef.current(nextEpData);
+        }
+        const cand = nextEpData?.playUrl || nextEpData?.hls_url || nextEpData?.direct_url || "";
+        return /^https?:/i.test(cand) ? cand : null;
+      } catch {
+        return null;
+      }
+    };
+
+    resolveUrl().then((nextUrl) => {
+      if (state.aborted || nextPrefetchRef.current !== state) return;
+      if (!nextUrl || isProxied(nextUrl) || !isHlsUrl(nextUrl) || !Hls.isSupported()) return;
+      const q = nextUrl.includes("?") ? nextUrl.slice(nextUrl.indexOf("?") + 1) : "";
+      const pcfg = { maxBufferLength: 6, maxMaxBufferLength: 8, startLevel: 0, autoStartLoad: false };
+      if (q) {
+        class NextPrefetchTokenLoader extends Hls.DefaultConfig.loader {
+          load(context, config, callbacks) {
+            if (context?.url && !context.url.includes("?")) context.url += "?" + q;
+            super.load(context, config, callbacks);
+          }
+        }
+        pcfg.loader = NextPrefetchTokenLoader;
+      }
+      const hv = document.createElement("video");
+      hv.muted = true;
+      hv.playsInline = true;
+      hv.preload = "none";
+      const nh = new Hls(pcfg);
+      state.video = hv;
+      state.hls = nh;
+      let frags = 0;
+      nh.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (state.aborted) return;
+        try { nh.currentLevel = 0; nh.startLoad(0); } catch { /* ignore */ }
+      });
+      nh.on(Hls.Events.FRAG_BUFFERED, () => {
+        frags += 1;
+        if (frags >= 2) {
+          try { nh.stopLoad(); } catch { /* ignore */ }
+        }
+      });
+      nh.loadSource(nextUrl);
+      nh.attachMedia(hv);
+    });
+  }, [hasNextEpisode, nextEpData, duration, creditsAt, currentTime, src, currentIndex, isPlaying, destroyNextPrefetch]);
   // The episode playing is centered inside the episode list itself without scrolling outer containers.
   const epListRef = useRef(null);
   const currentEpRowRef = useRef(null);

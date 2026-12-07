@@ -1160,6 +1160,19 @@ const WatchHtmlPage = () => {
     if (link) { resolveStreamLink(link); return; }
     if (movieMeta?.tmdb_id) pullTmdbStream(tmdbSearchFor(ep));
   };
+  const getNextEpisodeSource = useCallback(async (ep) => {
+    if (!ep) return null;
+    const link = ep.direct_url || ep.hls_url;
+    if (link) {
+      return await resolveStreamLink(link);
+    }
+    if (movieMeta?.tmdb_id) {
+      const search = tmdbSearchFor(ep);
+      const first = search.items.find((x) => !x.bad) || (await pullTmdbStream(search));
+      return first?.url || null;
+    }
+    return null;
+  }, [resolveStreamLink, movieMeta?.tmdb_id, tmdbSearchFor, pullTmdbStream]);
   // On page load, once per title: preload what pressing Play will start.
   // - If pinned or already in MongoDB: resolves straight from DB/L1 without searching.
   // - If not cached yet (cached: false): resolves and stores to MongoDB in the background
@@ -2142,6 +2155,7 @@ const WatchHtmlPage = () => {
                   onEpisodeClick={(ep) => (ep.direct_url || ep.hls_url)
                     ? playEpisodeStream(ep)
                     : handlePlayAction(ep, "ourhls")}  /* not uploaded → AnchorHD by TMDB */
+                  getNextSource={getNextEpisodeSource}
                   startTime={resumeStart}
                   onProgress={handleProgress}
                   preferredAudioLang={preferredAudioLang}
