@@ -237,6 +237,7 @@ const VideoPlayer = ({
   isPlayingRef.current = isPlaying;
   const [isBuffering, setIsBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
   const [duration, setDuration] = useState(0);
   const [showControls, setShowControls] = useState(true);
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -471,17 +472,66 @@ const VideoPlayer = ({
     }
   }, []);
 
+  const syncBuffered = useCallback((v) => {
+    if (!v) return;
+    try {
+      const b = v.buffered;
+      const t = v.currentTime || 0;
+      if (!b || !b.length) { setBufferedEnd(0); return; }
+      let bestEnd = 0;
+      for (let i = 0; i < b.length; i++) {
+        const st = b.start(i);
+        const en = b.end(i);
+        if (st <= t + 0.5 && en >= t) {
+          if (en > bestEnd) bestEnd = en;
+        }
+      }
+      if (!bestEnd) bestEnd = b.end(b.length - 1);
+      setBufferedEnd(bestEnd);
+    } catch {}
+  }, []);
+
+  const jumpToTime = useCallback((targetSec, { autoResume = false } = {}) => {
+    const v = videoRef.current;
+    if (!v) return;
+    const max = Number.isFinite(v.duration) && v.duration > 0 ? Math.max(0, v.duration - 0.5) : Infinity;
+    const clamped = Math.max(0, Math.min(max, Number(targetSec) || 0));
+
+    let inBuffer = false;
+    try {
+      const b = v.buffered;
+      for (let i = 0; i < (b?.length || 0); i++) {
+        if (clamped >= b.start(i) && clamped <= b.end(i) - 0.15) {
+          inBuffer = true;
+          break;
+        }
+      }
+    } catch {}
+
+    v.currentTime = clamped;
+    setCurrentTime(clamped);
+    syncBuffered(v);
+
+    // Outside current buffer: abort stale forward prefetch & load target fragment right away
+    if (!inBuffer && hlsRef.current) {
+      setIsBuffering(true);
+      try { hlsRef.current.startLoad(clamped); } catch {}
+    } else if (!inBuffer && v.readyState < 3) {
+      setIsBuffering(true);
+    }
+    if (autoResume && v.paused) v.play().catch(() => {});
+  }, [syncBuffered]);
+
   /** Relative seek that stays inside the media and flashes the ±10s ripple. */
   const nudgeSeek = useCallback((secs, side) => {
     const v = videoRef.current;
     if (!v) return;
-    const max = (v.duration || Infinity) - 0.5;
-    v.currentTime = Math.max(0, Math.min(max, v.currentTime + secs));
+    jumpToTime((v.currentTime || 0) + secs);
     if (side) {
       setSeekFlash({ side, secs: Math.abs(secs) });
       setTimeout(() => setSeekFlash(null), 550);
     }
-  }, []);
+  }, [jumpToTime]);
 
   const handleKeyDown = useCallback((e) => {
     if (showSettings) return;
@@ -490,7 +540,7 @@ const VideoPlayer = ({
     const k = e.key.toLowerCase();
     if (/^[0-9]$/.test(k) && v.duration) {          // 0-9 → jump to 0%…90%
       e.preventDefault();
-      v.currentTime = (Number(k) / 10) * v.duration;
+      jumpToTime((Number(k) / 10) * v.duration);
       bumpControls();
       return;
     }
@@ -618,6 +668,7 @@ const VideoPlayer = ({
       return;
     }
     setIsBuffering(true);
+    setBufferedEnd(0);
     didSeekRef.current = false;        // new source → allow one resume-seek
     appliedAudioRef.current = false;   // new source → re-apply preferred audio
     appliedSubRef.current = false;     // new source → re-apply default subtitle
@@ -678,19 +729,24 @@ const VideoPlayer = ({
         capLevelOnFPSDrop: true,           // auto-quality is capped to 720p on phones
                                            // in MANIFEST_PARSED (see autoLevelCapping)
 
-        // Buffers — phone memory is the limit, not bandwidth
-        maxBufferLength: smallScreen ? 20 : 40,
-        maxMaxBufferLength: smallScreen ? 90 : 600,
-        maxBufferSize: (smallScreen ? 24 : 60) * 1000 * 1000,
-        backBufferLength: smallScreen ? 30 : 90,
+        // Aggressive forward buffering across all HLS servers so skipping loads instantly like YouTube
+        maxBufferLength: smallScreen ? 90 : 300,
+        maxMaxBufferLength: smallScreen ? 300 : 900,
+        maxBufferSize: (smallScreen ? 60 : 180) * 1000 * 1000,
+        backBufferLength: smallScreen ? 20 : 60,
+        maxBufferHole: 0.5,
+        maxFragLookUpTolerance: 0.2,
+        maxStarvationDelay: 2,
+        maxLoadingDelay: 2,
 
         // Flaky mobile networks: retry hard instead of parking on the spinner
         manifestLoadingMaxRetry: 6,
         levelLoadingMaxRetry: 6,
         fragLoadingMaxRetry: 8,
-        fragLoadingRetryDelay: 500,
+        fragLoadingRetryDelay: 400,
         fragLoadingMaxRetryTimeout: 8000,
-        nudgeMaxRetry: 10,
+        nudgeOffset: 0.1,
+        nudgeMaxRetry: 12,
       };
       if (q) {
         class TokenLoader extends Hls.DefaultConfig.loader {
@@ -842,6 +898,7 @@ const VideoPlayer = ({
       hls.on(Hls.Events.FRAG_BUFFERED, () => {
         mediaRetries = 0; backoff = 500;
         setReconnecting(false);
+        syncBuffered(videoRef.current);
         // Playback is running — now it's safe to pull the subtitle track.
         maybeEnableDefaultSub(hls);
         const now = Date.now();
@@ -908,8 +965,8 @@ const VideoPlayer = ({
         }
         player.configure({
           drm: { clearKeys },
-          streaming: { bufferingGoal: 20, rebufferingGoal: 4,
-            retryParameters: { maxAttempts: 8, baseDelay: 500, timeout: 30000 } },
+          streaming: { bufferingGoal: window.innerWidth <= 820 ? 60 : 180, rebufferingGoal: 1.5, bufferBehind: 45,
+            retryParameters: { maxAttempts: 8, baseDelay: 400, timeout: 30000 } },
         });
         player.addEventListener("error", () => setReconnecting(true));
         player.load(src)
@@ -1280,8 +1337,7 @@ const VideoPlayer = ({
   const seekTo = (pt) => {
     const v = videoRef.current;
     if (!duration || !v) return;
-    v.currentTime = pctFromEvent(pt) * duration;
-    if (v.paused) v.play().catch(() => {});
+    jumpToTime(pctFromEvent(pt) * duration, { autoResume: true });
   };
 
   /* ── Where the subtitles sit ─────────────────────────────────────────────
@@ -1418,7 +1474,7 @@ const VideoPlayer = ({
       {/* cursor-none while the HUD is hidden — otherwise the pointer sits on top
           of a fullscreen movie forever */}
       <style>{subtitleCss("video.anchorhd-video", subStyle)}</style>
-      <video ref={videoRef} webkit-playsinline="true" className={`anchorhd-video w-full h-full object-contain bg-black ${showControls ? "cursor-pointer" : "cursor-none"}`} playsInline autoPlay
+      <video ref={videoRef} webkit-playsinline="true" preload="auto" className={`anchorhd-video w-full h-full object-contain bg-black ${showControls ? "cursor-pointer" : "cursor-none"}`} playsInline autoPlay
         onTouchStart={(e) => { lastTouchRef.current = Date.now(); onVideoTouchStart(e); }}
         onTouchEnd={(e) => { lastTouchRef.current = Date.now(); onVideoTouchEnd(e); }}
         onTouchCancel={endHold}
@@ -1429,6 +1485,9 @@ const VideoPlayer = ({
           togglePlay();
           bumpControls(true);
         }}
+        onProgress={() => syncBuffered(videoRef.current)}
+        onCanPlay={() => { setIsBuffering(false); syncBuffered(videoRef.current); }}
+        onSeeked={() => { setIsBuffering(false); syncBuffered(videoRef.current); }}
         onTimeUpdate={() => {
           const v = videoRef.current; if (!v) return;
           if (shouldBlockNoticeDuration(v.duration)) {
@@ -1438,6 +1497,7 @@ const VideoPlayer = ({
             return;
           }
           setCurrentTime(v.currentTime);
+          syncBuffered(v);
           if (onProgress) onProgress(v.currentTime, v.duration);
         }}
         onDurationChange={() => {
@@ -2012,7 +2072,8 @@ const VideoPlayer = ({
                 onMouseLeave={() => { if (!scrubbingRef.current) setHoverTime(null); }}>
               {/* As JioHotstar draws it: a thin grey track, blue up to the playhead,
                   a white knob on it — shown always, not only on hover. */}
-              <div className="relative h-[3px] group-hover/progress:h-[5px] w-full bg-white/30 rounded-full transition-all">
+              <div className="relative h-[3px] group-hover/progress:h-[5px] w-full bg-white/25 rounded-full transition-all">
+                <div className="absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] duration-200" style={{ width: `${duration ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0}%` }} />
                 <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff]" style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
                 {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70" style={{ left: `${hoverPct}%` }} />}
                 <div className="absolute top-1/2 w-3.5 h-3.5 -mt-[7px] -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform"
