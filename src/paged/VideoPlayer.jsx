@@ -3,6 +3,7 @@ import Hls from "hls.js";
 import PausedOverlay from "../components/PausedOverlay";
 import OnlineSubtitles from "../components/OnlineSubtitles";
 import SubtitleStyle, { loadSubStyle, saveSubStyle, subtitleCss } from "../components/SubtitleStyle";
+import useWatchParty from "../hooks/useWatchParty";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import {
@@ -318,6 +319,9 @@ const VideoPlayer = ({
   allowShort = false,         // true → skip short-notice (<180s) duration blocking for short clips
   episodeProgress = {},       // optional { [episodeIndex]: 0..1 } watched fraction per episode
   getNextSource = null,       // optional async (nextEpData) => streamUrl for preloading next episode
+  watchParty = null,          // optional shared useWatchParty() controller
+  partyTitleInfo = null,      // optional { id, slug, title, type, season, episode }
+  onPartyEpisodeSync = null,  // optional (partyTitle) => void when host switches episode
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -346,6 +350,26 @@ const VideoPlayer = ({
   getNextSourceRef.current = getNextSource;
   const pausedSinceRef = useRef(0);
   const lastPrefetchCheckTimeRef = useRef(0);
+  const internalParty = useWatchParty();
+  const party = watchParty || internalParty;
+  const partyRef = useRef(party);
+  partyRef.current = party;
+  const partyActive = Boolean(party?.active);
+  const partyActiveRef = useRef(partyActive);
+  partyActiveRef.current = partyActive;
+  const isPartyHost = Boolean(partyActive && party?.isHost);
+  const isPartyGuest = Boolean(partyActive && !party?.isHost);
+  const canPartyControl = !partyActive || Boolean(party?.canControl);
+  const applyingPartyRef = useRef(false);
+  const nudgeDirRef = useRef(0);
+  const partyPlayTimerRef = useRef(null);
+  const lastPartySeqRef = useRef(0);
+  const lastPartyEpSyncRef = useRef("");
+  const lastDebugLogRef = useRef(0);
+  const onPartyEpisodeSyncRef = useRef(onPartyEpisodeSync);
+  onPartyEpisodeSyncRef.current = onPartyEpisodeSync;
+  const [syncingParty, setSyncingParty] = useState(false);
+  const syncingTimerRef = useRef(null);
   const refreshRef = useRef(onRefreshSource);
   refreshRef.current = onRefreshSource;      // used by the loader effect without re-running it
   const mbSkipShortRef = useRef(getCachedMovieboxSkipShort());
@@ -443,6 +467,8 @@ const VideoPlayer = ({
     const r = Number(loadPlayerPrefs().playbackRate);
     return [0.5, 0.75, 1, 1.25, 1.5, 2].includes(r) ? r : 1;
   });
+  const playbackRateRef = useRef(playbackRate);
+  playbackRateRef.current = playbackRate;
   const [autoSkipIntro, setAutoSkipIntro] = useState(() => Boolean(loadPlayerPrefs().autoSkipIntro));
   const [autoSkipRecap, setAutoSkipRecap] = useState(() => Boolean(loadPlayerPrefs().autoSkipRecap));
   const [autoSkipCredits, setAutoSkipCredits] = useState(() => Boolean(loadPlayerPrefs().autoSkipCredits));
@@ -586,6 +612,8 @@ const VideoPlayer = ({
   useEffect(() => () => {
     clearTimeout(unlockTimerRef.current);
     clearTimeout(swipeHudTimerRef.current);
+    clearTimeout(partyPlayTimerRef.current);
+    clearTimeout(syncingTimerRef.current);
   }, []);
 
   // Normalization
@@ -682,8 +710,46 @@ const VideoPlayer = ({
     if (on) setShowNextCard(true);
     else nextCardTimer.current = setTimeout(() => setShowNextCard(false), 200);   // time to move onto the card
   };
-  const playPrev = () => { setShowNextCard(false); if (hasPrevEpisode && prevEpData) onEpisodeClick(prevEpData, currentIndex - 1); };
-  const playNext = () => { setShowNextCard(false); if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); };
+  const playPrev = () => {
+    setShowNextCard(false);
+    if (isPartyGuest) return;
+    if (hasPrevEpisode && prevEpData) {
+      onEpisodeClick(prevEpData, currentIndex - 1);
+      if (isPartyHost && !applyingPartyRef.current) {
+        party.sendAction("episode", {
+          title: {
+            id: String(tmdbId || imdbId || partyTitleInfo?.id || partyTitleInfo?.slug || title || "title"),
+            slug: partyTitleInfo?.slug,
+            title,
+            type: "tv",
+            season: epSeason(prevEpData, currentIndex - 1),
+            episode: epNumber(prevEpData, currentIndex - 1),
+          },
+          position: 0,
+        });
+      }
+    }
+  };
+  const playNext = () => {
+    setShowNextCard(false);
+    if (isPartyGuest) return;
+    if (hasNextEpisode) {
+      onEpisodeClick(nextEpData, currentIndex + 1);
+      if (isPartyHost && !applyingPartyRef.current) {
+        party.sendAction("episode", {
+          title: {
+            id: String(tmdbId || imdbId || partyTitleInfo?.id || partyTitleInfo?.slug || title || "title"),
+            slug: partyTitleInfo?.slug,
+            title,
+            type: "tv",
+            season: epSeason(nextEpData, currentIndex + 1),
+            episode: epNumber(nextEpData, currentIndex + 1),
+          },
+          position: 0,
+        });
+      }
+    }
+  };
 
   /* ── Skip Intro, and Next Episode at the credits ──────────────────────
      Where this title's (or this episode's) intro, recap and credits really
@@ -715,7 +781,10 @@ const VideoPlayer = ({
     }
     return null;
   })();
-  const skipTo = (t) => { const v = videoRef.current; if (v) { v.currentTime = t; if (v.paused) v.play().catch(() => {}); } };
+  const skipTo = (t) => {
+    if (isPartyGuest || !canPartyControl) return;
+    jumpToTime(t, { autoResume: true });
+  };
 
   const segmentMarkers = useMemo(() => {
     if (!segments || !(duration > 0)) return [];
@@ -756,7 +825,7 @@ const VideoPlayer = ({
   const [sleepTimer, setSleepTimer] = useState(null); // null | "episode" | { mins, endsAt }
   const [sleepNow, setSleepNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!sleepTimer || sleepTimer === "episode") return undefined;
+    if (!sleepTimer || sleepTimer === "episode" || isPartyGuest) return undefined;
     const ms = Math.max(0, sleepTimer.endsAt - Date.now());
     const fire = setTimeout(() => {
       try { videoRef.current?.pause?.(); } catch { /* ignore */ }
@@ -764,10 +833,10 @@ const VideoPlayer = ({
     }, ms);
     const tick = setInterval(() => setSleepNow(Date.now()), 30000);
     return () => { clearTimeout(fire); clearInterval(tick); };
-  }, [sleepTimer]);
+  }, [sleepTimer, isPartyGuest]);
   useEffect(() => { setEndCardDismissed(false); setMovieEnded(false); }, [src, currentIndex]);
   useEffect(() => { if (!showMoreLike) setMovieEnded(false); }, [showMoreLike]);
-  const showEndCard = hasNextEpisode && !!nextEpData && !!duration && currentTime >= creditsAt && !endCardDismissed && sleepTimer !== "episode";
+  const showEndCard = !isPartyGuest && hasNextEpisode && !!nextEpData && !!duration && currentTime >= creditsAt && !endCardDismissed && sleepTimer !== "episode";
   const NEXT_COUNT = 10;
   const [endCount, setEndCount] = useState(NEXT_COUNT);
   useEffect(() => {
@@ -906,23 +975,36 @@ const VideoPlayer = ({
 
   const handleVideoEnd = useCallback(() => {
     const v = videoRef.current;
-    if (v && v.duration > 0 && progressCbRef.current) {
+    if (v && v.duration > 0 && progressCbRef.current && !isPartyGuest) {
       progressCbRef.current(v.duration, v.duration, { immediate: true });
     }
-    if (sleepTimer === "episode") {
+    if (sleepTimer === "episode" && !isPartyGuest) {
       try { videoRef.current?.pause?.(); } catch { /* ignore */ }
       setSleepTimer(null);
       return;
     }
     if (hasNextEpisode) {
-      if (!endCardDismissed && autoPlayNext) {
+      if (!isPartyGuest && !endCardDismissed && autoPlayNext) {
         onEpisodeClick(nextEpData, currentIndex + 1);
+        if (isPartyHost && !applyingPartyRef.current) {
+          partyRef.current?.sendAction?.("episode", {
+            title: {
+              id: String(tmdbId || imdbId || partyTitleInfo?.id || partyTitleInfo?.slug || title || "title"),
+              slug: partyTitleInfo?.slug,
+              title,
+              type: "tv",
+              season: epSeason(nextEpData, currentIndex + 1),
+              episode: epNumber(nextEpData, currentIndex + 1),
+            },
+            position: 0,
+          });
+        }
       }
-    } else {
+    } else if (!isPartyGuest) {
       setMovieEnded(true);
       setShowMoreLike(true);
     }
-  }, [sleepTimer, hasNextEpisode, endCardDismissed, autoPlayNext, nextEpData, currentIndex, onEpisodeClick]);
+  }, [sleepTimer, isPartyGuest, isPartyHost, hasNextEpisode, endCardDismissed, autoPlayNext, nextEpData, currentIndex, onEpisodeClick, tmdbId, imdbId, partyTitleInfo, title]);
 
   /* ── Controls visibility ───────────────────────────────────────────────
      One helper for every input (mouse, touch, keyboard): show the HUD and
@@ -960,9 +1042,9 @@ const VideoPlayer = ({
     } catch {}
   }, []);
 
-  const jumpToTime = useCallback((targetSec, { autoResume = false } = {}) => {
+  const applyLocalSeek = useCallback((targetSec, { autoResume = false } = {}) => {
     const v = videoRef.current;
-    if (!v) return;
+    if (!v) return 0;
     const max = Number.isFinite(v.duration) && v.duration > 0 ? Math.max(0, v.duration - 0.5) : Infinity;
     const clamped = Math.max(0, Math.min(max, Number(targetSec) || 0));
 
@@ -975,7 +1057,7 @@ const VideoPlayer = ({
           break;
         }
       }
-    } catch {}
+    } catch { /* ignore */ }
 
     v.currentTime = clamped;
     setCurrentTime(clamped);
@@ -984,16 +1066,77 @@ const VideoPlayer = ({
     // Outside current buffer: abort stale forward prefetch & load target fragment right away
     if (!inBuffer && hlsRef.current) {
       setIsBuffering(true);
-      try { hlsRef.current.startLoad(clamped); } catch {}
+      try { hlsRef.current.startLoad(clamped); } catch { /* ignore */ }
     } else if (!inBuffer && v.readyState < 3) {
       setIsBuffering(true);
     }
     if (autoResume && v.paused) v.play().catch(() => {});
+    return clamped;
   }, [syncBuffered]);
 
-  // A2: Auto-skip Intro / Recap / Credits once per span with 4s Undo toast
+  // Single playback action entry point: applies locally AND broadcasts via Watch Party when not replaying remote state.
+  const dispatchPlayback = useCallback((action) => {
+    const v = videoRef.current;
+    const p = partyRef.current;
+    const inParty = Boolean(p?.active);
+    const allowed = !inParty || Boolean(p?.canControl);
+    if (!action || (!applyingPartyRef.current && !allowed)) return;
+
+    if (action.type === "play") {
+      if (v) {
+        if (action.position != null && Math.abs((v.currentTime || 0) - action.position) > 0.5) {
+          applyLocalSeek(action.position);
+        }
+        v.play().catch(() => {});
+        setIsPlaying(true);
+      }
+      if (!applyingPartyRef.current && inParty) {
+        p.sendAction("play", { position: action.position ?? (v?.currentTime || 0) });
+      }
+      return;
+    }
+
+    if (action.type === "pause") {
+      const pos = action.position ?? (v?.currentTime || 0);
+      if (v) {
+        try { v.pause(); } catch { /* ignore */ }
+        setIsPlaying(false);
+      }
+      if (!applyingPartyRef.current && inParty) {
+        p.sendAction("pause", { position: pos });
+      }
+      return;
+    }
+
+    if (action.type === "seek") {
+      const clamped = applyLocalSeek(action.position, { autoResume: Boolean(action.autoResume) });
+      if (!applyingPartyRef.current && inParty) {
+        p.sendAction("seek", {
+          position: clamped,
+          playing: action.autoResume ? true : !(v?.paused ?? true),
+        });
+      }
+      return;
+    }
+
+    if (action.type === "rate") {
+      const r = Number(action.rate) || 1;
+      setPlaybackRate(r);
+      savePlayerPrefs({ playbackRate: r });
+      if (v) v.playbackRate = r;
+      if (!applyingPartyRef.current && inParty) {
+        p.sendAction("rate", { rate: r, position: v?.currentTime || 0 });
+      }
+    }
+  }, [applyLocalSeek]);
+
+  const jumpToTime = useCallback((targetSec, opts = {}) => {
+    dispatchPlayback({ type: "seek", position: targetSec, autoResume: Boolean(opts?.autoResume) });
+  }, [dispatchPlayback]);
+
+  // A2: Auto-skip Intro / Recap / Credits once per span with 4s Undo toast (disabled for party guests)
   useEffect(() => {
-    if (!segments || !(duration > 0)) return;
+    if (isPartyGuest || !segments || !(duration > 0)) return;
     const checks = [
       ["intro", autoSkipIntro, "Skipped intro"],
       ["recap", autoSkipRecap, "Skipped recap"],
@@ -1014,7 +1157,7 @@ const VideoPlayer = ({
         break;
       }
     }
-  }, [segments, duration, currentTime, autoSkipIntro, autoSkipRecap, autoSkipCredits, jumpToTime]);
+  }, [isPartyGuest, segments, duration, currentTime, autoSkipIntro, autoSkipRecap, autoSkipCredits, jumpToTime]);
 
   const seekFlashRef = useRef({ side: null, total: 0, at: 0, timer: null });
   /** Relative seek that stays inside the media and accumulates rapid seeks in the ripple. */
@@ -1055,17 +1198,17 @@ const VideoPlayer = ({
     const setHandler = (action, fn) => {
       try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* unsupported action */ }
     };
-    setHandler("play", () => videoRef.current?.play?.().catch(() => { /* ignore */ }));
-    setHandler("pause", () => videoRef.current?.pause?.());
+    setHandler("play", () => dispatchPlayback({ type: "play" }));
+    setHandler("pause", () => dispatchPlayback({ type: "pause" }));
     setHandler("seekbackward", (d) => nudgeSeek(-(d?.seekOffset || 10), "back"));
     setHandler("seekforward", (d) => nudgeSeek(d?.seekOffset || 10, "fwd"));
-    setHandler("nexttrack", hasNextEpisode ? () => onEpisodeClick?.(nextEpData, currentIndex + 1) : null);
-    setHandler("previoustrack", hasPrevEpisode && prevEpData ? () => onEpisodeClick?.(prevEpData, currentIndex - 1) : null);
+    setHandler("nexttrack", hasNextEpisode && !isPartyGuest ? () => keyActionsRef.current?.playNext?.() : null);
+    setHandler("previoustrack", hasPrevEpisode && prevEpData && !isPartyGuest ? () => keyActionsRef.current?.playPrev?.() : null);
 
     return () => {
       ["play", "pause", "seekbackward", "seekforward", "nexttrack", "previoustrack"].forEach((a) => setHandler(a, null));
     };
-  }, [title, isSeries, currentSeason, currentEpNum, currentEp, poster, backdrop, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick, nudgeSeek]);
+  }, [title, isSeries, currentSeason, currentEpNum, currentEp, poster, backdrop, hasNextEpisode, hasPrevEpisode, prevEpData, dispatchPlayback, nudgeSeek, isPartyGuest]);
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
@@ -1140,14 +1283,14 @@ const VideoPlayer = ({
       case "arrowup":   e.preventDefault(); setVolume(v2 => { const n = Math.min(1, +(v2 + 0.1).toFixed(2)); savePlayerPrefs({ volume: n, isMuted: false }); return n; }); setIsMuted(false); break;
       case "arrowdown": e.preventDefault(); setVolume(v2 => { const n = Math.max(0, +(v2 - 0.1).toFixed(2)); savePlayerPrefs({ volume: n }); return n; }); break;
       case "c": doChangeSubtitles?.(currentSubtitleId === -1 ? (subtitleTracks.length ? 0 : -1) : -1); break;
-      case ">": case ".": doApplySpeed?.(Math.min(2, playbackRate + 0.25)); break;
-      case "<": case ",": doApplySpeed?.(Math.max(0.5, playbackRate - 0.25)); break;
-      case "n": if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); break;
-      case "p": if (hasPrevEpisode && prevEpData) onEpisodeClick(prevEpData, currentIndex - 1); break;
+      case ">": case ".": if (!isPartyGuest) doApplySpeed?.(Math.min(2, playbackRate + 0.25)); break;
+      case "<": case ",": if (!isPartyGuest) doApplySpeed?.(Math.max(0.5, playbackRate - 0.25)); break;
+      case "n": if (hasNextEpisode && !isPartyGuest) keyActionsRef.current?.playNext?.(); break;
+      case "p": if (hasPrevEpisode && prevEpData && !isPartyGuest) keyActionsRef.current?.playPrev?.(); break;
       default: break;
     }
     bumpControls();
-  }, [locked, showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick,
+  }, [locked, showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, prevEpData, isPartyGuest,
       bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
@@ -1204,7 +1347,7 @@ const VideoPlayer = ({
     const v = videoRef.current;
     clearTimeout(holdTimer.current);
     holdTimer.current = setTimeout(() => {
-      if (!v || v.paused || swipeRef.current?.dir) return;
+      if (!v || v.paused || swipeRef.current?.dir || partyActiveRef.current) return;
       heldRef.current = true;
       prevRateRef.current = v.playbackRate;
       v.playbackRate = 2;
@@ -1337,7 +1480,7 @@ const VideoPlayer = ({
       tapRef.current = { t: 0, x, id: 0 };
       if (zone < 0.35) nudgeSeek(-10, "back");
       else if (zone > 0.65) nudgeSeek(10, "fwd");
-      else togglePlay();
+      else keyActionsRef.current?.togglePlay?.();
       bumpControls();
       return;
     }
@@ -1347,8 +1490,8 @@ const VideoPlayer = ({
     setTimeout(() => {
       if (tapRef.current.id !== id) return;      // a double tap consumed it
       if (!showControlsRef.current) bumpControls(true);      // tap 1 → just show
-      else if (videoRef.current?.paused) { togglePlay(); bumpControls(true); }
-      else { togglePlay(); bumpControls(true); }            // tap 2 → play/pause
+      else if (videoRef.current?.paused) { keyActionsRef.current?.togglePlay?.(); bumpControls(true); }
+      else { keyActionsRef.current?.togglePlay?.(); bumpControls(true); }            // tap 2 → play/pause
     }, 300);
   }, [locked, alongPlayer, endHold, showSettings, nudgeSeek, bumpControls, jumpToTime]);
 
@@ -1942,11 +2085,11 @@ const VideoPlayer = ({
     if (previewHlsRef.current) { try { previewHlsRef.current.destroy(); } catch {} }
   }, []);
 
-  const togglePlay = () => {
+  const togglePlay = useCallback(() => {
     const v = videoRef.current;
-    if (v.paused) v.play().catch(() => {}); else v.pause();
-    setIsPlaying(!v.paused);
-  };
+    if (!v) return;
+    dispatchPlayback({ type: v.paused ? "play" : "pause", position: v.currentTime || 0 });
+  }, [dispatchPlayback]);
 
   /* Fullscreen, sideways. Android and desktop get the real thing, and the
      screen is locked to landscape while it lasts (where the browser allows
@@ -2064,9 +2207,8 @@ const VideoPlayer = ({
   }, []);
 
   const applySpeed = (rate) => {
-    setPlaybackRate(rate);
-    savePlayerPrefs({ playbackRate: rate });
-    if (videoRef.current) videoRef.current.playbackRate = rate;
+    if (isPartyGuest) return;
+    dispatchPlayback({ type: "rate", rate });
     setShowSettings(null);
   };
 
@@ -2201,7 +2343,172 @@ const VideoPlayer = ({
     setCurrentSubtitleId(id);
     setShowSettings(null);
   };
-  keyActionsRef.current = { togglePlay, handleFullscreen, changeSubtitles, applySpeed };
+  keyActionsRef.current = { togglePlay, handleFullscreen, changeSubtitles, applySpeed, playNext, playPrev };
+
+  // Watch Party: report player buffer readiness to server so everyone waits smoothly when needed.
+  useEffect(() => {
+    if (!partyActive) return;
+    partyRef.current?.sendReady?.(!isBuffering);
+  }, [partyActive, isBuffering]);
+
+  // Watch Party: apply authoritative room state transitions (play/pause/seek/rate/episode/startAtServerMs).
+  useEffect(() => {
+    const st = party?.state;
+    const v = videoRef.current;
+    if (!partyActive || !st || !v) return;
+
+    const seqChanged = st.seq !== lastPartySeqRef.current;
+    lastPartySeqRef.current = st.seq;
+
+    // Episode switch sync from host
+    if (st.title && st.title.season != null && st.title.episode != null && onPartyEpisodeSyncRef.current) {
+      const targetKey = `${st.title.id || ""}|${st.title.season}|${st.title.episode}`;
+      const localKey = `${tmdbId || imdbId || partyTitleInfo?.id || partyTitleInfo?.slug || title || ""}|${currentSeason}|${currentEpNum}`;
+      if (targetKey !== localKey && targetKey !== lastPartyEpSyncRef.current) {
+        lastPartyEpSyncRef.current = targetKey;
+        onPartyEpisodeSyncRef.current(st.title);
+      }
+    }
+
+    if (!seqChanged && nudgeDirRef.current !== 0) return;
+
+    clearTimeout(partyPlayTimerRef.current);
+    applyingPartyRef.current = true;
+    try {
+      const targetRate = Number(st.rate) || 1;
+      if (Math.abs((v.playbackRate || 1) - targetRate) > 0.01 && nudgeDirRef.current === 0) {
+        v.playbackRate = targetRate;
+        setPlaybackRate(targetRate);
+      }
+
+      const estServerNow = Date.now() + (party.offsetMs || 0);
+      const waitMs = st.startAtServerMs != null ? st.startAtServerMs - estServerNow : 0;
+
+      if (st.pendingPlay) {
+        if (!v.paused) try { v.pause(); } catch { /* ignore */ }
+        if (Math.abs((v.currentTime || 0) - st.position) > 0.6) {
+          applyLocalSeek(st.position);
+        }
+      } else if (st.playing && waitMs > 50 && waitMs < 4000) {
+        if (!v.paused) try { v.pause(); } catch { /* ignore */ }
+        if (Math.abs((v.currentTime || 0) - st.position) > 0.4) {
+          applyLocalSeek(st.position);
+        }
+        partyPlayTimerRef.current = setTimeout(() => {
+          const vid = videoRef.current;
+          if (!vid) return;
+          applyingPartyRef.current = true;
+          vid.play().catch(() => {
+            try { vid.muted = true; setIsMuted(true); setAutoMutedNotice(true); vid.play().catch(() => {}); } catch { /* ignore */ }
+          }).finally(() => {
+            setTimeout(() => { applyingPartyRef.current = false; }, 0);
+          });
+        }, waitMs);
+      } else if (st.playing) {
+        const desired = partyRef.current.computeDesiredPosition(st);
+        if (Math.abs((v.currentTime || 0) - desired) > 1.8) {
+          applyLocalSeek(desired, { autoResume: true });
+        } else if (v.paused) {
+          v.play().catch(() => {
+            try { v.muted = true; setIsMuted(true); setAutoMutedNotice(true); v.play().catch(() => {}); } catch { /* ignore */ }
+          });
+        }
+      } else {
+        if (!v.paused) try { v.pause(); } catch { /* ignore */ }
+        if (Math.abs((v.currentTime || 0) - st.position) > 0.5) {
+          applyLocalSeek(st.position);
+        }
+      }
+    } finally {
+      setTimeout(() => { applyingPartyRef.current = false; }, 0);
+    }
+  }, [partyActive, party?.state, party?.offsetMs, applyLocalSeek, tmdbId, imdbId, partyTitleInfo, title, currentSeason, currentEpNum]);
+
+  // Watch Party: 500ms follower drift monitor + visibilitychange immediate resync.
+  useEffect(() => {
+    if (!partyActive) {
+      nudgeDirRef.current = 0;
+      return undefined;
+    }
+
+    const resyncNow = (immediateJump = false) => {
+      const p = partyRef.current;
+      const st = p?.state;
+      const v = videoRef.current;
+      if (!p?.active || !st || !v || st.pendingPlay) return;
+      const estServerNow = Date.now() + (p.offsetMs || 0);
+      if (st.startAtServerMs != null && estServerNow < st.startAtServerMs) return;
+
+      const baseRate = Number(st.rate) || 1;
+      if (!st.playing) {
+        if (nudgeDirRef.current !== 0) {
+          nudgeDirRef.current = 0;
+          v.playbackRate = baseRate;
+        }
+        return;
+      }
+
+      // Host advances the canonical stream; followers track the server clock.
+      if (p.isHost) return;
+
+      const desired = p.computeDesiredPosition(st);
+      const drift = desired - (v.currentTime || 0);
+      const absDrift = Math.abs(drift);
+
+      try {
+        if (localStorage.getItem("anchorhd_party_debug") === "1" && Date.now() - lastDebugLogRef.current >= 5000) {
+          lastDebugLogRef.current = Date.now();
+          console.log("[WatchParty drift]", {
+            driftMs: Math.round(drift * 1000),
+            rttMs: p.rttMs,
+            offsetMs: p.offsetMs,
+            transport: p.transport,
+            seq: st.seq,
+          });
+        }
+      } catch { /* ignore storage unavailable */ }
+
+      if (immediateJump && absDrift > 0.4) {
+        nudgeDirRef.current = 0;
+        v.playbackRate = baseRate;
+        applyingPartyRef.current = true;
+        applyLocalSeek(desired, { autoResume: true });
+        setTimeout(() => { applyingPartyRef.current = false; }, 0);
+        return;
+      }
+
+      if (absDrift > 2.0) {
+        nudgeDirRef.current = 0;
+        v.playbackRate = baseRate;
+        setSyncingParty(true);
+        clearTimeout(syncingTimerRef.current);
+        syncingTimerRef.current = setTimeout(() => setSyncingParty(false), 1200);
+        applyingPartyRef.current = true;
+        applyLocalSeek(desired, { autoResume: true });
+        setTimeout(() => { applyingPartyRef.current = false; }, 0);
+      } else if (absDrift >= 0.3) {
+        const factor = drift > 0 ? 1.05 : 0.95;
+        nudgeDirRef.current = factor;
+        const target = +(baseRate * factor).toFixed(3);
+        if (Math.abs((v.playbackRate || 1) - target) > 0.01) {
+          v.playbackRate = target;
+        }
+      } else if (nudgeDirRef.current !== 0 && absDrift < 0.1) {
+        nudgeDirRef.current = 0;
+        v.playbackRate = baseRate;
+      }
+    };
+
+    const id = setInterval(() => resyncNow(false), 500);
+    const onVis = () => {
+      if (document.visibilityState === "visible") resyncNow(true);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [partyActive, applyLocalSeek]);
 
   const handleSubtitleUpload = async (e) => {
     const file = e.target.files[0];
@@ -2328,7 +2635,7 @@ const VideoPlayer = ({
           setDuration(v.duration);
           v.playbackRate = playbackRate;   // keep chosen speed across episodes
           // Resume: seek to the saved position once, if it's meaningfully into the video.
-          if (startTime > 1 && !didSeekRef.current && startTime < v.duration - 5
+          if (!partyActiveRef.current && startTime > 1 && !didSeekRef.current && startTime < v.duration - 5
               && Math.abs(v.currentTime - startTime) > 2) {
             try { v.currentTime = startTime; } catch {}
           }
@@ -2574,8 +2881,27 @@ const VideoPlayer = ({
                   const isWatched = pct >= 90;
                   return (
                     <button key={i} ref={playing ? currentEpRowRef : null}
-                      onClick={() => { setShowSettings(null); if (!playing) onEpisodeClick(ep, i); }}
-                      className={`w-full group flex gap-3 sm:gap-6 md:gap-10 touch-land:gap-3 p-2 sm:p-3 md:p-3.5 touch-land:p-1.5 rounded-lg sm:rounded-xl text-left transition-colors ${playing ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'}`}>
+                      onClick={() => {
+                        setShowSettings(null);
+                        if (isPartyGuest) return;
+                        if (!playing) {
+                          onEpisodeClick(ep, i);
+                          if (isPartyHost && !applyingPartyRef.current) {
+                            party.sendAction("episode", {
+                              title: {
+                                id: String(tmdbId || imdbId || partyTitleInfo?.id || partyTitleInfo?.slug || title || "title"),
+                                slug: partyTitleInfo?.slug,
+                                title,
+                                type: "tv",
+                                season: epSeason(ep, i),
+                                episode: epNumber(ep, i),
+                              },
+                              position: 0,
+                            });
+                          }
+                        }
+                      }}
+                      className={`w-full group flex gap-3 sm:gap-6 md:gap-10 touch-land:gap-3 p-2 sm:p-3 md:p-3.5 touch-land:p-1.5 rounded-lg sm:rounded-xl text-left transition-colors ${playing ? 'bg-white/[0.08]' : isPartyGuest ? 'opacity-60 cursor-not-allowed' : 'hover:bg-white/[0.05]'}`}>
                       <div className="relative w-36 sm:w-56 md:w-72 lg:w-[300px] touch-land:w-36 shrink-0 aspect-video rounded-md sm:rounded-lg overflow-hidden bg-white/5">
                         {epStill(ep)
                           ? <img src={epStill(ep)} className="w-full h-full object-cover" alt="" loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} />
