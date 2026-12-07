@@ -444,6 +444,44 @@ const VideoPlayer = ({
     try { navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused"; } catch { /* ignore */ }
   }, [isPlaying]);
 
+  // Screen Wake Lock while playing: acquire on play, release on pause/unmount, re-acquire on visibilitychange
+  const wakeLockRef = useRef(null);
+  useEffect(() => {
+    let active = true;
+    const releaseLock = () => {
+      try {
+        const wl = wakeLockRef.current;
+        wakeLockRef.current = null;
+        wl?.release?.().catch(() => { /* ignore */ });
+      } catch { /* ignore */ }
+    };
+    const requestLock = async () => {
+      if (!active || !isPlaying || typeof navigator === "undefined" || !navigator.wakeLock?.request) return;
+      if (document.visibilityState !== "visible") return;
+      if (wakeLockRef.current && !wakeLockRef.current.released) return;
+      try {
+        const sentinel = await navigator.wakeLock.request("screen");
+        if (!active) {
+          sentinel?.release?.().catch(() => { /* ignore */ });
+          return;
+        }
+        wakeLockRef.current = sentinel;
+      } catch { /* unsupported or blocked */ }
+    };
+    const onVis = () => { if (document.visibilityState === "visible") requestLock(); };
+    if (isPlaying) {
+      requestLock();
+      document.addEventListener("visibilitychange", onVis);
+    } else {
+      releaseLock();
+    }
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVis);
+      releaseLock();
+    };
+  }, [isPlaying]);
+
   /* ── Skip Intro, and Next Episode at the credits ──────────────────────
      Where this title's (or this episode's) intro, recap and credits really
      are, from community timing databases (our /api/skip). The button shows
