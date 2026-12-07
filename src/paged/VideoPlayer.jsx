@@ -275,6 +275,7 @@ const VideoPlayer = ({
   // HLS/Track State
   const [levels, setLevels] = useState([]);
   const [currentLevel, setCurrentLevel] = useState(-1);
+  const [playingLevel, setPlayingLevel] = useState(-1);
   const [audioTracks, setAudioTracks] = useState([]);
   const [currentAudioTrackId, setCurrentAudioTrackId] = useState(-1);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
@@ -801,6 +802,8 @@ const VideoPlayer = ({
     }
     setIsBuffering(true);
     setBufferedEnd(0);
+    setPlayingLevel(-1);
+    setCurrentLevel(-1);
     didSeekRef.current = false;        // new source → allow one resume-seek
     appliedAudioRef.current = false;   // new source → re-apply preferred audio
     appliedSubRef.current = false;     // new source → re-apply default subtitle
@@ -980,7 +983,10 @@ const VideoPlayer = ({
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => setCurrentAudioTrackId(playingAudioIndex(hls, allAudio(hls))));
       hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_, data) => setCurrentSubtitleId(data.id));
       // Keep the quality menu honest about what's actually playing (-1 = Auto).
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => setCurrentLevel(hls.autoLevelEnabled ? -1 : data.level));
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+        setCurrentLevel(hls.autoLevelEnabled ? -1 : data.level);
+        setPlayingLevel(data.level);
+      });
 
       /* Recovery ───────────────────────────────────────────────────────────
          The player must never end up dead: we retry for as long as the page is
@@ -1586,8 +1592,12 @@ const VideoPlayer = ({
   const topAnchoredMenu = showSettings === 'quality' || showSettings === 'audiosubs';
 
   /* Short label beside the top-right Quality button — the level playing now. */
+  const playingHeight = levels[playingLevel]?.height;
   const qualityLabel = (() => {
-    if (levels.length > 1) return currentLevel === -1 ? "Auto" : `${levels[currentLevel]?.height || ""}p`;
+    if (levels.length > 1) {
+      if (currentLevel === -1) return playingHeight ? `Auto · ${playingHeight}p` : "Auto";
+      return levels[currentLevel]?.height ? `${levels[currentLevel].height}p` : "Auto";
+    }
     if (streamQualities.length > 1) { const cur = streamQualities.find((v) => v.url === src); return cur?.height ? `${cur.height}p` : (quality || "HD"); }
     return quality || "HD";
   })();
