@@ -665,14 +665,23 @@ const VideoPlayer = ({
     if (autoResume && v.paused) v.play().catch(() => {});
   }, [syncBuffered]);
 
-  /** Relative seek that stays inside the media and flashes the ±10s ripple. */
+  const seekFlashRef = useRef({ side: null, total: 0, at: 0, timer: null });
+  /** Relative seek that stays inside the media and accumulates rapid seeks in the ripple. */
   const nudgeSeek = useCallback((secs, side) => {
     const v = videoRef.current;
     if (!v) return;
     jumpToTime((v.currentTime || 0) + secs);
     if (side) {
-      setSeekFlash({ side, secs: Math.abs(secs) });
-      setTimeout(() => setSeekFlash(null), 550);
+      const now = Date.now();
+      const prev = seekFlashRef.current;
+      const stacked = prev.side === side && now - prev.at < 850 ? prev.total + Math.abs(secs) : Math.abs(secs);
+      if (prev.timer) clearTimeout(prev.timer);
+      const timer = setTimeout(() => {
+        setSeekFlash(null);
+        seekFlashRef.current = { side: null, total: 0, at: 0, timer: null };
+      }, 700);
+      seekFlashRef.current = { side, total: stacked, at: now, timer };
+      setSeekFlash({ side, secs: stacked });
     }
   }, [jumpToTime]);
 
@@ -755,6 +764,14 @@ const VideoPlayer = ({
     const zone = a && a.len ? a.pos / a.len : 0.5;
     const now = Date.now();
     const prev = tapRef.current;
+    const zoneSide = zone < 0.35 ? "back" : zone > 0.65 ? "fwd" : null;
+
+    if (zoneSide && seekFlashRef.current.side === zoneSide && now - seekFlashRef.current.at < 700) {
+      tapRef.current = { t: 0, x, id: 0 };
+      nudgeSeek(zoneSide === "back" ? -10 : 10, zoneSide);
+      bumpControls();
+      return;
+    }
 
     if (now - prev.t < 320 && Math.abs(x - prev.x) < 80) {   // ── double tap ──
       tapRef.current = { t: 0, x, id: 0 };
