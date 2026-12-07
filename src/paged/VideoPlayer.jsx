@@ -547,10 +547,17 @@ const VideoPlayer = ({
   }, [jumpToTime]);
 
   const handleKeyDown = useCallback((e) => {
-    if (showSettings) return;
+    const k = e.key.toLowerCase();
+    if (k === "escape") {
+      e.preventDefault();
+      if (showSettings) { setShowSettings(null); bumpControls(); return; }
+      if (showMoreLike) { setShowMoreLike(false); bumpControls(); return; }
+      if (onBackClick) onBackClick();
+      return;
+    }
+    if (showSettings || showMoreLike) return;
     const v = videoRef.current;
     if (!v) return;
-    const k = e.key.toLowerCase();
     if (/^[0-9]$/.test(k) && v.duration) {          // 0-9 → jump to 0%…90%
       e.preventDefault();
       jumpToTime((Number(k) / 10) * v.duration);
@@ -569,12 +576,11 @@ const VideoPlayer = ({
       case ">": case ".": applySpeed(Math.min(2, playbackRate + 0.25)); break;
       case "<": case ",": applySpeed(Math.max(0.5, playbackRate - 0.25)); break;
       case "n": if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); break;
-      case "escape": if (onBackClick) onBackClick(); break;
       default: break;
     }
     bumpControls();
-  }, [showSettings, isPlaying, hasNextEpisode, nextEpData, currentIndex, onEpisodeClick,
-      bumpControls, nudgeSeek, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
+  }, [showSettings, showMoreLike, isPlaying, hasNextEpisode, nextEpData, currentIndex, onEpisodeClick,
+      bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
      Tap #1 only reveals the controls — it never pauses, which is what makes
