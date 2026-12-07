@@ -9,7 +9,8 @@ import {
   Settings, Zap,
   Volume1, Loader2, Check, Music, Layers, Activity, Languages,
   Timer, Captions, X as CloseIcon, UploadCloud, ListVideo, ChevronRight,
-  Clock, Layers3, Sparkles, MonitorPlay, MessageSquare, ChevronUp, Plus
+  Clock, Layers3, Sparkles, MonitorPlay, MessageSquare, ChevronUp, Plus,
+  Lock, Unlock, Sun
 } from "lucide-react";
 // The main controls in JioHotstar's style (our own drawings, same names and props).
 import {
@@ -461,6 +462,17 @@ const VideoPlayer = ({
   const [seekFlash, setSeekFlash] = useState(null);   // {side:'back'|'fwd', secs} double-tap ripple
   const [speedBoost, setSpeedBoost] = useState(false);// long-press 2x indicator
   const [reconnecting, setReconnecting] = useState(false);  // recovering from a drop
+  const [locked, setLocked] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const unlockTimerRef = useRef(null);
+  const [brightnessDim, setBrightnessDim] = useState(0); // 0..0.75 dimming overlay
+  const [swipeHud, setSwipeHud] = useState(null); // { kind, text }
+  const swipeHudTimerRef = useRef(null);
+  const swipeRef = useRef(null);
+  useEffect(() => () => {
+    clearTimeout(unlockTimerRef.current);
+    clearTimeout(swipeHudTimerRef.current);
+  }, []);
 
   // Normalization
   const currentIndex = Number(currentEpisodeIndex);
@@ -986,6 +998,7 @@ const VideoPlayer = ({
 
   const keyActionsRef = useRef({});
   const handleKeyDown = useCallback((e) => {
+    if (locked) return;
     const k = e.key.toLowerCase();
     if (k === "escape") {
       e.preventDefault();
@@ -1020,27 +1033,73 @@ const VideoPlayer = ({
       default: break;
     }
     bumpControls();
-  }, [showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick,
+  }, [locked, showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, nextEpData, prevEpData, currentIndex, onEpisodeClick,
       bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
      Tap #1 only reveals the controls — it never pauses, which is what makes
      a phone player feel right. Tap #2 (while they're visible) toggles play.
-     Double-tap the left/right third seeks ±10s, and holding down plays at 2x
-     until you let go. */
+     Double-tap the left/right third seeks ±10s, hold-for-2x plays at 2x,
+     and >12px swipes control horizontal scrub / right-side volume / left-side brightness dim. */
+  const playerCoords = useCallback((pt, rect) => {
+    if (!rect) return { x: 0, y: 0, w: 1, h: 1 };
+    if (rotatedRef.current) {
+      return {
+        x: (pt?.clientY ?? 0) - rect.top,
+        y: rect.right - (pt?.clientX ?? 0),
+        w: rect.height || 1,
+        h: rect.width || 1,
+      };
+    }
+    return {
+      x: (pt?.clientX ?? 0) - rect.left,
+      y: (pt?.clientY ?? 0) - rect.top,
+      w: rect.width || 1,
+      h: rect.height || 1,
+    };
+  }, []);
+
+  const flashSwipeHud = useCallback((kind, text, persist = false) => {
+    clearTimeout(swipeHudTimerRef.current);
+    setSwipeHud({ kind, text });
+    if (!persist) {
+      swipeHudTimerRef.current = setTimeout(() => setSwipeHud(null), 700);
+    }
+  }, []);
+
   const onVideoTouchStart = useCallback((e) => {
     heldRef.current = false;
+    swipeRef.current = null;
+    if (locked || showSettings || showMoreLike || (e.touches && e.touches.length !== 1)) {
+      clearTimeout(holdTimer.current);
+      return;
+    }
+    const touch = e.touches?.[0];
+    const rect = containerRef.current?.getBoundingClientRect();
+    const { x, y, w, h } = playerCoords(touch, rect);
     const v = videoRef.current;
     clearTimeout(holdTimer.current);
     holdTimer.current = setTimeout(() => {
-      if (!v || v.paused) return;
+      if (!v || v.paused || swipeRef.current?.dir) return;
       heldRef.current = true;
       prevRateRef.current = v.playbackRate;
       v.playbackRate = 2;
       setSpeedBoost(true);
     }, 550);
-    tapRef.current.x = rotatedRef.current ? e.touches[0].clientY : e.touches[0].clientX;
-  }, []);
+    tapRef.current.x = x;
+    swipeRef.current = {
+      startX: x,
+      startY: y,
+      startTime: v?.currentTime || 0,
+      startVol: isMuted ? 0 : volume,
+      startDim: brightnessDim,
+      side: x < w / 2 ? "left" : "right",
+      dir: null,
+      scrubTarget: null,
+      w,
+      h,
+    };
+  }, [locked, showSettings, showMoreLike, playerCoords, isMuted, volume, brightnessDim]);
 
   const endHold = useCallback(() => {
     clearTimeout(holdTimer.current);
@@ -1052,8 +1111,63 @@ const VideoPlayer = ({
     return true;                     // swallow the tap that ended the hold
   }, [playbackRate]);
 
+  const onVideoTouchMove = useCallback((e) => {
+    const sw = swipeRef.current;
+    if (!sw || locked || showSettings || showMoreLike || (e.touches && e.touches.length !== 1)) return;
+    if (heldRef.current) return;
+    const touch = e.touches?.[0];
+    const rect = containerRef.current?.getBoundingClientRect();
+    const { x, y } = playerCoords(touch, rect);
+    const dx = x - sw.startX;
+    const dy = y - sw.startY;
+    if (!sw.dir) {
+      if (Math.hypot(dx, dy) < 12) return;
+      sw.dir = Math.abs(dx) > Math.abs(dy) ? "horiz" : "vert";
+      clearTimeout(holdTimer.current);
+    }
+    if (sw.dir === "horiz") {
+      if (!(duration > 0)) return;
+      const span = Math.min(180, Math.max(60, duration * 0.25));
+      const delta = (dx / Math.max(180, sw.w)) * span;
+      const target = Math.max(0, Math.min(duration - 0.5, sw.startTime + delta));
+      sw.scrubTarget = target;
+      const actualDelta = Math.round(target - sw.startTime);
+      const sign = actualDelta >= 0 ? "+" : "-";
+      flashSwipeHud("scrub", `${sign}${formatTime(Math.abs(actualDelta))} → ${formatTime(target)}`, true);
+    } else if (sw.dir === "vert") {
+      const deltaPct = -dy / Math.max(150, sw.h * 0.65);
+      if (sw.side === "right") {
+        const nextVol = Math.max(0, Math.min(1, +(sw.startVol + deltaPct).toFixed(2)));
+        setVolume(nextVol);
+        setIsMuted(nextVol === 0);
+        if (videoRef.current) {
+          videoRef.current.volume = nextVol;
+          videoRef.current.muted = nextVol === 0;
+        }
+        savePlayerPrefs({ volume: nextVol, isMuted: nextVol === 0 });
+        flashSwipeHud("vol", `Volume ${Math.round(nextVol * 100)}%`, true);
+      } else {
+        const nextDim = Math.max(0, Math.min(0.75, sw.startDim - deltaPct * 0.75));
+        setBrightnessDim(nextDim);
+        flashSwipeHud("bright", `Brightness ${Math.round((1 - nextDim / 0.75) * 100)}%`, true);
+      }
+    }
+  }, [locked, showSettings, showMoreLike, playerCoords, duration, flashSwipeHud]);
+
   const onVideoTouchEnd = useCallback((e) => {
+    const sw = swipeRef.current;
+    swipeRef.current = null;
+    if (sw?.dir) {
+      endHold();
+      if (sw.dir === "horiz" && sw.scrubTarget != null) {
+        jumpToTime(sw.scrubTarget, { autoResume: false });
+      }
+      clearTimeout(swipeHudTimerRef.current);
+      swipeHudTimerRef.current = setTimeout(() => setSwipeHud(null), 700);
+      return;
+    }
     if (endHold()) return;
+    if (locked) return;
     if (showSettings) { setShowSettings(null); return; }
 
     const touch = e.changedTouches?.[0];
@@ -1089,7 +1203,7 @@ const VideoPlayer = ({
       else if (videoRef.current?.paused) { togglePlay(); bumpControls(true); }
       else { togglePlay(); bumpControls(true); }            // tap 2 → play/pause
     }, 300);
-  }, [alongPlayer, endHold, showSettings, nudgeSeek, bumpControls]);
+  }, [locked, alongPlayer, endHold, showSettings, nudgeSeek, bumpControls, jumpToTime]);
 
   useEffect(() => {
     window.addEventListener("keydown", handleKeyDown);
@@ -1999,6 +2113,7 @@ const VideoPlayer = ({
           : { inset: 0, width: "100vw", height: "100dvh" }) : {}),
       }}
       onMouseMove={() => {
+        if (locked) return;
         if (showSettings || showVolumeSlider) { bumpControls(true); clearTimeout(hideTimer.current); return; }
         bumpControls(true);
       }}
@@ -2006,14 +2121,15 @@ const VideoPlayer = ({
       {/* cursor-none while the HUD is hidden — otherwise the pointer sits on top
           of a fullscreen movie forever */}
       <style>{subtitleCss("video.anchorhd-video", subStyle)}</style>
-      <video ref={videoRef} webkit-playsinline="true" preload="auto" className={`anchorhd-video w-full h-full object-contain bg-black ${showControls ? "cursor-pointer" : "cursor-none"}`} playsInline autoPlay
+      <video ref={videoRef} webkit-playsinline="true" preload="auto" className={`anchorhd-video w-full h-full object-contain bg-black ${showControls && !locked ? "cursor-pointer" : "cursor-none"}`} playsInline autoPlay
         onTouchStart={(e) => { lastTouchRef.current = Date.now(); onVideoTouchStart(e); }}
+        onTouchMove={onVideoTouchMove}
         onTouchEnd={(e) => { lastTouchRef.current = Date.now(); onVideoTouchEnd(e); }}
-        onTouchCancel={endHold}
+        onTouchCancel={() => { swipeRef.current = null; setSwipeHud(null); endHold(); }}
         onClick={() => {
           // Touch devices emit a click after touchend — the gesture handler
           // already dealt with it.
-          if (Date.now() - lastTouchRef.current < 700) return;
+          if (locked || Date.now() - lastTouchRef.current < 700) return;
           togglePlay();
           bumpControls(true);
         }}
@@ -2108,9 +2224,60 @@ const VideoPlayer = ({
         <Sparkles className="w-7 h-7 sm:w-9 sm:h-9 text-white/90 shrink-0" strokeWidth={1.25} />
       </div>
 
+      {/* A3: Web brightness dimming overlay + Swipe HUD */}
+      {brightnessDim > 0 && (
+        <div aria-hidden="true" className="absolute inset-0 bg-black pointer-events-none z-[15]" style={{ opacity: brightnessDim }} />
+      )}
+      {swipeHud && (
+        <div className="absolute inset-0 flex items-center justify-center z-[85] pointer-events-none">
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-black/80 backdrop-blur-md border border-white/20 text-white text-sm font-bold shadow-2xl">
+            {swipeHud.kind === "vol" && <Volume2 className="w-4 h-4 text-blue-400" />}
+            {swipeHud.kind === "bright" && <Sun className="w-4 h-4 text-amber-300" />}
+            <span>{swipeHud.text}</span>
+          </div>
+        </div>
+      )}
+
+      {/* A3b: Lock mode — blocks touches/HUD cleanly and requires 600ms hold to unlock */}
+      {locked && (
+        <div
+          className="absolute inset-0 z-[110] flex flex-col items-center justify-end pb-10 sm:pb-14 touch-land:pb-5"
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            aria-label="Hold to unlock controls"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              clearTimeout(unlockTimerRef.current);
+              setUnlocking(true);
+              unlockTimerRef.current = setTimeout(() => {
+                setLocked(false);
+                setUnlocking(false);
+                bumpControls(true);
+              }, 600);
+            }}
+            onPointerUp={() => { clearTimeout(unlockTimerRef.current); setUnlocking(false); }}
+            onPointerCancel={() => { clearTimeout(unlockTimerRef.current); setUnlocking(false); }}
+            onPointerLeave={() => { clearTimeout(unlockTimerRef.current); setUnlocking(false); }}
+            className={`min-h-11 min-w-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-xs sm:text-sm font-bold shadow-2xl transition-all select-none ${
+              unlocking
+                ? "bg-blue-600/90 border-blue-400 text-white scale-105"
+                : "bg-black/75 border-white/25 text-white/90 hover:bg-black/90"
+            }`}
+          >
+            <Unlock className="w-4 h-4" />
+            <span>{unlocking ? "Unlocking…" : "Hold to unlock"}</span>
+          </button>
+        </div>
+      )}
+
       {/* --- INTEGRATED DATABASE PAUSED OVERLAY --- */}
       <PausedOverlay
-        isVisible={!isPlaying && !isBuffering}
+        isVisible={!isPlaying && !isBuffering && !locked}
         title={title}
         genres={genres}
         quality={quality}
@@ -2565,7 +2732,7 @@ const VideoPlayer = ({
 
       {/* --- HUD: TOP --- */}
       <div
-        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute top-0 inset-x-0 py-3 sm:py-5 md:py-8 touch-land:py-1.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}
+        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute top-0 inset-x-0 py-3 sm:py-5 md:py-8 touch-land:py-1.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails && !locked ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}
         style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
       >
         <div className="flex items-center gap-2 sm:gap-4 md:gap-5 flex-1 min-w-0">
@@ -2630,7 +2797,7 @@ const VideoPlayer = ({
       </div>
 
       {/* Center Play Indicator */}
-      <div className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-all duration-500 z-30 ${!isPlaying && !isBuffering && !pausedDetails ? 'opacity-100 scale-100' : 'opacity-0 scale-125'}`}>
+      <div className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-all duration-500 z-30 ${!isPlaying && !isBuffering && !pausedDetails && !locked ? 'opacity-100 scale-100' : 'opacity-0 scale-125'}`}>
          <div className="p-8 rounded-full border border-white/10 bg-black/30 backdrop-blur-md shadow-2xl">
             {isPlaying ? <Pause size={40} fill="white" className="text-white" /> : <Play size={40} fill="white" className="text-white ml-1" />}
          </div>
@@ -2643,7 +2810,7 @@ const VideoPlayer = ({
 
       {/* Skip Intro / Skip Recap — bottom-right, there whether or not the
           controls are, above them when they are. */}
-      {skipSpan && !showEndCard && (
+      {skipSpan && !showEndCard && !locked && (
         <button onClick={(e) => { e.stopPropagation(); skipTo(skipSpan.end); }}
           className={`absolute right-4 sm:right-8 z-[65] px-4 sm:px-6 py-2 sm:py-2.5 rounded-md bg-white/95 hover:bg-white text-black text-sm sm:text-base font-bold shadow-2xl transition-all duration-300 active:scale-95 animate-in fade-in slide-in-from-right-4
             ${showControls ? "bottom-28 sm:bottom-36" : "bottom-8 sm:bottom-12"}`}>
@@ -2743,7 +2910,7 @@ const VideoPlayer = ({
 
       {/* --- HUD: BOTTOM (CLEAN HUD) --- */}
       <div
-        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/85 via-black/50 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
+        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/85 via-black/50 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails && !locked ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
         style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
       >
         <PlayerProgressBar
@@ -2842,7 +3009,11 @@ const VideoPlayer = ({
             ) : null}
           </div>
 
-          <div className="flex items-center justify-end gap-1.5 sm:gap-3 min-w-0">
+          <div className="flex items-center justify-end gap-1 sm:gap-2.5 min-w-0">
+            <button onClick={() => { setLocked(true); setShowSettings(null); bumpControls(false); }} aria-label="Lock controls"
+              className="min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all text-white/85 hover:text-white active:scale-90">
+              <Lock className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+            </button>
             <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('speed'); }} aria-label="Playback speed"
               className={`min-h-11 min-w-11 inline-flex items-center justify-center px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>
               {playbackRate === 1 ? '1x' : `${playbackRate}x`}
