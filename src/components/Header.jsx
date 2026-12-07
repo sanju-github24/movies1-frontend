@@ -15,6 +15,7 @@ import { seasonNo } from "../utils/titleEpisodes";
 import { teamCrest } from "../utils/teamCrest";
 import { POSTER_GRID } from "../utils/posterGrid";
 import ScrollRow from "./ScrollRow";
+import ContinueWatchingRow from "./ContinueWatchingRow";
 import TrendingNumbersRow from "./TrendingNumbersRow";
 import { fetchTrending } from "../utils/trending";
 import { enrichMovies, buildShelves, mxRowName } from "../utils/homeShelves";
@@ -2093,6 +2094,7 @@ const Header = () => {
           page, so they start immediately under the hero; language is still
           browsable from the rail, and inviting moved to the footer. */}
       <section className="w-full max-w-[1800px] mt-6 mb-10 sm:mb-12">
+        <ContinueWatchingRow movies={movies} />
 
         {/* ── ROWS ── */}
         {/* Hotstar-style headings: one plain bold line, and "View all" on the
