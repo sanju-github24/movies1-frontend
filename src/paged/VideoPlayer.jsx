@@ -236,6 +236,12 @@ const VideoPlayer = ({
   const [pausedDetails, setPausedDetails] = useState(false);
   isPlayingRef.current = isPlaying;
   const [isBuffering, setIsBuffering] = useState(true);
+  const [showBuffering, setShowBuffering] = useState(false);
+  useEffect(() => {
+    if (!isBuffering) { setShowBuffering(false); return undefined; }
+    const t = setTimeout(() => setShowBuffering(true), 400);
+    return () => clearTimeout(t);
+  }, [isBuffering]);
   const [currentTime, setCurrentTime] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -1593,8 +1599,8 @@ const VideoPlayer = ({
         onShowChange={setPausedDetails}
       />
 
-      {isBuffering && (
-        <div className="absolute inset-0 flex items-center justify-center z-40 bg-black/40 backdrop-blur-sm">
+      {showBuffering && (
+        <div className={`absolute inset-0 flex items-center justify-center z-40 pointer-events-none ${(videoRef.current?.readyState || 0) >= 2 ? "" : "bg-black/40 backdrop-blur-sm"}`}>
           <Loader2 className="w-12 h-12 sm:w-14 sm:h-14 text-blue-500 animate-spin" />
         </div>
       )}
