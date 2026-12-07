@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import React, { memo, useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Hls from "hls.js";
 import PausedOverlay from "../components/PausedOverlay";
 import OnlineSubtitles from "../components/OnlineSubtitles";
@@ -162,6 +162,123 @@ const pickAudio = (h, t) => {
   if (i >= 0) h.audioTrack = i;
 };
 
+/* Extracted into a memoized component so hover-scrub moves don't re-render the
+   entire player, and unrelated HUD/state updates don't re-render the timeline. */
+const PlayerProgressBar = memo(function PlayerProgressBar({
+  src,
+  currentTime,
+  duration,
+  bufferedEnd,
+  segmentMarkers,
+  backdrop,
+  poster,
+  previewRef,
+  previewHasFrame,
+  onPreviewReady,
+  ensurePreview,
+  previewSeekTimer,
+  alongPlayer,
+  onBumpControls,
+  onSeekTo,
+}) {
+  const progressBarRef = useRef(null);
+  const scrubbingRef = useRef(false);
+  const [hoverTime, setHoverTime] = useState(null);
+  const [hoverPct, setHoverPct] = useState(0);
+
+  useEffect(() => {
+    setHoverTime(null);
+  }, [src]);
+
+  const hoverSegment = useMemo(() => {
+    if (hoverTime == null || !segmentMarkers.length || !(duration > 0)) return null;
+    const pad = Math.max(1, duration * 0.005);
+    return segmentMarkers.find((m) => hoverTime >= m.start - pad && hoverTime <= m.end + pad) || null;
+  }, [hoverTime, segmentMarkers, duration]);
+
+  const pctFromEvent = (pt) => {
+    const rect = progressBarRef.current?.getBoundingClientRect();
+    if (!rect) return 0;
+    const { pos, len } = alongPlayer(pt, rect);
+    return len ? Math.min(1, Math.max(0, pos / len)) : 0;
+  };
+
+  const showScrubAt = (pt) => {
+    if (!duration) return;
+    const pct = pctFromEvent(pt);
+    const t = pct * duration;
+    setHoverPct(pct * 100);
+    setHoverTime(t);
+    ensurePreview();
+    if (previewSeekTimer.current) clearTimeout(previewSeekTimer.current);
+    previewSeekTimer.current = setTimeout(() => {
+      const pv = previewRef.current;
+      if (pv) { try { pv.currentTime = Math.max(0, Math.min(t, (pv.duration || duration) - 0.2)); } catch { /* ignore */ } }
+    }, 140);
+  };
+
+  const pct = duration ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const bufPct = duration ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0;
+
+  return (
+    <div className="relative mb-2 sm:mb-4 touch-land:mb-1">
+      {/* Scrub thumbnail preview (like Netflix/Hotstar) */}
+      <div className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-10 transition-opacity duration-100" style={{ left: `${hoverPct}%`, opacity: hoverTime != null ? 1 : 0 }}>
+        <div className="relative w-28 sm:w-40 aspect-video rounded-lg overflow-hidden border border-white/25 bg-black shadow-2xl">
+          {(backdrop || poster) && <img src={backdrop || poster} alt="" className="absolute inset-0 w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
+          <video ref={previewRef} muted playsInline className="absolute inset-0 w-full h-full object-cover transition-opacity duration-150" style={{ opacity: previewHasFrame ? 1 : 0 }}
+            onSeeked={onPreviewReady} onLoadedData={onPreviewReady} />
+        </div>
+        <div className="text-center text-[11px] font-black text-white mt-1 drop-shadow whitespace-nowrap">
+          {formatTime(hoverTime || 0)}
+          {hoverSegment && <span className="ml-1.5 text-amber-300 font-bold">· {hoverSegment.label}</span>}
+        </div>
+      </div>
+      <div className="flex justify-between text-[10px] font-semibold mb-1.5 px-1 text-white/70">
+        <span>{formatTime(currentTime)}</span>
+        <span>{formatTime(duration)}</span>
+      </div>
+      <div ref={progressBarRef} className="relative py-3.5 sm:py-2.5 touch-land:py-3 cursor-pointer group/progress"
+        style={{ touchAction: "none" }}
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse" && e.button !== 0) return;
+          scrubbingRef.current = true;
+          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+          onBumpControls(true);
+          showScrubAt(e);
+        }}
+        onPointerMove={(e) => {
+          if (scrubbingRef.current) onBumpControls(true);
+          if (scrubbingRef.current || e.pointerType === "mouse") showScrubAt(e);
+        }}
+        onPointerUp={(e) => {
+          if (!scrubbingRef.current) return;
+          scrubbingRef.current = false;
+          if (duration) onSeekTo(pctFromEvent(e) * duration);
+          if (e.pointerType !== "mouse") setHoverTime(null);
+        }}
+        onPointerCancel={() => { scrubbingRef.current = false; setHoverTime(null); }}
+        onMouseLeave={() => { if (!scrubbingRef.current) setHoverTime(null); }}>
+        <div className="relative h-[4px] group-hover/progress:h-[6px] w-full bg-white/25 rounded-full transition-all">
+          <div className="absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] duration-200" style={{ width: `${bufPct}%` }} />
+          {segmentMarkers.map((seg) => (
+            <div
+              key={seg.kind}
+              aria-hidden="true"
+              className="absolute inset-y-0 bg-amber-300/75 rounded-sm pointer-events-none z-[1]"
+              style={{ left: `${seg.leftPct}%`, width: `${seg.widthPct}%` }}
+            />
+          ))}
+          <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff] z-[2]" style={{ width: `${pct}%` }} />
+          {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70 z-[3]" style={{ left: `${hoverPct}%` }} />}
+          <div className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform z-[4]"
+            style={{ left: `${pct}%` }} />
+        </div>
+      </div>
+    </div>
+  );
+});
+
 const VideoPlayer = ({ 
   src, 
   title, 
@@ -205,7 +322,6 @@ const VideoPlayer = ({
   const langBarTimer = useRef(null);
   const previewRef = useRef(null);         // hidden <video> for scrub-thumbnail preview
   const previewHlsRef = useRef(null);
-  const progressBarRef = useRef(null);
   const previewSeekTimer = useRef(null);
   const startTimeRef = useRef(startTime);
   startTimeRef.current = startTime;   // read by the loader effect without re-running it
@@ -267,9 +383,9 @@ const VideoPlayer = ({
   const rotatedRef = useRef(false);
   rotatedRef.current = rotated;
   // Where a touch is along the player's own width, rotated or not.
-  const alongPlayer = (pt, rect) => (rotatedRef.current
+  const alongPlayer = useCallback((pt, rect) => (rotatedRef.current
     ? { pos: (pt?.clientY ?? 0) - rect.top, len: rect.height }
-    : { pos: (pt?.clientX ?? 0) - rect.left, len: rect.width });
+    : { pos: (pt?.clientX ?? 0) - rect.left, len: rect.width }), []);
   const [volume, setVolume] = useState(() => {
     const v = Number(loadPlayerPrefs().volume);
     return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 1;
@@ -311,9 +427,8 @@ const VideoPlayer = ({
     const r = Number(loadPlayerPrefs().playbackRate);
     return [0.5, 0.75, 1, 1.25, 1.5, 2].includes(r) ? r : 1;
   });
-  const [hoverTime, setHoverTime] = useState(null);   // scrub preview time (null = hidden)
-  const [hoverPct, setHoverPct] = useState(0);
   const [previewHasFrame, setPreviewHasFrame] = useState(false);  // hide black until a frame decodes
+  const handlePreviewReady = useCallback(() => setPreviewHasFrame(true), []);
   const [showLangBar, setShowLangBar] = useState(false);   // Hotstar-style audio-language chooser on load
   const [langIntro, setLangIntro] = useState(false);       // intro phase: only the bar shows, controls stay hidden
   const [showRating, setShowRating] = useState(false);     // Hotstar-style rating/advisory card on start
@@ -554,11 +669,6 @@ const VideoPlayer = ({
     }
     return list;
   }, [segments, duration]);
-  const hoverSegment = useMemo(() => {
-    if (hoverTime == null || !segmentMarkers.length || !(duration > 0)) return null;
-    const pad = Math.max(1, duration * 0.005);
-    return segmentMarkers.find((m) => hoverTime >= m.start - pad && hoverTime <= m.end + pad) || null;
-  }, [hoverTime, segmentMarkers, duration]);
 
   // When the end card comes up: at the credits, if they are timed and fall inside this file.
   const creditsAt = segments?.credits && duration && segments.credits.start < duration - 5 && segments.credits.start > duration * 0.5
@@ -798,7 +908,7 @@ const VideoPlayer = ({
       else if (videoRef.current?.paused) { togglePlay(); bumpControls(true); }
       else { togglePlay(); bumpControls(true); }            // tap 2 → play/pause
     }, 300);
-  }, [endHold, showSettings, nudgeSeek, bumpControls]);
+  }, [alongPlayer, endHold, showSettings, nudgeSeek, bumpControls]);
 
   useEffect(() => {
     window.addEventListener("keydown", handleKeyDown);
@@ -860,7 +970,6 @@ const VideoPlayer = ({
     // tear down the old scrub-preview so it re-inits against the new source
     if (previewHlsRef.current) { try { previewHlsRef.current.destroy(); } catch {} previewHlsRef.current = null; }
     if (previewRef.current) { try { previewRef.current.removeAttribute("src"); delete previewRef.current.dataset.ready; } catch {} }
-    setHoverTime(null);
     setPreviewHasFrame(false);
 
     if (isHlsUrl(src) && Hls.isSupported()) {
@@ -1522,36 +1631,11 @@ const VideoPlayer = ({
     pv.dataset.ready = "1";
   }, [src]);
 
-  // pt: a mouse event or a touch — anything with clientX/clientY.
-  const pctFromEvent = (pt) => {
-    const rect = progressBarRef.current?.getBoundingClientRect();
-    if (!rect) return 0;
-    const { pos, len } = alongPlayer(pt, rect);
-    return len ? Math.min(1, Math.max(0, pos / len)) : 0;
-  };
-  const showScrubAt = (pt) => {
-    if (!duration) return;
-    const pct = pctFromEvent(pt);
-    const t = pct * duration;
-    setHoverPct(pct * 100);      // time label + box follow the cursor instantly
-    setHoverTime(t);
-    ensurePreview();
-    // Debounce the actual seek so we only load the segment the pointer settles on,
-    // instead of thrashing through every position as it drags.
-    if (previewSeekTimer.current) clearTimeout(previewSeekTimer.current);
-    previewSeekTimer.current = setTimeout(() => {
-      const pv = previewRef.current;
-      if (pv) { try { pv.currentTime = Math.max(0, Math.min(t, (pv.duration || duration) - 0.2)); } catch {} }
-    }, 140);
-  };
-  const barTouchRef = useRef(0);   // when the progress bar was last touched
-  const scrubbingRef = useRef(false);   // a finger (or button) is down on the progress bar
-  // Seek to that point and carry on playing from there.
-  const seekTo = (pt) => {
-    const v = videoRef.current;
-    if (!duration || !v) return;
-    jumpToTime(pctFromEvent(pt) * duration, { autoResume: true });
-  };
+  // Seek from the memoized progress bar and carry on playing from there.
+  const handleSeekTo = useCallback((secs) => {
+    if (!duration || !videoRef.current) return;
+    jumpToTime(secs, { autoResume: true });
+  }, [duration, jumpToTime]);
 
   /* ── Where the subtitles sit ─────────────────────────────────────────────
      The browser puts cues at the very bottom of the VIDEO ELEMENT, which is
@@ -2341,74 +2425,23 @@ const VideoPlayer = ({
         className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/85 via-black/50 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
         style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
       >
-        <div className="relative mb-2 sm:mb-4 touch-land:mb-1">
-            {/* Scrub thumbnail preview (like Netflix/Hotstar) */}
-            <div className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-10 transition-opacity duration-100" style={{ left: `${hoverPct}%`, opacity: hoverTime != null ? 1 : 0 }}>
-                <div className="relative w-28 sm:w-40 aspect-video rounded-lg overflow-hidden border border-white/25 bg-black shadow-2xl">
-                    {/* poster/backdrop fallback so the box is never black while the frame loads */}
-                    {(backdrop || poster) && <img src={backdrop || poster} alt="" className="absolute inset-0 w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
-                    <video ref={previewRef} muted playsInline className="absolute inset-0 w-full h-full object-cover transition-opacity duration-150" style={{ opacity: previewHasFrame ? 1 : 0 }}
-                        onSeeked={() => setPreviewHasFrame(true)} onLoadedData={() => setPreviewHasFrame(true)} />
-                </div>
-                <div className="text-center text-[11px] font-black text-white mt-1 drop-shadow whitespace-nowrap">
-                  {formatTime(hoverTime || 0)}
-                  {hoverSegment && <span className="ml-1.5 text-amber-300 font-bold">· {hoverSegment.label}</span>}
-                </div>
-            </div>
-            <div className="flex justify-between text-[10px] font-semibold mb-1.5 px-1 text-white/70">
-                <span>{formatTime(currentTime)}</span>
-                <span>{formatTime(duration)}</span>
-            </div>
-            {/* thin progress bar with a taller invisible hit area for easy hover/drag */}
-            {/* The bar takes the gesture for itself. On a phone a finger sliding
-                along it was being claimed by the browser — as a page scroll, or a
-                back-swipe — which cancels the touch: no "lifted" event came, and
-                no seek happened. touch-action:none keeps it ours, and the
-                pointer is captured so the release reaches the bar even off its
-                edge. Finger, pen and mouse alike: press, slide, let go — it
-                seeks where it was let go, the preview following the finger, the
-                controls held up meanwhile. A taller hit area on a phone. */}
-            <div ref={progressBarRef} className="relative py-3.5 sm:py-2.5 touch-land:py-3 cursor-pointer group/progress"
-                style={{ touchAction: "none" }}
-                onPointerDown={(e) => {
-                  if (e.pointerType === "mouse" && e.button !== 0) return;
-                  scrubbingRef.current = true;
-                  try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
-                  bumpControls(true);
-                  showScrubAt(e);
-                }}
-                onPointerMove={(e) => {
-                  if (scrubbingRef.current) bumpControls(true);
-                  if (scrubbingRef.current || e.pointerType === "mouse") showScrubAt(e);
-                }}
-                onPointerUp={(e) => {
-                  if (!scrubbingRef.current) return;
-                  scrubbingRef.current = false;
-                  barTouchRef.current = Date.now();
-                  seekTo(e);
-                  if (e.pointerType !== "mouse") setHoverTime(null);
-                }}
-                onPointerCancel={() => { scrubbingRef.current = false; setHoverTime(null); }}
-                onMouseLeave={() => { if (!scrubbingRef.current) setHoverTime(null); }}>
-              {/* As JioHotstar draws it: a thin grey track, blue up to the playhead,
-                  a white knob on it — shown always, not only on hover. */}
-              <div className="relative h-[4px] group-hover/progress:h-[6px] w-full bg-white/25 rounded-full transition-all">
-                <div className="absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] duration-200" style={{ width: `${duration ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0}%` }} />
-                {segmentMarkers.map((seg) => (
-                  <div
-                    key={seg.kind}
-                    aria-hidden="true"
-                    className="absolute inset-y-0 bg-amber-300/75 rounded-sm pointer-events-none z-[1]"
-                    style={{ left: `${seg.leftPct}%`, width: `${seg.widthPct}%` }}
-                  />
-                ))}
-                <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff] z-[2]" style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
-                {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70 z-[3]" style={{ left: `${hoverPct}%` }} />}
-                <div className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform z-[4]"
-                  style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
-              </div>
-            </div>
-        </div>
+        <PlayerProgressBar
+          src={src}
+          currentTime={currentTime}
+          duration={duration}
+          bufferedEnd={bufferedEnd}
+          segmentMarkers={segmentMarkers}
+          backdrop={backdrop}
+          poster={poster}
+          previewRef={previewRef}
+          previewHasFrame={previewHasFrame}
+          onPreviewReady={handlePreviewReady}
+          ensurePreview={ensurePreview}
+          previewSeekTimer={previewSeekTimer}
+          alongPlayer={alongPlayer}
+          onBumpControls={bumpControls}
+          onSeekTo={handleSeekTo}
+        />
 
         {/* Three columns — playback, then Episodes (or More Like This) in the
             middle as Hotstar has it, then settings — so the middle one can
