@@ -10,7 +10,7 @@ import {
   Volume1, Loader2, Check, Music, Layers, Activity, Languages,
   Timer, Captions, X as CloseIcon, UploadCloud, ListVideo, ChevronRight,
   Clock, Layers3, Sparkles, MonitorPlay, MessageSquare, ChevronUp, Plus,
-  Lock, Unlock, Sun, Ratio
+  Lock, Unlock, Sun, Ratio, PictureInPicture2, Cast
 } from "lucide-react";
 // The main controls in JioHotstar's style (our own drawings, same names and props).
 import {
@@ -486,6 +486,103 @@ const VideoPlayer = ({
     setAspectMode(mode);
     savePlayerPrefs({ aspectMode: mode });
   }, []);
+  const [canPiP, setCanPiP] = useState(false);
+  const [isPiP, setIsPiP] = useState(false);
+  const [castMode, setCastMode] = useState(null);
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    let cancelled = false;
+    let watchId = null;
+    const syncCapabilities = () => {
+      if (cancelled) return;
+      let pipOk = false;
+      try {
+        pipOk = Boolean(
+          (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function")
+          || (typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture")),
+        );
+      } catch { /* ignore PiP check error */ }
+      setCanPiP(pipOk);
+    };
+    syncCapabilities();
+    try {
+      if (typeof v.webkitShowPlaybackTargetPicker === "function") {
+        setCastMode("airplay");
+      } else if (v.remote && typeof v.remote.prompt === "function") {
+        if (typeof v.remote.watchAvailability === "function") {
+          v.remote.watchAvailability((avail) => {
+            if (!cancelled) setCastMode(avail ? "remote" : null);
+          }).then((id) => {
+            watchId = id;
+          }).catch(() => {
+            if (!cancelled) setCastMode("remote");
+          });
+        } else {
+          setCastMode("remote");
+        }
+      }
+    } catch { /* ignore remote playback error */ }
+
+    const onEnterPiP = () => { setIsPiP(true); setShowSettings(null); };
+    const onLeavePiP = () => { setIsPiP(false); bumpControls(true); };
+    const onWebkitMode = () => {
+      try {
+        const pip = v.webkitPresentationMode === "picture-in-picture";
+        setIsPiP(pip);
+        if (pip) setShowSettings(null);
+        else bumpControls(true);
+      } catch { /* ignore webkit presentation error */ }
+    };
+    const onAirplayAvail = (e) => {
+      if (!cancelled && e?.availability) {
+        setCastMode(e.availability === "available" ? "airplay" : null);
+      }
+    };
+    v.addEventListener("loadedmetadata", syncCapabilities);
+    v.addEventListener("enterpictureinpicture", onEnterPiP);
+    v.addEventListener("leavepictureinpicture", onLeavePiP);
+    v.addEventListener("webkitpresentationmodechanged", onWebkitMode);
+    v.addEventListener("webkitplaybacktargetavailabilitychanged", onAirplayAvail);
+    return () => {
+      cancelled = true;
+      v.removeEventListener("loadedmetadata", syncCapabilities);
+      v.removeEventListener("enterpictureinpicture", onEnterPiP);
+      v.removeEventListener("leavepictureinpicture", onLeavePiP);
+      v.removeEventListener("webkitpresentationmodechanged", onWebkitMode);
+      v.removeEventListener("webkitplaybacktargetavailabilitychanged", onAirplayAvail);
+      try {
+        if (watchId != null) v.remote?.cancelWatchAvailability?.(watchId)?.catch?.(() => {});
+      } catch { /* ignore cancel error */ }
+    };
+  }, [bumpControls]);
+
+  const togglePiP = async () => {
+    const v = videoRef.current;
+    if (!v) return;
+    try {
+      if (document.pictureInPictureElement === v) {
+        await document.exitPictureInPicture?.();
+      } else if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function") {
+        await v.requestPictureInPicture();
+      } else if (typeof v.webkitSetPresentationMode === "function") {
+        const next = v.webkitPresentationMode === "picture-in-picture" ? "inline" : "picture-in-picture";
+        v.webkitSetPresentationMode(next);
+      }
+    } catch { /* ignore PiP error */ }
+  };
+
+  const openCastPicker = async () => {
+    const v = videoRef.current;
+    if (!v) return;
+    try {
+      if (typeof v.webkitShowPlaybackTargetPicker === "function") {
+        v.webkitShowPlaybackTargetPicker();
+      } else if (v.remote && typeof v.remote.prompt === "function") {
+        await v.remote.prompt();
+      }
+    } catch { /* ignore cast picker error */ }
+  };
   useEffect(() => () => {
     clearTimeout(unlockTimerRef.current);
     clearTimeout(swipeHudTimerRef.current);
@@ -3081,7 +3178,19 @@ const VideoPlayer = ({
             ) : null}
           </div>
 
-          <div className="flex items-center justify-end gap-1 sm:gap-2.5 min-w-0">
+          <div className="flex items-center justify-end gap-0.5 sm:gap-2 min-w-0">
+            {castMode && (
+              <button onClick={openCastPicker} aria-label={castMode === "airplay" ? "AirPlay" : "Cast to device"}
+                className="min-h-11 min-w-10 sm:min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all text-white/85 hover:text-white active:scale-90">
+                <Cast className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+              </button>
+            )}
+            {canPiP && (
+              <button onClick={togglePiP} aria-label={isPiP ? "Exit Picture in Picture" : "Picture in Picture"}
+                className={`min-h-11 min-w-10 sm:min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all active:scale-90 ${isPiP ? 'text-blue-400' : 'text-white/85 hover:text-white'}`}>
+                <PictureInPicture2 className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+              </button>
+            )}
             <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('picture'); }} aria-label="Picture mode"
               className={`min-h-11 min-w-11 inline-flex items-center justify-center gap-1 px-2 py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-semibold active:scale-90 ${showSettings === 'picture' || aspectMode !== 'fit' ? 'text-blue-400' : 'text-white/85 hover:text-white'}`}>
               <Ratio className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
