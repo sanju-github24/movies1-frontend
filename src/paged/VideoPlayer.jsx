@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Hls from "hls.js";
 import PausedOverlay from "../components/PausedOverlay";
 import OnlineSubtitles from "../components/OnlineSubtitles";
@@ -513,6 +513,32 @@ const VideoPlayer = ({
     return null;
   })();
   const skipTo = (t) => { const v = videoRef.current; if (v) { v.currentTime = t; if (v.paused) v.play().catch(() => {}); } };
+
+  const segmentMarkers = useMemo(() => {
+    if (!segments || !(duration > 0)) return [];
+    const list = [];
+    for (const [kind, label] of [["intro", "Intro"], ["recap", "Recap"], ["credits", "Credits"]]) {
+      const sp = segments[kind];
+      if (!sp || !(sp.start >= 0)) continue;
+      const start = Math.max(0, Math.min(duration, Number(sp.start) || 0));
+      const end = Math.max(start, Math.min(duration, Number(sp.end) || duration));
+      if (end <= start) continue;
+      list.push({
+        kind,
+        label,
+        start,
+        end,
+        leftPct: (start / duration) * 100,
+        widthPct: Math.max(0.6, ((end - start) / duration) * 100),
+      });
+    }
+    return list;
+  }, [segments, duration]);
+  const hoverSegment = useMemo(() => {
+    if (hoverTime == null || !segmentMarkers.length || !(duration > 0)) return null;
+    const pad = Math.max(1, duration * 0.005);
+    return segmentMarkers.find((m) => hoverTime >= m.start - pad && hoverTime <= m.end + pad) || null;
+  }, [hoverTime, segmentMarkers, duration]);
 
   // When the end card comes up: at the credits, if they are timed and fall inside this file.
   const creditsAt = segments?.credits && duration && segments.credits.start < duration - 5 && segments.credits.start > duration * 0.5
@@ -2166,7 +2192,10 @@ const VideoPlayer = ({
                     <video ref={previewRef} muted playsInline className="absolute inset-0 w-full h-full object-cover transition-opacity duration-150" style={{ opacity: previewHasFrame ? 1 : 0 }}
                         onSeeked={() => setPreviewHasFrame(true)} onLoadedData={() => setPreviewHasFrame(true)} />
                 </div>
-                <div className="text-center text-[11px] font-black text-white mt-1 drop-shadow">{formatTime(hoverTime || 0)}</div>
+                <div className="text-center text-[11px] font-black text-white mt-1 drop-shadow whitespace-nowrap">
+                  {formatTime(hoverTime || 0)}
+                  {hoverSegment && <span className="ml-1.5 text-amber-300 font-bold">· {hoverSegment.label}</span>}
+                </div>
             </div>
             <div className="flex justify-between text-[10px] font-semibold mb-1.5 px-1 text-white/70">
                 <span>{formatTime(currentTime)}</span>
@@ -2207,9 +2236,17 @@ const VideoPlayer = ({
                   a white knob on it — shown always, not only on hover. */}
               <div className="relative h-[4px] group-hover/progress:h-[6px] w-full bg-white/25 rounded-full transition-all">
                 <div className="absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] duration-200" style={{ width: `${duration ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0}%` }} />
-                <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff]" style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
-                {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70" style={{ left: `${hoverPct}%` }} />}
-                <div className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform"
+                {segmentMarkers.map((seg) => (
+                  <div
+                    key={seg.kind}
+                    aria-hidden="true"
+                    className="absolute inset-y-0 bg-amber-300/75 rounded-sm pointer-events-none z-[1]"
+                    style={{ left: `${seg.leftPct}%`, width: `${seg.widthPct}%` }}
+                  />
+                ))}
+                <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff] z-[2]" style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
+                {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70 z-[3]" style={{ left: `${hoverPct}%` }} />}
+                <div className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform z-[4]"
                   style={{ left: `${duration ? (currentTime / duration) * 100 : 0}%` }} />
               </div>
             </div>
