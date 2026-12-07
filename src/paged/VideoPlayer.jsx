@@ -436,6 +436,13 @@ const VideoPlayer = ({
     const r = Number(loadPlayerPrefs().playbackRate);
     return [0.5, 0.75, 1, 1.25, 1.5, 2].includes(r) ? r : 1;
   });
+  const [autoSkipIntro, setAutoSkipIntro] = useState(() => Boolean(loadPlayerPrefs().autoSkipIntro));
+  const [autoSkipRecap, setAutoSkipRecap] = useState(() => Boolean(loadPlayerPrefs().autoSkipRecap));
+  const [autoSkipCredits, setAutoSkipCredits] = useState(() => Boolean(loadPlayerPrefs().autoSkipCredits));
+  const [autoPlayNext, setAutoPlayNext] = useState(() => {
+    const v = loadPlayerPrefs().autoPlayNext;
+    return v === undefined ? true : Boolean(v);
+  });
   const [previewHasFrame, setPreviewHasFrame] = useState(false);  // hide black until a frame decodes
   const handlePreviewReady = useCallback(() => setPreviewHasFrame(true), []);
   const [showLangBar, setShowLangBar] = useState(false);   // Hotstar-style audio-language chooser on load
@@ -605,6 +612,16 @@ const VideoPlayer = ({
     return list;
   }, [segments, duration]);
 
+  const handledAutoSkipRef = useRef(new Set());
+  const skipToastTimerRef = useRef(null);
+  const [skipToast, setSkipToast] = useState(null); // { kind, label, start }
+  useEffect(() => {
+    handledAutoSkipRef.current = new Set();
+    setSkipToast(null);
+    clearTimeout(skipToastTimerRef.current);
+  }, [src, currentIndex]);
+  useEffect(() => () => clearTimeout(skipToastTimerRef.current), []);
+
   // When the end card comes up: at the credits, if they are timed and fall inside this file.
   const creditsAt = segments?.credits && duration && segments.credits.start < duration - 5 && segments.credits.start > duration * 0.5
     ? segments.credits.start : (duration ? Math.max(0, duration - 30) : Infinity);
@@ -628,14 +645,14 @@ const VideoPlayer = ({
   const NEXT_COUNT = 10;
   const [endCount, setEndCount] = useState(NEXT_COUNT);
   useEffect(() => {
-    if (!showEndCard) { setEndCount(NEXT_COUNT); return undefined; }
+    if (!showEndCard || !autoPlayNext) { setEndCount(NEXT_COUNT); return undefined; }
     if (!isPlaying) return undefined;   // paused: the count waits too
     const id = setInterval(() => setEndCount((c) => c - 1), 1000);
     return () => clearInterval(id);
-  }, [showEndCard, isPlaying]);
+  }, [showEndCard, autoPlayNext, isPlaying]);
   useEffect(() => {
-    if (showEndCard && endCount <= 0) { setEndCardDismissed(true); playNext(); }
-  }, [showEndCard, endCount]);   // eslint-disable-line react-hooks/exhaustive-deps
+    if (autoPlayNext && showEndCard && endCount <= 0) { setEndCardDismissed(true); playNext(); }
+  }, [autoPlayNext, showEndCard, endCount]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // A1: Prefetch next episode manifest + first 2-3 segments on direct streams near credits/last 2 min
   const destroyNextPrefetch = useCallback(() => {
@@ -772,14 +789,14 @@ const VideoPlayer = ({
       return;
     }
     if (hasNextEpisode) {
-      if (!endCardDismissed) {
+      if (!endCardDismissed && autoPlayNext) {
         onEpisodeClick(nextEpData, currentIndex + 1);
       }
     } else {
       setMovieEnded(true);
       setShowMoreLike(true);
     }
-  }, [sleepTimer, hasNextEpisode, endCardDismissed, nextEpData, currentIndex, onEpisodeClick]);
+  }, [sleepTimer, hasNextEpisode, endCardDismissed, autoPlayNext, nextEpData, currentIndex, onEpisodeClick]);
 
   /* ── Controls visibility ───────────────────────────────────────────────
      One helper for every input (mouse, touch, keyboard): show the HUD and
@@ -847,6 +864,31 @@ const VideoPlayer = ({
     }
     if (autoResume && v.paused) v.play().catch(() => {});
   }, [syncBuffered]);
+
+  // A2: Auto-skip Intro / Recap / Credits once per span with 4s Undo toast
+  useEffect(() => {
+    if (!segments || !(duration > 0)) return;
+    const checks = [
+      ["intro", autoSkipIntro, "Skipped intro"],
+      ["recap", autoSkipRecap, "Skipped recap"],
+      ["credits", autoSkipCredits, "Skipped credits"],
+    ];
+    for (const [kind, enabled, label] of checks) {
+      if (!enabled || handledAutoSkipRef.current.has(kind)) continue;
+      const sp = segments[kind];
+      if (!sp) continue;
+      const start = Math.max(0, Number(sp.start) || 0);
+      const end = Math.min(Number(sp.end) || 0, Math.max(0, duration - 0.5));
+      if (end > start && currentTime >= start && currentTime < end - 0.5) {
+        handledAutoSkipRef.current.add(kind);
+        jumpToTime(end, { autoResume: false });
+        setSkipToast({ kind, label, start });
+        clearTimeout(skipToastTimerRef.current);
+        skipToastTimerRef.current = setTimeout(() => setSkipToast(null), 4000);
+        break;
+      }
+    }
+  }, [segments, duration, currentTime, autoSkipIntro, autoSkipRecap, autoSkipCredits, jumpToTime]);
 
   const seekFlashRef = useRef({ side: null, total: 0, at: 0, timer: null });
   /** Relative seek that stays inside the media and accumulates rapid seeks in the ripple. */
@@ -2417,6 +2459,34 @@ const VideoPlayer = ({
                       </button>
                     );
                   })}
+                  <div className="my-1 border-t border-white/10" />
+                  <div className="px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white/45">
+                    Playback
+                  </div>
+                  {[
+                    { key: "autoSkipIntro", label: "Skip intro automatically", val: autoSkipIntro, set: setAutoSkipIntro },
+                    { key: "autoSkipRecap", label: "Skip recap automatically", val: autoSkipRecap, set: setAutoSkipRecap },
+                    { key: "autoSkipCredits", label: "Skip credits automatically", val: autoSkipCredits, set: setAutoSkipCredits },
+                    { key: "autoPlayNext", label: "Play next episode automatically", val: autoPlayNext, set: setAutoPlayNext },
+                  ].map((row) => (
+                    <button
+                      key={row.key}
+                      type="button"
+                      role="switch"
+                      aria-checked={row.val}
+                      onClick={() => {
+                        const next = !row.val;
+                        row.set(next);
+                        savePlayerPrefs({ [row.key]: next });
+                      }}
+                      className="w-full min-h-11 flex items-center justify-between gap-2 px-4 py-2 text-left text-white/85 hover:text-white hover:bg-white/5 transition-colors"
+                    >
+                      <span className="text-xs font-medium">{row.label}</span>
+                      <span className={`w-8 h-4.5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${row.val ? 'bg-blue-500 justify-end' : 'bg-white/20 justify-start'}`}>
+                        <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
+                      </span>
+                    </button>
+                  ))}
                 </>
               )}
             </div>
@@ -2581,6 +2651,28 @@ const VideoPlayer = ({
         </button>
       )}
 
+      {/* A2: Auto-skip confirmation toast with Undo */}
+      {skipToast && (
+        <div className="absolute top-16 sm:top-24 inset-x-0 z-[75] flex justify-center pointer-events-none px-4">
+          <div className="pointer-events-auto inline-flex items-center gap-3 px-4 py-2 rounded-full bg-black/85 backdrop-blur-md border border-white/20 text-white text-xs sm:text-sm font-semibold shadow-2xl">
+            <span>{skipToast.label}</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                clearTimeout(skipToastTimerRef.current);
+                const backTo = skipToast.start;
+                setSkipToast(null);
+                jumpToTime(backTo, { autoResume: false });
+              }}
+              className="text-blue-400 hover:text-blue-300 font-bold underline underline-offset-2"
+            >
+              Undo
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* The next episode, bottom-right as the credits roll: the same card as
           Next Episode's on hover, with the count to it playing by itself. */}
       {showEndCard && (
@@ -2593,7 +2685,9 @@ const VideoPlayer = ({
               <Play className="absolute left-2 bottom-2 w-5 h-5 text-white drop-shadow" fill="white" />
             </div>
             <div className="min-w-0 py-0.5 pr-6">
-              <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white/60">Next episode in {Math.max(0, endCount)}s</p>
+              <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white/60">
+                {autoPlayNext ? `Next episode in ${Math.max(0, endCount)}s` : "Next episode"}
+              </p>
               <h4 className="text-sm sm:text-base font-semibold text-white line-clamp-1 mt-0.5">{nextEpData.title || `Episode ${epNumber(nextEpData, currentIndex + 1)}`}</h4>
               <p className="text-xs font-medium text-white/80 mt-0.5">{epLine(nextEpData, currentIndex + 1)}</p>
               {nextEpData.description && <p className="hidden sm:block text-xs text-white/55 leading-snug mt-1 line-clamp-2">{nextEpData.description}</p>}
@@ -2601,9 +2695,11 @@ const VideoPlayer = ({
           </button>
           <button onClick={() => setEndCardDismissed(true)} aria-label="Keep watching the credits"
             className="absolute top-2 right-2 p-1.5 rounded-full text-white/60 hover:text-white hover:bg-white/10"><CloseIcon size={16} /></button>
-          <div className="h-1 bg-white/10">
-            <div className="h-full bg-white transition-[width] duration-1000 ease-linear" style={{ width: `${(1 - Math.max(0, endCount) / NEXT_COUNT) * 100}%` }} />
-          </div>
+          {autoPlayNext && (
+            <div className="h-1 bg-white/10">
+              <div className="h-full bg-white transition-[width] duration-1000 ease-linear" style={{ width: `${(1 - Math.max(0, endCount) / NEXT_COUNT) * 100}%` }} />
+            </div>
+          )}
         </div>
       )}
 
