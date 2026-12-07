@@ -7,6 +7,7 @@ import useWatchParty from "../hooks/useWatchParty";
 import usePartyReactions from "../hooks/usePartyReactions";
 import { buildLoginReturnUrl, getPartyAuthSession, REACTION_EMOJIS } from "../utils/partyAuth";
 import ReactionLayer from "../components/party/ReactionLayer";
+import ReadyCheck from "../components/party/ReadyCheck";
 import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
@@ -389,6 +390,13 @@ const VideoPlayer = ({
   const [partyPanelError, setPartyPanelError] = useState("");
   const partyCopiedTimerRef = useRef(null);
   const [showReactions, setShowReactions] = useState(() => loadPlayerPrefs().showReactions !== false);
+  const [readyCheckBeforePlay, setReadyCheckBeforePlay] = useState(() => loadPlayerPrefs().readyCheckBeforePlay !== false);
+  const readyCheckBeforePlayRef = useRef(readyCheckBeforePlay);
+  readyCheckBeforePlayRef.current = readyCheckBeforePlay;
+  const readyCheckRunRef = useRef(false);
+  const [videoReadyForCheck, setVideoReadyForCheck] = useState(false);
+  const [confirmTransferTo, setConfirmTransferTo] = useState(null); // { id, name }
+  const [leavePromptOpen, setLeavePromptOpen] = useState(false);
   const partyReactions = usePartyReactions((emoji) => partyRef.current?.sendReaction?.(emoji));
   useEffect(() => {
     party?.setReactionListener?.(showReactions ? partyReactions.pushReactions : null);
@@ -1130,6 +1138,22 @@ const VideoPlayer = ({
     if (!action || (!applyingPartyRef.current && !allowed)) return;
 
     if (action.type === "play") {
+      // C3: On host's first Play press of a fresh party (< 5s, >= 2 connected members, no check run yet), run Ready Check.
+      const connectedCount = p?.members?.filter((m) => m.connected).length || 0;
+      if (
+        !applyingPartyRef.current &&
+        inParty &&
+        p?.isHost &&
+        readyCheckBeforePlayRef.current &&
+        !readyCheckRunRef.current &&
+        !p?.readyCheck &&
+        (v?.currentTime || 0) < 5 &&
+        connectedCount >= 2
+      ) {
+        readyCheckRunRef.current = true;
+        p.startReadyCheck?.();
+        return;
+      }
       if (v) {
         if (action.position != null && Math.abs((v.currentTime || 0) - action.position) > 0.5) {
           applyLocalSeek(action.position);
@@ -2518,10 +2542,33 @@ const VideoPlayer = ({
     }
   }, [src]);
 
-  // Reset manual pace offset when leaving a room.
+  // Reset manual pace offset & check guards when leaving a room.
   useEffect(() => {
-    if (!partyActive) setLocalLangOffsetSec(0);
+    if (!partyActive) {
+      setLocalLangOffsetSec(0);
+      readyCheckRunRef.current = false;
+      setConfirmTransferTo(null);
+      setLeavePromptOpen(false);
+    }
   }, [partyActive]);
+
+  useEffect(() => {
+    if (party?.readyCheck) readyCheckRunRef.current = true;
+  }, [party?.readyCheck]);
+
+  // Dismiss late-joiner catch-up pill automatically after 6 seconds
+  const joinedAtPosVal = party?.joinedAtInfo?.position;
+  const dismissJoinedAt = party?.dismissJoinedAt;
+  useEffect(() => {
+    if (!(joinedAtPosVal > 30)) return undefined;
+    const t = setTimeout(() => dismissJoinedAt?.(), 6000);
+    return () => clearTimeout(t);
+  }, [joinedAtPosVal, dismissJoinedAt]);
+
+  // Reset videoReadyForCheck cleanly on source change until canplay/loadedmetadata
+  useEffect(() => {
+    setVideoReadyForCheck(false);
+  }, [src, currentIndex]);
 
   // Watch Party: apply authoritative room state transitions (play/pause/seek/rate/episode/startAtServerMs).
   useEffect(() => {
@@ -2821,6 +2868,7 @@ const VideoPlayer = ({
         onProgress={() => syncBuffered(videoRef.current)}
         onCanPlay={() => {
           setIsBuffering(false);
+          setVideoReadyForCheck(true);
           syncBuffered(videoRef.current);
           if (partyActiveRef.current && needsPartySnapRef.current) {
             syncVideoToPartyRef.current?.();
@@ -2859,6 +2907,7 @@ const VideoPlayer = ({
             return;
           }
           setDuration(v.duration);
+          if (v.readyState >= 2) setVideoReadyForCheck(true);
           v.playbackRate = playbackRate;   // keep chosen speed across episodes
           if (partyActiveRef.current && partyRef.current?.state) {
             syncVideoToPartyRef.current?.();
@@ -2908,6 +2957,35 @@ const VideoPlayer = ({
         visible={partyActive && showReactions && !pausedDetails}
         onSpriteEnd={partyReactions.removeSprite}
       />
+
+      {/* Ready check dialog & synced 3-2-1 countdown */}
+      {partyActive && (
+        <ReadyCheck
+          readyCheck={party?.readyCheck}
+          members={party?.members || []}
+          currentUserId={party?.userId || ""}
+          isHost={isPartyHost}
+          offsetMs={party?.offsetMs || 0}
+          startAtServerMs={party?.state?.startAtServerMs}
+          playing={Boolean(party?.state?.playing)}
+          videoReady={videoReadyForCheck}
+          onAnswer={party?.answerReadyCheck}
+          onStartNow={party?.startReadyCheckNow}
+          onCancel={party?.cancelReadyCheck}
+          onUnlockAudio={() => {
+            const v = videoRef.current;
+            if (!v) return;
+            try {
+              v.muted = false;
+              setIsMuted(false);
+              setAutoMutedNotice(false);
+              v.play().then(() => {
+                if (!partyRef.current?.state?.playing) v.pause();
+              }).catch(() => {});
+            } catch { /* ignore unlock attempt */ }
+          }}
+        />
+      )}
 
       {/* --- RATING / ADVISORY CARD (Hotstar-style, on start) --- */}
       {/* Only while the HUD is hidden, so it never overlaps the title or the
@@ -3411,13 +3489,50 @@ const VideoPlayer = ({
                               </span>
                               {m.isHost && <Crown size={12} className="text-amber-400 shrink-0" aria-label="Host" />}
                             </div>
-                            <span className={`text-[10px] font-semibold shrink-0 ${
-                              !m.connected ? "text-white/40" : m.ready ? "text-emerald-400" : "text-amber-300"
-                            }`}>
-                              {!m.connected ? "Reconnecting" : m.ready ? "Ready" : "Buffering"}
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isPartyHost && m.id !== party.memberId && m.connected && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmTransferTo({ id: m.id, name: m.name })}
+                                  className="px-2 py-0.5 rounded bg-white/10 hover:bg-blue-600/80 text-[10px] font-semibold text-white transition-colors"
+                                >
+                                  Make host
+                                </button>
+                              )}
+                              <span className={`text-[10px] font-semibold ${
+                                !m.connected ? "text-white/40" : m.ready ? "text-emerald-400" : "text-amber-300"
+                              }`}>
+                                {!m.connected ? "Reconnecting" : m.ready ? "Ready" : "Buffering"}
+                              </span>
+                            </div>
                           </div>
                         ))}
+                        {isPartyHost && confirmTransferTo && (
+                          <div className="rounded-lg bg-amber-500/15 border border-amber-400/30 p-2.5 space-y-2">
+                            <p className="text-[11px] text-amber-100 leading-snug">
+                              Make <strong>{confirmTransferTo.name}</strong> the host? You will no longer control playback.
+                            </p>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  party.transferHost(confirmTransferTo.id);
+                                  setConfirmTransferTo(null);
+                                }}
+                                className="flex-1 min-h-8 rounded bg-amber-500 text-black text-[11px] font-bold"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmTransferTo(null)}
+                                className="min-h-8 px-2.5 rounded bg-white/10 text-[11px] font-semibold text-white"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {isPartyGuest && (
@@ -3471,26 +3586,93 @@ const VideoPlayer = ({
                       </button>
 
                       {isPartyHost && (
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={party.controlMode === "everyone"}
-                          onClick={() => party.sendAction("setControl", {
-                            controlMode: party.controlMode === "everyone" ? "host" : "everyone",
-                          })}
-                          className="w-full min-h-11 flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-left transition-colors"
-                        >
-                          <span className="text-xs font-medium text-white/90">Let everyone control</span>
-                          <span className={`w-8 h-4.5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${party.controlMode === "everyone" ? 'bg-blue-500 justify-end' : 'bg-white/20 justify-start'}`}>
-                            <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
-                          </span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              readyCheckRunRef.current = true;
+                              party.startReadyCheck();
+                              setShowSettings(null);
+                            }}
+                            className="w-full min-h-11 rounded-lg bg-blue-600/80 hover:bg-blue-500 text-xs font-bold text-white transition-colors"
+                          >
+                            Ready check
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={readyCheckBeforePlay}
+                            onClick={() => {
+                              const next = !readyCheckBeforePlay;
+                              setReadyCheckBeforePlay(next);
+                              savePlayerPrefs({ readyCheckBeforePlay: next });
+                            }}
+                            className="w-full min-h-11 flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-left transition-colors"
+                          >
+                            <span className="text-xs font-medium text-white/90">Ready check before start</span>
+                            <span className={`w-8 h-4.5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${readyCheckBeforePlay ? 'bg-blue-500 justify-end' : 'bg-white/20 justify-start'}`}>
+                              <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={party.controlMode === "everyone"}
+                            onClick={() => party.sendAction("setControl", {
+                              controlMode: party.controlMode === "everyone" ? "host" : "everyone",
+                            })}
+                            className="w-full min-h-11 flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-left transition-colors"
+                          >
+                            <span className="text-xs font-medium text-white/90">Let everyone control</span>
+                            <span className={`w-8 h-4.5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${party.controlMode === "everyone" ? 'bg-blue-500 justify-end' : 'bg-white/20 justify-start'}`}>
+                              <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
+                            </span>
+                          </button>
+                        </>
+                      )}
+
+                      {isPartyHost && leavePromptOpen && (
+                        <div className="rounded-lg bg-white/5 border border-white/15 p-2.5 space-y-2">
+                          <p className="text-[11px] font-semibold text-white/90">Transfer host before leaving?</p>
+                          <div className="space-y-1 max-h-28 overflow-y-auto">
+                            {party.members.filter((m) => m.connected && m.id !== party.memberId).map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => {
+                                  party.transferHost(m.id);
+                                  setLeavePromptOpen(false);
+                                  party.disconnect();
+                                  setShowSettings(null);
+                                }}
+                                className="w-full min-h-8 px-2.5 rounded bg-white/10 hover:bg-blue-600/70 text-left text-[11px] font-semibold text-white"
+                              >
+                                Make {m.name} host &amp; leave
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => { setLeavePromptOpen(false); party.disconnect(); setShowSettings(null); }}
+                            className="w-full min-h-8 rounded bg-white/10 hover:bg-white/20 text-[11px] text-white/80"
+                          >
+                            Leave anyway
+                          </button>
+                        </div>
                       )}
 
                       <div className="flex gap-2 pt-1">
                         <button
                           type="button"
-                          onClick={() => { party.disconnect(); setShowSettings(null); }}
+                          onClick={() => {
+                            const othersConnected = party.members.some((m) => m.connected && m.id !== party.memberId);
+                            if (isPartyHost && othersConnected && !leavePromptOpen) {
+                              setLeavePromptOpen(true);
+                              return;
+                            }
+                            party.disconnect();
+                            setShowSettings(null);
+                          }}
                           className="flex-1 min-h-11 inline-flex items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white/90"
                         >
                           <LogOut size={13} />
@@ -3768,6 +3950,32 @@ const VideoPlayer = ({
       {showSettings === 'substyle' && (
         <SubtitleStyle value={subStyle} onChange={setSubStyle} onClose={() => setShowSettings(null)}
           preview={backdrop || poster || (currentEp && epStill(currentEp)) || ""} />
+      )}
+
+      {/* Late joiner catch-up note pill (6s auto-dismiss, dismissible) */}
+      {partyActive && party?.joinedAtInfo?.position > 30 && !locked && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute bottom-24 sm:bottom-28 inset-x-0 z-[74] flex justify-center pointer-events-none px-4"
+        >
+          <div className="pointer-events-auto inline-flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-black/85 backdrop-blur-md border border-white/20 text-white text-xs sm:text-sm font-semibold shadow-2xl">
+            <span>
+              You joined at {formatTime(party.joinedAtInfo.position)}
+              {party.joinedAtInfo.title?.season != null && party.joinedAtInfo.title?.episode != null
+                ? ` · S${party.joinedAtInfo.title.season} E${party.joinedAtInfo.title.episode}`
+                : ""}
+            </span>
+            <button
+              type="button"
+              onClick={party.dismissJoinedAt}
+              aria-label="Dismiss catch-up note"
+              className="p-0.5 text-white/60 hover:text-white"
+            >
+              <CloseIcon size={14} />
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Watch Party live banners: Waiting for buffering, Syncing, Notices, Room Errors */}
