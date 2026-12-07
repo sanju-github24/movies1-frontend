@@ -1912,10 +1912,18 @@ const VideoPlayer = ({
       )}
 
       {/* --- HUD: TOP --- */}
-      <div className={`absolute top-0 inset-x-0 p-3 sm:p-5 md:p-8 flex items-center justify-between bg-gradient-to-b from-black/70 via-black/15 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}>
-        <div className="flex items-center gap-2 sm:gap-4 md:gap-5">
-          <button onClick={onBackClick} aria-label="Back" className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all active:scale-90"><ChevronLeft size={26} /></button>
-          <div className="flex flex-col text-left min-w-0">
+      <div
+        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute top-0 inset-x-0 py-3 sm:py-5 md:py-8 touch-land:py-1.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 via-black/15 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}
+        style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
+      >
+        <div className="flex items-center gap-2 sm:gap-4 md:gap-5 flex-1 min-w-0">
+          <button onClick={onBackClick} aria-label="Back" className="min-h-11 min-w-11 shrink-0 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all active:scale-90"><ChevronLeft size={26} /></button>
+          <p className="sm:hidden touch-land:block text-sm font-bold text-white truncate drop-shadow min-w-0">
+            {isSeries
+              ? `${title} · S${currentSeason} E${currentEpNum}${currentEp?.title ? ` · ${currentEp.title}` : ""}`
+              : title}
+          </p>
+          <div className="hidden sm:flex touch-land:hidden flex-col text-left min-w-0">
             {logoUrl
               ? <img src={logoUrl} alt={title} className="h-8 md:h-11 max-w-[220px] md:max-w-md object-contain drop-shadow-2xl" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
               : <h1 className="text-lg md:text-2xl font-bold truncate max-w-xs md:max-w-xl drop-shadow-2xl">{title}</h1>}
@@ -1928,7 +1936,7 @@ const VideoPlayer = ({
         </div>
 
         {/* Top-right: Quality + Audio & Subtitles, Hotstar-style labelled buttons. */}
-        <div className="flex items-center gap-4 sm:gap-7 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-7 touch-land:gap-2 shrink-0">
           <button onClick={() => setShowSettings('quality')} aria-label="Quality"
             className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'quality' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MonitorPlay className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
@@ -2056,8 +2064,11 @@ const VideoPlayer = ({
       )}
 
       {/* --- HUD: BOTTOM (CLEAN HUD) --- */}
-      <div className={`absolute bottom-0 inset-x-0 p-3 pt-16 sm:p-5 sm:pt-24 md:p-8 md:pt-28 bg-gradient-to-t from-black/75 via-black/30 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}>
-        <div className="relative mb-2 sm:mb-4">
+      <div
+        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/75 via-black/30 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
+        style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
+      >
+        <div className="relative mb-2 sm:mb-4 touch-land:mb-1">
             {/* Scrub thumbnail preview (like Netflix/Hotstar) */}
             <div className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-10 transition-opacity duration-100" style={{ left: `${hoverPct}%`, opacity: hoverTime != null ? 1 : 0 }}>
                 <div className="relative w-28 sm:w-40 aspect-video rounded-lg overflow-hidden border border-white/25 bg-black shadow-2xl">
