@@ -643,7 +643,31 @@ const VideoPlayer = ({
   }, [showSettings, activeSeason]);
 
   // New Feature: Auto-Play Logic
+  const progressCbRef = useRef(onProgress);
+  progressCbRef.current = onProgress;
+
+  useEffect(() => {
+    const flushProgress = () => {
+      const v = videoRef.current;
+      if (v && v.duration > 0 && progressCbRef.current) {
+        progressCbRef.current(v.currentTime, v.duration, { immediate: true });
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === "hidden") flushProgress();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      flushProgress();
+    };
+  }, []);
+
   const handleVideoEnd = useCallback(() => {
+    const v = videoRef.current;
+    if (v && v.duration > 0 && progressCbRef.current) {
+      progressCbRef.current(v.duration, v.duration, { immediate: true });
+    }
     if (sleepTimer === "episode") {
       try { videoRef.current?.pause?.(); } catch { /* ignore */ }
       setSleepTimer(null);
@@ -1866,7 +1890,7 @@ const VideoPlayer = ({
           }
           setCurrentTime(v.currentTime);
           syncBuffered(v);
-          if (onProgress) onProgress(v.currentTime, v.duration);
+          if (onProgress) onProgress(v.currentTime, v.duration, { immediate: false });
         }}
         onDurationChange={() => {
           const v = videoRef.current; if (!v) return;
@@ -1917,7 +1941,13 @@ const VideoPlayer = ({
           setMovieEnded(false);
           setIsPlaying(true);
         }}
-        onPause={() => setIsPlaying(false)}
+        onPause={() => {
+          setIsPlaying(false);
+          const v = videoRef.current;
+          if (v && v.duration > 0 && progressCbRef.current) {
+            progressCbRef.current(v.currentTime, v.duration, { immediate: true });
+          }
+        }}
         onEnded={handleVideoEnd}
       >
         {externalSubUrl && <track key={externalSubUrl} kind="subtitles" src={externalSubUrl} srcLang="en" label={externalSubLabel} default />}

@@ -2,11 +2,13 @@
 // Reached from the watch page's "AnchorHD" server. Mints a fresh 24h signed
 // URL from the backend, then plays it in the native VideoPlayer (hls.js) with
 // the TMDB metadata carried over from the watch page.
-import React, { useEffect, useState, useContext, useCallback } from "react";
+import React, { useEffect, useState, useContext, useCallback, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { Loader2, Film } from "lucide-react";
 import { AppContext } from "../context/AppContext";
+import { useContinueWatching } from "../hooks/useContinueWatching";
+import { getResumeTime } from "../utils/continueWatching";
 import VideoPlayer from "./VideoPlayer";
 import axios from "axios";
 
@@ -14,7 +16,7 @@ export default function HlsWatch() {
   const location = useLocation();
   const navigate = useNavigate();
   const { backendUrl } = useContext(AppContext);
-  const seed = location.state || {};
+  const seed = useMemo(() => location.state || {}, [location.state]);
   const qs = new URLSearchParams(location.search);
   const path = seed.path || qs.get("path") || "";
 
@@ -40,18 +42,27 @@ export default function HlsWatch() {
     return () => { alive = false; };
   }, [path, backendUrl]);
 
-  // continue-watching (mirrors the MX flow)
-  const handleProgress = useCallback((time, dur) => {
-    const id = seed.tmdbId || path;
-    if (!id) return;
-    try {
-      localStorage.setItem(`video_last_time_v1:hls-${id}`, JSON.stringify({
-        movie: { slug: seed.slug || null, title: seed.title, poster: seed.poster || null,
-          cover_poster: seed.backdrop || seed.poster || null, source: "ourhls", hls_url: path },
-        time, dur, updatedAt: Date.now(),
-      }));
-    } catch {}
-  }, [seed, path]);
+  // continue-watching via shared store
+  const { save } = useContinueWatching();
+  const itemKey = seed.slug || (seed.tmdbId ? `hls-${seed.tmdbId}` : `hls-${path}`);
+  const startTime = typeof seed.resumeTime === "number" ? seed.resumeTime : getResumeTime(itemKey);
+  const handleProgress = useCallback((time, duration, opts = {}) => {
+    if (!itemKey || !(duration > 0) || !(time >= 5)) return;
+    save({
+      id: seed.tmdbId ? String(seed.tmdbId) : itemKey,
+      slug: itemKey,
+      type: "movie",
+      title: seed.title || "Watch",
+      poster: seed.poster || "",
+      backdrop: seed.backdrop || seed.poster || "",
+      logo: seed.logo || "",
+      tmdb_id: seed.tmdbId || null,
+      source: seed.slug ? "ourhls" : "hlswatch",
+      path,
+      time,
+      duration,
+    }, { immediate: Boolean(opts?.immediate) });
+  }, [seed, path, itemKey, save]);
 
   if (loading) {
     return (
@@ -84,6 +95,7 @@ export default function HlsWatch() {
         poster={seed.poster}
         backdrop={seed.backdrop}
         description={seed.description}
+        startTime={startTime}
         onProgress={handleProgress}
       />
     </>
