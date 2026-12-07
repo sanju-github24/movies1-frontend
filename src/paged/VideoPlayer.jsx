@@ -289,6 +289,8 @@ const VideoPlayer = ({
   subStyleRef.current = subStyle;
   const cueShift = useRef(new WeakMap());   // cue → the sync delay already applied to it
   const [showSettings, setShowSettings] = useState(null);
+  const openerBtnRef = useRef(null);
+  const prevPanelOpenRef = useRef(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [hoverTime, setHoverTime] = useState(null);   // scrub preview time (null = hidden)
   const [hoverPct, setHoverPct] = useState(0);
@@ -297,6 +299,13 @@ const VideoPlayer = ({
   const [langIntro, setLangIntro] = useState(false);       // intro phase: only the bar shows, controls stay hidden
   const [showRating, setShowRating] = useState(false);     // Hotstar-style rating/advisory card on start
   const [showMoreLike, setShowMoreLike] = useState(false); // "More Like This" grid overlay
+  useEffect(() => {
+    const open = Boolean(showSettings || showMoreLike);
+    if (prevPanelOpenRef.current && !open) {
+      try { openerBtnRef.current?.focus?.({ preventScroll: true }); } catch { /* ignore focus error */ }
+    }
+    prevPanelOpenRef.current = open;
+  }, [showSettings, showMoreLike]);
   const ratingShownRef = useRef(false);
   const [selectedSeason, setSelectedSeason] = useState(null); // season tab in the episodes panel
   const [seekFlash, setSeekFlash] = useState(null);   // {side:'back'|'fwd', secs} double-tap ripple
@@ -1651,7 +1660,8 @@ const VideoPlayer = ({
            each with its still, title, "S1 E2 • date • length" and synopsis.
            The one playing is marked and shows how far in it is. --- */}
       {showSettings === 'episodes' && (
-        <div className="absolute inset-0 z-[150] bg-black/95 backdrop-blur-xl flex flex-col animate-in fade-in duration-200"
+        <div role="dialog" aria-modal="true" aria-label="Episodes"
+          className="absolute inset-0 z-[150] bg-black/95 backdrop-blur-xl flex flex-col animate-in fade-in duration-200"
           onClick={(e) => e.stopPropagation()}>
           <div
             className="flex items-center justify-between px-4 sm:px-8 md:px-11 pt-4 sm:pt-8 pb-3 sm:pb-5 shrink-0"
@@ -1741,7 +1751,9 @@ const VideoPlayer = ({
       {showSettings && showSettings !== 'episodes' && showSettings !== 'substyle' && (
         <>
           <div className="absolute inset-0 z-[95]" onClick={() => setShowSettings(null)} />
-          <div className={`absolute z-[100] max-w-[88vw] bg-neutral-900/95 backdrop-blur-xl border border-white/10 rounded-2xl overflow-hidden shadow-2xl text-white animate-in fade-in duration-200 ${
+          <div role="dialog" aria-modal="true"
+            aria-label={{ quality: "Quality", audiosubs: "Audio & Subtitles", subs: "Subtitles", audio: "Audio", speed: "Playback Speed" }[showSettings] || "Settings"}
+            className={`absolute z-[100] max-w-[88vw] bg-neutral-900/95 backdrop-blur-xl border border-white/10 rounded-2xl overflow-hidden shadow-2xl text-white animate-in fade-in duration-200 ${
               topAnchoredMenu
                 ? `top-[68px] sm:top-[84px] right-3 sm:right-8 slide-in-from-top-2 ${showSettings === 'audiosubs' ? 'w-[330px]' : 'w-60'}`
                 : 'bottom-24 right-6 w-64 slide-in-from-bottom-2'}`} onClick={(e) => e.stopPropagation()}>
@@ -1877,7 +1889,8 @@ const VideoPlayer = ({
 
       {/* --- MORE LIKE THIS — full grid overlay (Hotstar-style) --- */}
       {showMoreLike && (
-        <div className="absolute inset-0 z-[160] bg-black/92 backdrop-blur-sm flex flex-col animate-in fade-in duration-200">
+        <div role="dialog" aria-modal="true" aria-label="More Like This"
+          className="absolute inset-0 z-[160] bg-black/92 backdrop-blur-sm flex flex-col animate-in fade-in duration-200">
           <div className="relative flex items-center justify-center px-6 py-5 sm:py-6 shrink-0">
             <h2 className="text-lg sm:text-2xl font-semibold text-white">More Like This</h2>
             <button onClick={() => setShowMoreLike(false)} aria-label="Close"
@@ -1937,14 +1950,14 @@ const VideoPlayer = ({
 
         {/* Top-right: Quality + Audio & Subtitles, Hotstar-style labelled buttons. */}
         <div className="flex items-center gap-1 sm:gap-7 touch-land:gap-2 shrink-0">
-          <button onClick={() => setShowSettings('quality')} aria-label="Quality"
+          <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('quality'); }} aria-label="Quality"
             className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'quality' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MonitorPlay className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             {/* A phone shows the icons only: the labels ran off its edge. */}
             <span className="hidden sm:inline text-sm sm:text-base font-medium">Quality</span>
             <span className="hidden sm:inline text-[11px] sm:text-xs font-semibold text-white/50">{qualityLabel}</span>
           </button>
-          <button onClick={() => setShowSettings('audiosubs')} aria-label="Audio & Subtitles"
+          <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('audiosubs'); }} aria-label="Audio & Subtitles"
             className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'audiosubs' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MessageSquare className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             <span className="hidden sm:inline text-sm sm:text-base font-medium whitespace-nowrap">Audio &amp; Subtitles</span>
@@ -2182,13 +2195,13 @@ const VideoPlayer = ({
 
           <div className="flex justify-center">
             {episodes.length > 0 ? (
-              <button onClick={() => setShowSettings('episodes')} aria-label="Episodes"
+              <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('episodes'); }} aria-label="Episodes"
                 className="min-h-11 min-w-11 flex items-center justify-center gap-1.5 px-2 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
                 <span className="text-sm md:text-base font-semibold">Episodes</span>
                 <ChevronUp className="w-4 h-4" />
               </button>
             ) : onSelectRecommendation && recommendations.length > 0 ? (
-              <button onClick={() => setShowMoreLike(true)} aria-label="More like this"
+              <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowMoreLike(true); }} aria-label="More like this"
                 className="hidden sm:flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2 text-white/85 hover:text-white transition-colors active:scale-95 whitespace-nowrap">
                 <span className="text-sm md:text-base font-semibold">More Like This</span>
                 <ChevronUp className="w-4 h-4" />
@@ -2197,7 +2210,7 @@ const VideoPlayer = ({
           </div>
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-3 min-w-0">
-            <button onClick={() => setShowSettings('speed')} aria-label="Playback speed"
+            <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('speed'); }} aria-label="Playback speed"
               className={`min-h-11 min-w-11 inline-flex items-center justify-center px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>{playbackRate === 1 ? '1x' : `${playbackRate}x`}</button>
             <button onClick={handleFullscreen} aria-label={isFullScreen || cssFullScreen ? "Exit fullscreen" : "Fullscreen"}
               className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
