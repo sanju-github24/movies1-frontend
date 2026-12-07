@@ -675,9 +675,21 @@ const VideoPlayer = ({
     ? segments.credits.start : (duration ? Math.max(0, duration - 30) : Infinity);
   const [endCardDismissed, setEndCardDismissed] = useState(false);
   const [movieEnded, setMovieEnded] = useState(false);
+  const [sleepTimer, setSleepTimer] = useState(null); // null | "episode" | { mins, endsAt }
+  const [sleepNow, setSleepNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!sleepTimer || sleepTimer === "episode") return undefined;
+    const ms = Math.max(0, sleepTimer.endsAt - Date.now());
+    const fire = setTimeout(() => {
+      try { videoRef.current?.pause?.(); } catch { /* ignore */ }
+      setSleepTimer(null);
+    }, ms);
+    const tick = setInterval(() => setSleepNow(Date.now()), 30000);
+    return () => { clearTimeout(fire); clearInterval(tick); };
+  }, [sleepTimer]);
   useEffect(() => { setEndCardDismissed(false); setMovieEnded(false); }, [src, currentIndex]);
   useEffect(() => { if (!showMoreLike) setMovieEnded(false); }, [showMoreLike]);
-  const showEndCard = hasNextEpisode && !!nextEpData && !!duration && currentTime >= creditsAt && !endCardDismissed;
+  const showEndCard = hasNextEpisode && !!nextEpData && !!duration && currentTime >= creditsAt && !endCardDismissed && sleepTimer !== "episode";
   const NEXT_COUNT = 10;
   const [endCount, setEndCount] = useState(NEXT_COUNT);
   useEffect(() => {
@@ -706,6 +718,11 @@ const VideoPlayer = ({
 
   // New Feature: Auto-Play Logic
   const handleVideoEnd = useCallback(() => {
+    if (sleepTimer === "episode") {
+      try { videoRef.current?.pause?.(); } catch { /* ignore */ }
+      setSleepTimer(null);
+      return;
+    }
     if (hasNextEpisode) {
       if (!endCardDismissed) {
         onEpisodeClick(nextEpData, currentIndex + 1);
@@ -714,7 +731,7 @@ const VideoPlayer = ({
       setMovieEnded(true);
       setShowMoreLike(true);
     }
-  }, [hasNextEpisode, endCardDismissed, nextEpData, currentIndex, onEpisodeClick]);
+  }, [sleepTimer, hasNextEpisode, endCardDismissed, nextEpData, currentIndex, onEpisodeClick]);
 
   /* ── Controls visibility ───────────────────────────────────────────────
      One helper for every input (mouse, touch, keyboard): show the HUD and
@@ -2189,11 +2206,52 @@ const VideoPlayer = ({
                   <span className="text-sm font-medium">{versionLangName(v)}</span>{v.lang === playingVersion.lang && <Check size={16} className="text-blue-400"/>}
                 </button>
               ))}
-              {showSettings === 'speed' && [0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
-                <button key={r} onClick={() => applySpeed(r)} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${playbackRate === r ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
-                  <span className="text-sm font-medium">{r === 1 ? "Normal" : `${r}x`}</span>{playbackRate === r && <Check size={16} className="text-blue-400"/>}
-                </button>
-              ))}
+              {showSettings === 'speed' && (
+                <>
+                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
+                    <button key={r} onClick={() => applySpeed(r)} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${playbackRate === r ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                      <span className="text-sm font-medium">{r === 1 ? "Normal" : `${r}x`}</span>{playbackRate === r && <Check size={16} className="text-blue-400"/>}
+                    </button>
+                  ))}
+                  <div className="my-1 border-t border-white/10" />
+                  <div className="px-4 py-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-white/45">
+                    <span>Sleep Timer</span>
+                    {sleepTimer && (
+                      <span className="text-blue-400 normal-case tracking-normal font-medium">
+                        {sleepTimer === "episode" ? "End of ep" : `${Math.max(1, Math.ceil((sleepTimer.endsAt - sleepNow) / 60000))}m left`}
+                      </span>
+                    )}
+                  </div>
+                  {[
+                    { id: null, label: "Turn off" },
+                    { id: "episode", label: "End of episode" },
+                    { id: 30, label: "30 min" },
+                    { id: 60, label: "60 min" },
+                  ].map((opt) => {
+                    const active = opt.id === null
+                      ? !sleepTimer
+                      : opt.id === "episode"
+                        ? sleepTimer === "episode"
+                        : sleepTimer?.mins === opt.id;
+                    const onPick = () => {
+                      if (opt.id === null) setSleepTimer(null);
+                      else if (opt.id === "episode") setSleepTimer("episode");
+                      else {
+                        const now = Date.now();
+                        setSleepNow(now);
+                        setSleepTimer({ mins: opt.id, endsAt: now + opt.id * 60 * 1000 });
+                      }
+                      setShowSettings(null);
+                    };
+                    return (
+                      <button key={String(opt.id)} onClick={onPick}
+                        className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${active ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                        <span className="text-sm font-medium">{opt.label}</span>{active && <Check size={16} className="text-blue-400"/>}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
             </div>
           </div>
         </>
@@ -2523,7 +2581,10 @@ const VideoPlayer = ({
 
           <div className="flex items-center justify-end gap-1.5 sm:gap-3 min-w-0">
             <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('speed'); }} aria-label="Playback speed"
-              className={`min-h-11 min-w-11 inline-flex items-center justify-center px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>{playbackRate === 1 ? '1x' : `${playbackRate}x`}</button>
+              className={`min-h-11 min-w-11 inline-flex items-center justify-center px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>
+              {playbackRate === 1 ? '1x' : `${playbackRate}x`}
+              {sleepTimer && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" aria-label="Sleep timer active" />}
+            </button>
             <button onClick={handleFullscreen} aria-label={isFullScreen || cssFullScreen ? "Exit fullscreen" : "Fullscreen"}
               className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
                 ? <Minimize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
