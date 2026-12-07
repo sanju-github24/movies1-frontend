@@ -87,6 +87,7 @@ const UploadWatchHtml = safeLazy(() => import('./paged/UploadWatchHtml'));
 const WatchPage = safeLazy(() => import('./paged/WatchPage'));
 const AdminMembers = safeLazy(() => import('./paged/AdminMembers'));
 const WatchListPage = safeLazy(() => import('./paged/WatchListPage'));
+const PartyJoinPage = safeLazy(() => import('./paged/PartyJoinPage'));
 const MXWatch = safeLazy(() => import('./paged/MXWatch'));
 const HlsWatch = safeLazy(() => import('./paged/HlsWatch'));
 const AdminUp4streamFiles = safeLazy(() => import('./components/AdminUp4streamFiles'));
@@ -328,6 +329,7 @@ const AppContent = () => {
           <Route path="/hls-watch" element={<HlsWatch />} />
           <Route path="/watch/search" element={<SearchPage />} />
           <Route path="/watch/:slug/*" element={<WatchPage />} />
+          <Route path="/party/:code" element={<PartyJoinPage />} />
           <Route path="/player/:slug?" element={<VideoPlayerPage />} />
           <Route path="/live-cricket/player/:slug" element={<LiveStreamPlayer />} />
           <Route path="/live-cricket" element={<LiveCricket />} />

@@ -1,6 +1,7 @@
 // src/pages/WatchHtmlPage.jsx
 import React, { useEffect, useState, useContext, useCallback, useMemo, useRef } from "react";
 import VideoPlayer from "./VideoPlayer";
+import useWatchParty from "../hooks/useWatchParty";
 import { useParams, useNavigate, Link, useLocation } from "react-router-dom";
 import { personLink } from "../utils/person";
 import { supabase } from "../utils/supabaseClient";
@@ -652,6 +653,9 @@ const WatchHtmlPage = () => {
   const lastSaveRef = useRef(0);
   const resumedRef = useRef(false);
   const autoPlayedRef = useRef(false);   // state.autoPlay → open the player once
+  const party = useWatchParty();
+  const joinedPartyRef = useRef("");
+  const startedNewPartyRef = useRef(false);
 
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
   const [autoNextEpisode, setAutoNextEpisode] = useState(true);
@@ -1277,6 +1281,14 @@ const WatchHtmlPage = () => {
     if (!opts?.immediate && !nearEnd && now - lastSaveRef.current < 10000) return;   // throttle to 10s
     lastSaveRef.current = now;
     const ep = currentOverlayEp;
+    // Protect a guest's own local Continue Watching progress if they are far ahead of the party.
+    if (party.active && !party.isHost) {
+      const existing = readOne(movieMeta.slug || routeSlug);
+      const sameEp = existing && (ep
+        ? (String(existing.season || 1) === String(ep.season || 1) && String(existing.episode) === String(ep.episodeNumberInSeason || ep.episode))
+        : true);
+      if (sameEp && existing?.time && time + 15 < Number(existing.time)) return;
+    }
     // Next episode (for the "Next up" card once this one finishes).
     let next = null;
     if (ep && numberedEpisodes.length) {
@@ -1306,7 +1318,7 @@ const WatchHtmlPage = () => {
       next,
       time, duration,
     });
-  }, [movieMeta, routeSlug, currentOverlayEp, numberedEpisodes, activeServer]);
+  }, [movieMeta, routeSlug, currentOverlayEp, numberedEpisodes, activeServer, party.active, party.isHost]);
 
   const loadContinue = useCallback(() => setContinueList(readContinueList()), []);
   useEffect(() => { loadContinue(); }, [loadContinue]);
@@ -1470,8 +1482,48 @@ const WatchHtmlPage = () => {
     setCurrentOverlayEp(null);
     setShowSettingsPanel(false);
     loadContinue();
-    if (location.state?.autoPlay) navigate(-1);
+    if (location.state?.autoPlay && !location.state?.fromParty) navigate(-1);
   }, [location.state, navigate, loadContinue]);
+
+  // Connect to Watch Party room when arriving from /party/:code invite link
+  const connectParty = party.connect;
+  useEffect(() => {
+    const pCode = location.state?.partyCode;
+    if (!pCode || joinedPartyRef.current === pCode) return;
+    joinedPartyRef.current = pCode;
+    connectParty(pCode, { name: location.state?.partyName || "Guest", ready: false });
+  }, [location.state?.partyCode, location.state?.partyName, connectParty]);
+
+  // Auto-start a fresh Watch Party room if requested from expired /party/:code ("Start your own")
+  const createPartyRoom = party.createRoom;
+  useEffect(() => {
+    if (!location.state?.startNewParty || startedNewPartyRef.current || !movieMeta) return;
+    startedNewPartyRef.current = true;
+    const ep = currentOverlayEp;
+    createPartyRoom({
+      name: location.state?.partyName || "Host",
+      title: {
+        id: String(movieMeta.tmdb_id || movieMeta.slug || routeSlug),
+        slug: movieMeta.slug || routeSlug,
+        title: movieMeta.title,
+        type: movieMeta.content_type === "tv" ? "tv" : "movie",
+        season: ep ? Number(ep.season || 1) : null,
+        episode: ep ? Number(ep.episodeNumberInSeason || ep.episode || 1) : null,
+      },
+      position: 0,
+    });
+  }, [location.state?.startNewParty, location.state?.partyName, movieMeta, routeSlug, currentOverlayEp, createPartyRoom]);
+
+  const handlePartyEpisodeSync = useCallback((partyTitle) => {
+    if (!partyTitle || partyTitle.episode == null) return;
+    const wantS = String(partyTitle.season || 1);
+    const wantE = String(partyTitle.episode);
+    const hit = numberedEpisodes.find((e) =>
+      String(e.season || 1) === wantS && String(e.episodeNumberInSeason || e.episode) === wantE)
+      || { season: Number(wantS) || 1, episodeNumberInSeason: Number(wantE) || 1, episode: Number(wantE) || 1, title: `Episode ${wantE}` };
+    if (hit.direct_url || hit.hls_url) playEpisodeStream(hit);
+    else handlePlayActionRef.current?.(hit, "ourhls");
+  }, [numberedEpisodes, playEpisodeStream]);
 
   /* ── autoPlay: the mobile detail sheet sends users straight into the player,
        so the watch page itself is never shown. state.autoPlayEpisode picks the
@@ -2156,6 +2208,16 @@ const WatchHtmlPage = () => {
                     ? playEpisodeStream(ep)
                     : handlePlayAction(ep, "ourhls")}  /* not uploaded → AnchorHD by TMDB */
                   getNextSource={getNextEpisodeSource}
+                  watchParty={party}
+                  partyTitleInfo={{
+                    id: String(movieMeta?.tmdb_id || movieMeta?.slug || routeSlug),
+                    slug: movieMeta?.slug || routeSlug,
+                    title: movieMeta?.title || videoTitle,
+                    type: movieMeta?.content_type === "tv" ? "tv" : "movie",
+                    season: currentOverlayEp ? Number(currentOverlayEp.season || 1) : null,
+                    episode: currentOverlayEp ? Number(currentOverlayEp.episodeNumberInSeason || currentOverlayEp.episode || 1) : null,
+                  }}
+                  onPartyEpisodeSync={handlePartyEpisodeSync}
                   startTime={resumeStart}
                   onProgress={handleProgress}
                   preferredAudioLang={preferredAudioLang}

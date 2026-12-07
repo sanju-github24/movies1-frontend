@@ -3,7 +3,7 @@ import Hls from "hls.js";
 import PausedOverlay from "../components/PausedOverlay";
 import OnlineSubtitles from "../components/OnlineSubtitles";
 import SubtitleStyle, { loadSubStyle, saveSubStyle, subtitleCss } from "../components/SubtitleStyle";
-import useWatchParty from "../hooks/useWatchParty";
+import useWatchParty, { loadSavedPartyName } from "../hooks/useWatchParty";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import {
@@ -11,7 +11,7 @@ import {
   Volume1, Loader2, Check, Music, Layers, Activity, Languages,
   Timer, Captions, X as CloseIcon, UploadCloud, ListVideo, ChevronRight,
   Clock, Layers3, Sparkles, MonitorPlay, MessageSquare, ChevronUp, Plus,
-  Lock, Unlock, Sun, Ratio, PictureInPicture2, Cast
+  Lock, Unlock, Sun, Ratio, PictureInPicture2, Cast, Users, Copy, Crown, LogOut
 } from "lucide-react";
 // The main controls in JioHotstar's style (our own drawings, same names and props).
 import {
@@ -370,6 +370,12 @@ const VideoPlayer = ({
   onPartyEpisodeSyncRef.current = onPartyEpisodeSync;
   const [syncingParty, setSyncingParty] = useState(false);
   const syncingTimerRef = useRef(null);
+  const [partyNameInput, setPartyNameInput] = useState(() => loadSavedPartyName("Host"));
+  const [partyCodeInput, setPartyCodeInput] = useState("");
+  const [partyBusy, setPartyBusy] = useState(false);
+  const [partyCopied, setPartyCopied] = useState(false);
+  const [partyPanelError, setPartyPanelError] = useState("");
+  const partyCopiedTimerRef = useRef(null);
   const refreshRef = useRef(onRefreshSource);
   refreshRef.current = onRefreshSource;      // used by the loader effect without re-running it
   const mbSkipShortRef = useRef(getCachedMovieboxSkipShort());
@@ -515,6 +521,7 @@ const VideoPlayer = ({
   const [canPiP, setCanPiP] = useState(false);
   const [isPiP, setIsPiP] = useState(false);
   const [castMode, setCastMode] = useState(null);
+  const bumpControlsRef = useRef(null);
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
@@ -551,13 +558,13 @@ const VideoPlayer = ({
     } catch { /* ignore remote playback error */ }
 
     const onEnterPiP = () => { setIsPiP(true); setShowSettings(null); };
-    const onLeavePiP = () => { setIsPiP(false); bumpControls(true); };
+    const onLeavePiP = () => { setIsPiP(false); bumpControlsRef.current?.(true); };
     const onWebkitMode = () => {
       try {
         const pip = v.webkitPresentationMode === "picture-in-picture";
         setIsPiP(pip);
         if (pip) setShowSettings(null);
-        else bumpControls(true);
+        else bumpControlsRef.current?.(true);
       } catch { /* ignore webkit presentation error */ }
     };
     const onAirplayAvail = (e) => {
@@ -581,7 +588,7 @@ const VideoPlayer = ({
         if (watchId != null) v.remote?.cancelWatchAvailability?.(watchId)?.catch?.(() => {});
       } catch { /* ignore cancel error */ }
     };
-  }, [bumpControls]);
+  }, []);
 
   const togglePiP = async () => {
     const v = videoRef.current;
@@ -614,6 +621,7 @@ const VideoPlayer = ({
     clearTimeout(swipeHudTimerRef.current);
     clearTimeout(partyPlayTimerRef.current);
     clearTimeout(syncingTimerRef.current);
+    clearTimeout(partyCopiedTimerRef.current);
   }, []);
 
   // Normalization
@@ -1022,6 +1030,7 @@ const VideoPlayer = ({
       }, 3200);
     }
   }, []);
+  bumpControlsRef.current = bumpControls;
 
   const syncBuffered = useCallback((v) => {
     if (!v) return;
@@ -2543,7 +2552,7 @@ const VideoPlayer = ({
   /* Quality & Audio menus open from the top-right buttons, so their panel drops
      down from there (not the bottom) — otherwise the menu lands far from the
      click. Speed/legacy menus stay bottom-right. */
-  const topAnchoredMenu = showSettings === 'quality' || showSettings === 'audiosubs';
+  const topAnchoredMenu = showSettings === 'quality' || showSettings === 'audiosubs' || showSettings === 'party';
 
   /* Short label beside the top-right Quality button — the level playing now. */
   const playingHeight = levels[playingLevel]?.height;
@@ -2555,6 +2564,59 @@ const VideoPlayer = ({
     if (streamQualities.length > 1) { const cur = streamQualities.find((v) => v.url === src); return cur?.height ? `${cur.height}p` : (quality || "HD"); }
     return quality || "HD";
   })();
+
+  const handleStartParty = async () => {
+    setPartyPanelError("");
+    setPartyBusy(true);
+    const metaTitle = partyTitleInfo || {
+      id: String(tmdbId || imdbId || title || "title"),
+      title,
+      type: isSeries ? "tv" : "movie",
+      season: isSeries ? currentSeason : null,
+      episode: isSeries ? currentEpNum : null,
+    };
+    const res = await party.createRoom({
+      title: metaTitle,
+      name: partyNameInput.trim() || "Host",
+      position: videoRef.current?.currentTime || 0,
+    });
+    setPartyBusy(false);
+    if (!res?.ok) {
+      setPartyPanelError(res?.message || "Could not create watch party");
+    }
+  };
+
+  const handleJoinPartyByCode = () => {
+    const c = partyCodeInput.trim().toUpperCase();
+    if (c.length < 5) {
+      setPartyPanelError("Enter a valid 7-character party code");
+      return;
+    }
+    setPartyPanelError("");
+    party.connect(c, { name: partyNameInput.trim() || "Guest", ready: !isBuffering });
+  };
+
+  const handleCopyInvite = async () => {
+    if (!party?.code) return;
+    const url = `${window.location.origin}/party/${party.code}`;
+    try {
+      const coarse = window.matchMedia?.("(pointer: coarse)")?.matches;
+      if (coarse && navigator.share) {
+        await navigator.share({
+          title: title ? `Watch ${title} together` : "Join my Watch Party",
+          text: `Join my 1AnchorMovies Watch Party (Code: ${party.code})`,
+          url,
+        });
+        return;
+      }
+    } catch { /* user dismissed native share or unsupported; copy instead */ }
+    try {
+      await navigator.clipboard?.writeText?.(url);
+      setPartyCopied(true);
+      clearTimeout(partyCopiedTimerRef.current);
+      partyCopiedTimerRef.current = setTimeout(() => setPartyCopied(false), 2000);
+    } catch { /* ignore clipboard unavailable */ }
+  };
 
   const videoFitClass =
     aspectMode === "fill" || aspectMode === "zoom"
@@ -2942,10 +3004,10 @@ const VideoPlayer = ({
         <>
           <div className="absolute inset-0 z-[95]" onClick={() => setShowSettings(null)} />
           <div role="dialog" aria-modal="true"
-            aria-label={{ quality: "Quality", audiosubs: "Audio & Subtitles", subs: "Subtitles", audio: "Audio", speed: "Playback Speed", picture: "Picture" }[showSettings] || "Settings"}
+            aria-label={{ quality: "Quality", audiosubs: "Audio & Subtitles", subs: "Subtitles", audio: "Audio", speed: "Playback Speed", picture: "Picture", party: "Watch together" }[showSettings] || "Settings"}
             className={`absolute z-[100] max-w-[88vw] bg-neutral-900/95 backdrop-blur-xl border border-white/10 rounded-2xl overflow-hidden shadow-2xl text-white animate-in fade-in duration-200 ${
               topAnchoredMenu
-                ? `top-[68px] sm:top-[84px] right-3 sm:right-8 slide-in-from-top-2 ${showSettings === 'audiosubs' ? 'w-[330px]' : 'w-60'}`
+                ? `top-[68px] sm:top-[84px] right-3 sm:right-8 slide-in-from-top-2 ${showSettings === 'audiosubs' ? 'w-[330px]' : showSettings === 'party' ? 'w-[300px]' : 'w-60'}`
                 : 'bottom-24 right-6 w-64 slide-in-from-bottom-2'}`} onClick={(e) => e.stopPropagation()}>
             {!topAnchoredMenu && (
               <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
@@ -3067,6 +3129,148 @@ const VideoPlayer = ({
                   <span className="text-sm font-medium">{versionLangName(v)}</span>{v.lang === playingVersion.lang && <Check size={16} className="text-blue-400"/>}
                 </button>
               ))}
+              {showSettings === 'party' && (
+                <div className="px-4 py-3 space-y-3">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                    <div className="flex items-center gap-2">
+                      <Users size={16} className="text-blue-400" />
+                      <h3 className="text-sm font-semibold text-white">Watch together</h3>
+                    </div>
+                    <button onClick={() => setShowSettings(null)} aria-label="Close Watch together" className="p-1 text-white/60 hover:text-white transition-colors">
+                      <CloseIcon size={16} />
+                    </button>
+                  </div>
+                  {(partyPanelError || party?.roomError) && (
+                    <p className="text-xs text-red-300 bg-red-500/15 border border-red-400/25 rounded-lg px-2.5 py-2">
+                      {partyPanelError || party.roomError?.message}
+                    </p>
+                  )}
+                  {!partyActive ? (
+                    <div className="space-y-3">
+                      <label className="block">
+                        <span className="text-[11px] font-medium text-white/60">Your name</span>
+                        <input
+                          type="text"
+                          value={partyNameInput}
+                          onChange={(e) => setPartyNameInput(e.target.value)}
+                          maxLength={32}
+                          placeholder="Host"
+                          className="mt-1 w-full px-3 py-2 rounded-lg bg-white/10 border border-white/15 text-sm text-white placeholder-white/40 focus:outline-none focus:border-blue-400"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={partyBusy}
+                        onClick={handleStartParty}
+                        className="w-full min-h-11 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-bold transition-colors"
+                      >
+                        {partyBusy ? "Starting…" : "Start a party (up to 5)"}
+                      </button>
+                      <div className="pt-2 border-t border-white/10">
+                        <p className="text-[11px] text-white/55 mb-1.5">Or join with a code</p>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={partyCodeInput}
+                            onChange={(e) => setPartyCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7))}
+                            placeholder="ROOM CODE"
+                            className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-white/10 border border-white/15 text-xs font-mono tracking-wider text-white uppercase focus:outline-none focus:border-blue-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleJoinPartyByCode}
+                            className="min-h-11 px-3 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold text-white shrink-0"
+                          >
+                            Join
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between bg-white/5 rounded-lg px-3 py-2 border border-white/10">
+                        <div>
+                          <p className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Room Code</p>
+                          <p className="text-sm font-mono font-bold tracking-widest text-white">{party.code}</p>
+                        </div>
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-white/75 font-semibold">
+                          {party.members.length}/5 · {party.transport === "poll" ? "Poll" : "Live"}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyInvite}
+                        className="w-full min-h-11 flex items-center justify-center gap-2 rounded-lg bg-white text-black hover:bg-white/90 text-xs font-bold transition-colors"
+                      >
+                        <Copy size={14} />
+                        <span>{partyCopied ? "Copied invite link!" : "Copy invite link"}</span>
+                      </button>
+
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] font-black uppercase tracking-wider text-white/45">
+                          Viewers ({party.members.length}/5)
+                        </p>
+                        {party.members.map((m) => (
+                          <div key={m.id} className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white/5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-6 h-6 rounded-full bg-blue-500/30 border border-blue-400/40 flex items-center justify-center text-[11px] font-bold text-white shrink-0">
+                                {(m.name || "?").slice(0, 1).toUpperCase()}
+                              </span>
+                              <span className="text-xs font-medium text-white truncate">
+                                {m.name}{m.id === party.memberId ? " (you)" : ""}
+                              </span>
+                              {m.isHost && <Crown size={12} className="text-amber-400 shrink-0" aria-label="Host" />}
+                            </div>
+                            <span className={`text-[10px] font-semibold shrink-0 ${
+                              !m.connected ? "text-white/40" : m.ready ? "text-emerald-400" : "text-amber-300"
+                            }`}>
+                              {!m.connected ? "Reconnecting" : m.ready ? "Ready" : "Buffering"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {isPartyHost && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={party.controlMode === "everyone"}
+                          onClick={() => party.sendAction("setControl", {
+                            controlMode: party.controlMode === "everyone" ? "host" : "everyone",
+                          })}
+                          className="w-full min-h-11 flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-left transition-colors"
+                        >
+                          <span className="text-xs font-medium text-white/90">Let everyone control</span>
+                          <span className={`w-8 h-4.5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${party.controlMode === "everyone" ? 'bg-blue-500 justify-end' : 'bg-white/20 justify-start'}`}>
+                            <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
+                          </span>
+                        </button>
+                      )}
+
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => { party.disconnect(); setShowSettings(null); }}
+                          className="flex-1 min-h-11 inline-flex items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white/90"
+                        >
+                          <LogOut size={13} />
+                          <span>Leave</span>
+                        </button>
+                        {isPartyHost && (
+                          <button
+                            type="button"
+                            onClick={() => { party.sendAction("endRoom"); party.disconnect(); setShowSettings(null); }}
+                            className="flex-1 min-h-11 inline-flex items-center justify-center rounded-lg bg-red-600/80 hover:bg-red-500 text-xs font-bold text-white"
+                          >
+                            End party
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               {showSettings === 'picture' && ASPECT_MODES.map((m) => (
                 <button key={m.id} onClick={() => { applyAspectMode(m.id); setShowSettings(null); }}
                   className={`w-full min-h-11 flex items-center justify-between px-4 py-2.5 transition-colors ${aspectMode === m.id ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
@@ -3249,8 +3453,33 @@ const VideoPlayer = ({
           </div>
         </div>
 
-        {/* Top-right: Quality + Audio & Subtitles, Hotstar-style labelled buttons. */}
-        <div className="flex items-center gap-1 sm:gap-7 touch-land:gap-2 shrink-0">
+        {/* Top-right: Watch together + Quality + Audio & Subtitles + Next Episode */}
+        <div className="flex items-center gap-1 sm:gap-5 touch-land:gap-2 shrink-0">
+          <button
+            onClick={(e) => { openerBtnRef.current = e.currentTarget; setPartyPanelError(""); setShowSettings(showSettings === 'party' ? null : 'party'); }}
+            aria-label="Watch together"
+            className={`min-h-11 min-w-11 flex items-center justify-center gap-2 px-1.5 rounded-full transition-colors active:scale-95 ${showSettings === 'party' || partyActive ? 'text-blue-400' : 'text-white hover:text-white/80'}`}
+          >
+            <Users className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
+            <span className="hidden lg:inline text-sm font-medium whitespace-nowrap">
+              {partyActive ? `Party (${party.members.length}/5)` : "Watch together"}
+            </span>
+            {partyActive && (
+              <span className="hidden sm:inline-flex items-center -space-x-1.5">
+                {party.members.slice(0, 5).map((m) => (
+                  <span
+                    key={m.id}
+                    title={`${m.name}${m.isHost ? " (Host)" : ""}`}
+                    className={`w-5 h-5 rounded-full border text-[10px] font-bold flex items-center justify-center ${
+                      m.ready ? "bg-blue-600/90 border-white/60 text-white" : "bg-amber-600/90 border-amber-300 text-white"
+                    }`}
+                  >
+                    {(m.name || "?").slice(0, 1).toUpperCase()}
+                  </span>
+                ))}
+              </span>
+            )}
+          </button>
           <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('quality'); }} aria-label="Quality"
             className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'quality' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MonitorPlay className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
@@ -3263,9 +3492,8 @@ const VideoPlayer = ({
             <MessageSquare className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             <span className="hidden sm:inline text-sm sm:text-base font-medium whitespace-nowrap">Audio &amp; Subtitles</span>
           </button>
-          {/* Next Episode, with the episode's card on hover, as Hotstar has it.
-              A phone has no room up here: it keeps the button in the bottom bar. */}
-          {hasNextEpisode && (
+          {/* Next Episode, with the episode's card on hover, as Hotstar has it (host/solo only). */}
+          {hasNextEpisode && !isPartyGuest && (
             <div className="relative hidden sm:block" onMouseEnter={() => holdNextCard(true)} onMouseLeave={() => holdNextCard(false)}>
               <button onClick={playNext} aria-label="Next episode"
                 className="flex items-center gap-2 text-white hover:text-white/80 transition-colors active:scale-95">
@@ -3303,9 +3531,35 @@ const VideoPlayer = ({
           preview={backdrop || poster || (currentEp && epStill(currentEp)) || ""} />
       )}
 
-      {/* Skip Intro / Skip Recap — bottom-right, there whether or not the
-          controls are, above them when they are. */}
-      {skipSpan && !showEndCard && !locked && (
+      {/* Watch Party live banners: Waiting for buffering, Syncing, Notices, Room Errors */}
+      {partyActive && party.waitingFor.length > 0 && !locked && (
+        <div className="absolute top-16 sm:top-24 inset-x-0 z-[72] flex justify-center pointer-events-none px-4">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/80 backdrop-blur-md border border-amber-400/30 text-white text-xs font-semibold shadow-2xl">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
+            <span>Waiting for {party.waitingFor.map((w) => w.name).join(", ")}…</span>
+          </div>
+        </div>
+      )}
+      {partyActive && syncingParty && !locked && (
+        <div className="absolute top-24 sm:top-32 inset-x-0 z-[72] flex justify-center pointer-events-none px-4">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/80 border border-blue-400/30 text-blue-300 text-xs font-bold shadow-xl">
+            <Loader2 className="w-3 h-3 animate-spin" />
+            <span>Syncing…</span>
+          </div>
+        </div>
+      )}
+      {(party?.notice || party?.roomError) && (
+        <div className="absolute top-16 sm:top-24 left-4 sm:left-8 z-[76] pointer-events-none max-w-[80vw]">
+          <div className={`px-3.5 py-2 rounded-xl backdrop-blur-md border text-xs font-semibold shadow-2xl ${
+            party.roomError ? "bg-red-950/90 border-red-400/40 text-red-100 pointer-events-auto" : "bg-black/80 border-white/15 text-white"
+          }`}>
+            <span>{party.roomError ? party.roomError.message : party.notice}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Skip Intro / Skip Recap — bottom-right, solo/host only (hidden for guests) */}
+      {skipSpan && !showEndCard && !locked && !isPartyGuest && (
         <button onClick={(e) => { e.stopPropagation(); skipTo(skipSpan.end); }}
           className={`absolute right-4 sm:right-8 z-[65] px-4 sm:px-6 py-2 sm:py-2.5 rounded-md bg-white/95 hover:bg-white text-black text-sm sm:text-base font-bold shadow-2xl transition-all duration-300 active:scale-95 animate-in fade-in slide-in-from-right-4
             ${showControls ? "bottom-28 sm:bottom-36" : "bottom-8 sm:bottom-12"}`}>
@@ -3450,8 +3704,8 @@ const VideoPlayer = ({
               className="hidden sm:inline-flex items-center gap-1 text-white hover:text-blue-400 active:scale-90 transition-all">
               <span className="text-lg font-medium tabular-nums">10</span><ChevronsRight className="w-7 h-7" /></button>
 
-            {/* A phone's Next Episode; wider screens have it at the top right. */}
-            {hasNextEpisode && (
+            {/* A phone's Next Episode (solo/host only). */}
+            {hasNextEpisode && !isPartyGuest && (
                 <button onClick={playNext} aria-label="Next episode"
                   className="sm:hidden p-2 bg-blue-600/20 border border-blue-500/40 rounded-lg hover:bg-blue-600 transition-all text-white flex items-center shrink-0 active:scale-90">
                     <SkipForward className="w-[18px] h-[18px]" fill="currentColor" />
@@ -3526,11 +3780,13 @@ const VideoPlayer = ({
               className="min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all text-white/85 hover:text-white active:scale-90">
               <Lock className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
             </button>
-            <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('speed'); }} aria-label="Playback speed"
-              className={`min-h-11 min-w-11 inline-flex items-center justify-center px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>
-              {playbackRate === 1 ? '1x' : `${playbackRate}x`}
-              {sleepTimer && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" aria-label="Sleep timer active" />}
-            </button>
+            {!isPartyGuest && (
+              <button onClick={(e) => { openerBtnRef.current = e.currentTarget; setShowSettings('speed'); }} aria-label="Playback speed"
+                className={`min-h-11 min-w-11 inline-flex items-center justify-center px-2 py-2 sm:px-2.5 sm:py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-black leading-none active:scale-90 ${showSettings === 'speed' ? 'text-blue-400' : 'text-white'}`}>
+                {playbackRate === 1 ? '1x' : `${playbackRate}x`}
+                {sleepTimer && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" aria-label="Sleep timer active" />}
+              </button>
+            )}
             <button onClick={handleFullscreen} aria-label={isFullScreen || cssFullScreen ? "Exit fullscreen" : "Fullscreen"}
               className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
                 ? <Minimize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
