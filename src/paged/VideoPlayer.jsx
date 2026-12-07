@@ -546,6 +546,7 @@ const VideoPlayer = ({
     }
   }, [jumpToTime]);
 
+  const keyActionsRef = useRef({});
   const handleKeyDown = useCallback((e) => {
     const k = e.key.toLowerCase();
     if (k === "escape") {
@@ -564,22 +565,23 @@ const VideoPlayer = ({
       bumpControls();
       return;
     }
+    const { togglePlay: doTogglePlay, handleFullscreen: doFullscreen, changeSubtitles: doChangeSubtitles, applySpeed: doApplySpeed } = keyActionsRef.current;
     switch (k) {
-      case " ": case "k": e.preventDefault(); togglePlay(); break;
-      case "f": e.preventDefault(); handleFullscreen(); break;
+      case " ": case "k": e.preventDefault(); doTogglePlay?.(); break;
+      case "f": e.preventDefault(); doFullscreen?.(); break;
       case "m": setIsMuted(prev => !prev); break;
       case "arrowright": case "l": nudgeSeek(10, "fwd"); break;
       case "arrowleft":  case "j": nudgeSeek(-10, "back"); break;
       case "arrowup":   e.preventDefault(); setVolume(v2 => Math.min(1, +(v2 + 0.1).toFixed(2))); setIsMuted(false); break;
       case "arrowdown": e.preventDefault(); setVolume(v2 => Math.max(0, +(v2 - 0.1).toFixed(2))); break;
-      case "c": changeSubtitles(currentSubtitleId === -1 ? (subtitleTracks.length ? 0 : -1) : -1); break;
-      case ">": case ".": applySpeed(Math.min(2, playbackRate + 0.25)); break;
-      case "<": case ",": applySpeed(Math.max(0.5, playbackRate - 0.25)); break;
+      case "c": doChangeSubtitles?.(currentSubtitleId === -1 ? (subtitleTracks.length ? 0 : -1) : -1); break;
+      case ">": case ".": doApplySpeed?.(Math.min(2, playbackRate + 0.25)); break;
+      case "<": case ",": doApplySpeed?.(Math.max(0.5, playbackRate - 0.25)); break;
       case "n": if (hasNextEpisode) onEpisodeClick(nextEpData, currentIndex + 1); break;
       default: break;
     }
     bumpControls();
-  }, [showSettings, showMoreLike, isPlaying, hasNextEpisode, nextEpData, currentIndex, onEpisodeClick,
+  }, [showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, nextEpData, currentIndex, onEpisodeClick,
       bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
@@ -1435,6 +1437,7 @@ const VideoPlayer = ({
     setCurrentSubtitleId(id);
     setShowSettings(null);
   };
+  keyActionsRef.current = { togglePlay, handleFullscreen, changeSubtitles, applySpeed };
 
   const handleSubtitleUpload = async (e) => {
     const file = e.target.files[0];
