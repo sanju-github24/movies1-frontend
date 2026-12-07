@@ -64,6 +64,15 @@ const AUDIO_PREF_KEY = "preferred_audio_lang";
 // Last sustained throughput (bits/s) — seeds the ABR estimate on the next load so
 // the very first fragment is already the right quality.
 const BW_KEY = "hls_bw_estimate_v1";
+const PLAYER_PREFS_KEY = "anchorhd_player_prefs_v1";
+const loadPlayerPrefs = () => {
+  try { return JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) || "{}") || {}; } catch { return {}; }
+};
+const savePlayerPrefs = (patch) => {
+  try {
+    localStorage.setItem(PLAYER_PREFS_KEY, JSON.stringify({ ...loadPlayerPrefs(), ...patch }));
+  } catch { /* ignore storage errors */ }
+};
 
 // A stream we fetch through a proxy — the StreamX worker or the backend's CORS
 // proxy — where every request costs an extra hop.
@@ -260,8 +269,11 @@ const VideoPlayer = ({
   const alongPlayer = (pt, rect) => (rotatedRef.current
     ? { pos: (pt?.clientY ?? 0) - rect.top, len: rect.height }
     : { pos: (pt?.clientX ?? 0) - rect.left, len: rect.width });
-  const [volume, setVolume] = useState(1);
-  const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(() => {
+    const v = Number(loadPlayerPrefs().volume);
+    return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 1;
+  });
+  const [isMuted, setIsMuted] = useState(() => Boolean(loadPlayerPrefs().isMuted));
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
   /* On a phone the slider closes itself 3 s after the last touch on it; with a
      mouse it follows hover instead, so this only runs from touch paths. */
@@ -292,7 +304,10 @@ const VideoPlayer = ({
   const [showSettings, setShowSettings] = useState(null);
   const openerBtnRef = useRef(null);
   const prevPanelOpenRef = useRef(false);
-  const [playbackRate, setPlaybackRate] = useState(1);
+  const [playbackRate, setPlaybackRate] = useState(() => {
+    const r = Number(loadPlayerPrefs().playbackRate);
+    return [0.5, 0.75, 1, 1.25, 1.5, 2].includes(r) ? r : 1;
+  });
   const [hoverTime, setHoverTime] = useState(null);   // scrub preview time (null = hidden)
   const [hoverPct, setHoverPct] = useState(0);
   const [previewHasFrame, setPreviewHasFrame] = useState(false);  // hide black until a frame decodes
@@ -682,11 +697,11 @@ const VideoPlayer = ({
     switch (k) {
       case " ": case "k": e.preventDefault(); doTogglePlay?.(); break;
       case "f": e.preventDefault(); doFullscreen?.(); break;
-      case "m": setIsMuted(prev => !prev); break;
+      case "m": setIsMuted(prev => { const next = !prev; savePlayerPrefs({ isMuted: next }); return next; }); break;
       case "arrowright": case "l": nudgeSeek(10, "fwd"); break;
       case "arrowleft":  case "j": nudgeSeek(-10, "back"); break;
-      case "arrowup":   e.preventDefault(); setVolume(v2 => Math.min(1, +(v2 + 0.1).toFixed(2))); setIsMuted(false); break;
-      case "arrowdown": e.preventDefault(); setVolume(v2 => Math.max(0, +(v2 - 0.1).toFixed(2))); break;
+      case "arrowup":   e.preventDefault(); setVolume(v2 => { const n = Math.min(1, +(v2 + 0.1).toFixed(2)); savePlayerPrefs({ volume: n, isMuted: false }); return n; }); setIsMuted(false); break;
+      case "arrowdown": e.preventDefault(); setVolume(v2 => { const n = Math.max(0, +(v2 - 0.1).toFixed(2)); savePlayerPrefs({ volume: n }); return n; }); break;
       case "c": doChangeSubtitles?.(currentSubtitleId === -1 ? (subtitleTracks.length ? 0 : -1) : -1); break;
       case ">": case ".": doApplySpeed?.(Math.min(2, playbackRate + 0.25)); break;
       case "<": case ",": doApplySpeed?.(Math.max(0.5, playbackRate - 0.25)); break;
@@ -907,13 +922,25 @@ const VideoPlayer = ({
         setLevels(hls.levels || []);
       };
 
-      // Turn ON the default embedded subtitle once, when tracks first appear. Streams
-      // without subtitles simply stay off. The user can still switch/disable it.
+      // Restore remembered subtitle preference (on/off + language), else turn ON default embedded track.
       const maybeEnableDefaultSub = (h) => {
         if (appliedSubRef.current) return;
         const tracks = h.subtitleTracks || [];
         if (!tracks.length) return;
-        const di = Math.max(0, tracks.findIndex((t) => t.default));
+        const prefs = loadPlayerPrefs();
+        if (prefs.subOn === false) {
+          h.subtitleTrack = -1;
+          h.subtitleDisplay = false;
+          setCurrentSubtitleId(-1);
+          appliedSubRef.current = true;
+          return;
+        }
+        let di = -1;
+        if (prefs.subLang) {
+          di = tracks.findIndex((t) => audioMatchesLang(t, prefs.subLang)
+            || String(t.name || "").toLowerCase() === String(prefs.subLang).toLowerCase());
+        }
+        if (di < 0) di = Math.max(0, tracks.findIndex((t) => t.default));
         h.subtitleTrack = di;
         h.subtitleDisplay = true;
         setCurrentSubtitleId(di);
@@ -1174,8 +1201,17 @@ const VideoPlayer = ({
         setIsBuffering(false);
         const tt = Array.from(video.textTracks || []).map((t, i) => ({ id: i, name: t.label || t.language, lang: t.language }));
         setSubtitleTracks(tt);
-        for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = "disabled"; // default OFF
-        setCurrentSubtitleId(-1);
+        const prefs = loadPlayerPrefs();
+        let pick = -1;
+        if (prefs.subOn === true && tt.length > 0) {
+          if (prefs.subLang) {
+            pick = tt.findIndex((t) => audioMatchesLang(t, prefs.subLang)
+              || String(t.name || "").toLowerCase() === String(prefs.subLang).toLowerCase());
+          }
+          if (pick < 0) pick = 0;
+        }
+        for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = i === pick ? "showing" : "disabled";
+        setCurrentSubtitleId(pick);
         tryAutoplay();
       };
 
@@ -1408,6 +1444,7 @@ const VideoPlayer = ({
 
   const applySpeed = (rate) => {
     setPlaybackRate(rate);
+    savePlayerPrefs({ playbackRate: rate });
     if (videoRef.current) videoRef.current.playbackRate = rate;
     setShowSettings(null);
   };
@@ -1552,6 +1589,16 @@ const VideoPlayer = ({
     const tracks = videoRef.current.textTracks;
     for (let i = 0; i < tracks.length; i++) {
         tracks[i].mode = (id === 999 && i === tracks.length - 1) || (id !== -1 && id !== 999 && i === id) ? 'showing' : 'disabled';
+    }
+    if (id === -1) {
+      savePlayerPrefs({ subOn: false });
+    } else if (id === 999) {
+      savePlayerPrefs({ subOn: true });
+    } else {
+      const hSub = hlsRef.current?.subtitleTracks?.[id];
+      const vSub = tracks?.[id];
+      const subLang = hSub?.lang || hSub?.name || vSub?.language || vSub?.label || "";
+      savePlayerPrefs({ subOn: true, ...(subLang ? { subLang } : {}) });
     }
     setCurrentSubtitleId(id);
     setShowSettings(null);
@@ -2304,7 +2351,9 @@ const VideoPlayer = ({
                        while it is open mutes / unmutes. It tucks away on its own. */
                     const touch = window.matchMedia?.("(hover: none)").matches;
                     if (touch && !showVolumeSlider) { setShowVolumeSlider(true); armVolumeHide(); return; }
-                    setIsMuted(!isMuted);
+                    const nextMuted = !isMuted;
+                    setIsMuted(nextMuted);
+                    savePlayerPrefs({ isMuted: nextMuted });
                     if (touch) armVolumeHide();
                   }}
                   className="hover:text-blue-500 transition-colors active:scale-90">{isMuted ? <VolumeX className="w-[22px] h-[22px] sm:w-7 sm:h-7"/> : <Volume2 className="w-[22px] h-[22px] sm:w-7 sm:h-7"/>}</button>
@@ -2317,7 +2366,7 @@ const VideoPlayer = ({
                   showVolumeSlider ? "ml-2 w-28 md:w-36 opacity-100 px-2" : "w-0 opacity-0 px-0"}`}>
                     <input type="range" min="0" max="1" step="0.01" aria-label="Volume"
                       value={isMuted ? 0 : volume}
-                      onChange={(e) => { const v = parseFloat(e.target.value); setVolume(v); setIsMuted(v === 0); armVolumeHide(); }}
+                      onChange={(e) => { const v = parseFloat(e.target.value); setVolume(v); setIsMuted(v === 0); savePlayerPrefs({ volume: v, isMuted: v === 0 }); armVolumeHide(); }}
                       className="hs-volume w-full cursor-pointer"
                       style={{ "--fill": `${Math.round((isMuted ? 0 : volume) * 100)}%` }} />
                 </div>
