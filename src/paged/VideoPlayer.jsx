@@ -2054,15 +2054,19 @@ const VideoPlayer = ({
   useEffect(() => {
     if (!isPlaying || ratingShownRef.current) return;
     ratingShownRef.current = true;
+    // Do not flash the opening rating card if already deep into playback (resume / joining mid-movie).
+    if ((videoRef.current?.currentTime || 0) > 60) return;
     setShowRating(true);
     // Clean start, like Hotstar: the card alone, controls tucked away so it never
     // sits on top of the title or the Quality/Audio icons.
     setShowControls(false);
     showControlsRef.current = false;
+  }, [isPlaying]);
+  useEffect(() => {
+    if (!showRating) return undefined;
     const t = setTimeout(() => setShowRating(false), 5000);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying]);
+  }, [showRating]);
   // New source → show the card again for the next title/episode.
   useEffect(() => { ratingShownRef.current = false; setShowRating(false); }, [src]);
 
@@ -2740,7 +2744,7 @@ const VideoPlayer = ({
       {/* Only while the HUD is hidden, so it never overlaps the title or the
           top-right Quality / Audio icons — moving the mouse brings the controls
           up and fades the card out, exactly like Hotstar. */}
-      <div className={`absolute top-0 inset-x-0 p-5 sm:p-8 md:p-10 flex items-start justify-between z-[80] pointer-events-none transition-opacity duration-700 ${showRating && !showControls ? "opacity-100" : "opacity-0"}`}>
+      <div className={`absolute top-0 inset-x-0 p-5 sm:p-8 md:p-10 flex items-start justify-between z-[80] pointer-events-none transition-opacity duration-700 ${showRating && isPlaying && !showControls && !pausedDetails && !locked ? "opacity-100" : "opacity-0"}`}>
         <div className="flex items-stretch gap-3">
           <span className="w-[3px] rounded-full bg-blue-500 shrink-0" />
           <div className="min-w-0">
