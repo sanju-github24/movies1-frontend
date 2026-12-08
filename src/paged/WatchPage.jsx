@@ -947,19 +947,27 @@ const WatchHtmlPage = () => {
   const playOurHls = useCallback(async (preferLink = null) => {
     const link = preferLink || movieMeta?.hls_url || movieMeta?.video_url;
     if (!link) return;
-    setMxResolving(true);
+    const seq = ++playSeqRef.current;
+    setMxResolving(false);
+    setResolvingLabel("");
+    setResumeStart(getResumeTime(movieMeta.slug || routeSlug));   // resume movie
+    setFinalSource("");
+    setSourceType("hls");
+    setVideoTitle(movieMeta.title || routeSlug);
+    setShowOverlay(true);
     try {
       const url = await resolveStreamLink(link);   // usually already signed on page load
+      if (seq !== playSeqRef.current) return;
       if (url) {
         const multi = await mkvChoices(url);
-        setResumeStart(getResumeTime(movieMeta.slug || routeSlug));   // resume movie
+        if (seq !== playSeqRef.current) return;
         setFinalSource(multi || maybeProxy(url));   // signed m3u8 / direct URL / proxied 3rd-party HLS
-        setSourceType("hls");
-        setVideoTitle(movieMeta.title || routeSlug);
-        setShowOverlay(true);
+      } else {
+        setShowOverlay(false);
       }
-    } catch { /* ignore — user can pick another server */ }
-    setMxResolving(false);
+    } catch {
+      if (seq === playSeqRef.current) setShowOverlay(false);
+    }
   }, [movieMeta, routeSlug, maybeProxy, resolveStreamLink, mkvChoices]);
 
   /* ── Play one episode's stream link in our rich VideoPlayer (episode-wise). ── */
@@ -975,19 +983,23 @@ const WatchHtmlPage = () => {
     const saved = readOne(movieMeta?.slug || routeSlug);
     const epNo = ep.episodeNumberInSeason || ep.episode || null;
     const sameEp = saved && String(saved.season) === String(ep.season || 1) && String(saved.episode) === String(epNo);
-    setMxResolving(true);
-    const url = await resolveStreamLink(link);
-    if (seq !== playSeqRef.current) return false;   // another episode was picked meanwhile
     setMxResolving(false);
-    if (!url) return false;
+    setResolvingLabel("");
     setResumeStart(sameEp ? (saved.time || 0) : 0);
     setCurrentOverlayEp(ep);
-    const multi = await mkvChoices(url);   // a multi-audio MKV: a choice per language
-    if (seq !== playSeqRef.current) return false;
-    setFinalSource(multi || maybeProxy(url));    // proxy 3rd-party HLS; our own streams pass through
+    setFinalSource("");
     setSourceType("hls");               // → the rich VideoPlayer (with episode switcher)
     setVideoTitle(`${movieMeta?.title || routeSlug} — S${ep.season || 1}E${epNo || 1}`);
     setShowOverlay(true);
+    const url = await resolveStreamLink(link);
+    if (seq !== playSeqRef.current) return false;   // another episode was picked meanwhile
+    if (!url) {
+      setShowOverlay(false);
+      return false;
+    }
+    const multi = await mkvChoices(url);   // a multi-audio MKV: a choice per language
+    if (seq !== playSeqRef.current) return false;
+    setFinalSource(multi || maybeProxy(url));    // proxy 3rd-party HLS; our own streams pass through
     prefetchRef.current?.(nextEpisodeRef.current?.(ep));   // the next one, ready when it is wanted
     return true;
   }, [resolveStreamLink, movieMeta, routeSlug, maybeProxy, mkvChoices]);
@@ -1094,7 +1106,6 @@ const WatchHtmlPage = () => {
   }, []);
 
   const playAnchorTmdb = useCallback(async (ep, kind = "anchor") => {
-    const mb = kind === "movibox" || kind === "tamilmv" || kind === "hdplay4u";
     const who = kind === "movibox" ? "AnchorMB" : kind === "tamilmv" ? "AnchorTMV" : kind === "hdplay4u" ? "HDPlay4u" : "AnchorHD";
     const TV = movieMeta.content_type === "tv" || episodes.length > 0 || !!ep;
     const s = ep?.season || 1, e = ep?.episodeNumberInSeason || ep?.episode || 1;
@@ -1111,16 +1122,19 @@ const WatchHtmlPage = () => {
     const search = tmdbSearchFor(ep, kind);   // often already searched — fetched ahead, or watched before
     search.at = -1;
     tmdbIterRef.current = search;
-    setTmdbSources(search.items.filter((x) => !x.bad));
-    const alreadyPreloaded = search.items.some((x) => !x.bad);
-    if (!alreadyPreloaded) {
-      setResolvingLabel(mb ? `Finding every language on ${who}…` : "Finding the best AnchorHD stream…");
-      setMxResolving(true);
-    }
-    const found = await nextTmdbStream();
-    if (seq !== playSeqRef.current || tmdbIterRef.current !== search) return;   // another pick meanwhile
+    const preloaded = search.items.filter((x) => !x.bad);
+    setTmdbSources(preloaded);
     setMxResolving(false);
     setResolvingLabel("");
+    // Launch the VideoPlayer immediately without blocking behind a full-page "Finding best server" overlay.
+    if (ep) setCurrentOverlayEp(ep);
+    setResumeStart(resumeAt);
+    setFinalSource("");
+    setSourceType("hls");
+    setVideoTitle(TV ? `${movieMeta.title || routeSlug} — S${s}E${e}` : (movieMeta.title || routeSlug));
+    setShowOverlay(true);
+    const found = await nextTmdbStream();
+    if (seq !== playSeqRef.current || tmdbIterRef.current !== search) return;   // another pick meanwhile
     if (!found) {
       tmdbIterRef.current = null;
       tmdbCacheRef.current.delete(search.key);   // ask again next time
@@ -1128,15 +1142,15 @@ const WatchHtmlPage = () => {
       // than leave a dead button. (Its corner switcher offers the others.)
       const next = availableServers.find(sv => sv.id === "vidrift") || availableServers.find(sv => sv.id === "imdb_reader");
       toast.info(next ? `${who} couldn't find this one — trying ${next.name}` : `${who} couldn't find this one`);
-      if (next) { setActiveServer(next); handlePlayActionRef.current?.(ep, next.id); }
+      if (next) {
+        setActiveServer(next);
+        handlePlayActionRef.current?.(ep, next.id);
+      } else {
+        setShowOverlay(false);
+      }
       return;
     }
-    if (ep) setCurrentOverlayEp(ep);
-    setResumeStart(resumeAt);
     setFinalSource(found.url);
-    setSourceType("hls");
-    setVideoTitle(TV ? `${movieMeta.title || routeSlug} — S${s}E${e}` : (movieMeta.title || routeSlug));
-    setShowOverlay(true);
     setTmdbSources(search.items.filter((x) => !x.bad));
     /* Keep collecting while it plays, so the language and quality choices
        fill in — as far as India4Movies, the last source, whose language

@@ -462,12 +462,12 @@ const VideoPlayer = ({
     pausedSinceRef.current = isPlaying ? 0 : Date.now();
   }, [isPlaying]);
   const [isBuffering, setIsBuffering] = useState(true);
-  const [showBuffering, setShowBuffering] = useState(false);
+  const [showBuffering, setShowBuffering] = useState(() => !src);
   useEffect(() => {
-    if (!isBuffering) { setShowBuffering(false); return undefined; }
-    const t = setTimeout(() => setShowBuffering(true), 400);
+    if (!isBuffering && src) { setShowBuffering(false); return undefined; }
+    const t = setTimeout(() => setShowBuffering(true), src ? 400 : 0);
     return () => clearTimeout(t);
-  }, [isBuffering]);
+  }, [isBuffering, src]);
   const [currentTime, setCurrentTime] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -1647,7 +1647,11 @@ const VideoPlayer = ({
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !src) return;
+    if (!src) {
+      setIsBuffering(true);
+      return;
+    }
+    if (!video) return;
     /* Block MovieBox notice / warning m3u8 streams aggressively.  The raw
        URL or a worker-wrapped version of it (where the original lives inside
        an encoded query parameter) must both be caught. */
