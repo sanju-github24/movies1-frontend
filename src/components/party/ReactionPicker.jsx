@@ -19,9 +19,9 @@ function intensityFromHoldElapsed(elapsedMs) {
 
 /**
  * Genre-aware, accessible Watch Party reaction picker with hold-to-charge intensity.
- * - Quick tap / Enter -> intensity 1
+ * - Quick tap / Enter / click -> intensity 1
  * - Hold >= 350 ms -> ring fills over 900 ms (<60% -> 2, >=60% -> 3)
- * - Leaving pointer / cancel / blur / Escape / closing cancels without sending
+ * - Leaving pointer / cancel / blur / Escape / closing cancels charging cleanly
  * - Supports pointer/touch and TV remote arrow navigation without number shortcuts
  */
 export default function ReactionPicker({
@@ -39,7 +39,7 @@ export default function ReactionPicker({
   const itemRefs = useRef([]);
 
   const holdRef = useRef(null); // { id, mode: "pointer" | "keyboard", startedAt, delayTimer, rafId }
-  const suppressClickRef = useRef(false);
+  const lastPointerPickAtRef = useRef(0);
   const prevOpenRef = useRef(open);
 
   const { row1, row2 } = useMemo(() => getPickerRowsForGenres(genres), [genres]);
@@ -67,13 +67,13 @@ export default function ReactionPicker({
     [onInteract]
   );
 
-  // Reset grid & active charge cleanly on close; focus first item on open
+  // Reset grid & active charge cleanly on close; focus first item on open without scrolling
   useEffect(() => {
     if (open && !prevOpenRef.current) {
       setShowAll(false);
       cancelCharge(false);
       requestAnimationFrame(() => {
-        itemRefs.current[0]?.focus?.();
+        itemRefs.current[0]?.focus?.({ preventScroll: true });
       });
     } else if (!open && prevOpenRef.current) {
       setShowAll(false);
@@ -82,7 +82,6 @@ export default function ReactionPicker({
     prevOpenRef.current = open;
   }, [open, cancelCharge]);
 
-  // Cancel active charge if cooldown activates or component unmounts
   useEffect(() => {
     if (coolingDown) cancelCharge(false);
   }, [coolingDown, cancelCharge]);
@@ -156,7 +155,7 @@ export default function ReactionPicker({
       }
       onInteract?.();
 
-      const totalItems = orderedIds.length + 1; // reactions + toggle button ("More" / "Less")
+      const totalItems = orderedIds.length + 1;
       const activeIdx = itemRefs.current.findIndex((el) => el === document.activeElement);
       if (activeIdx === -1) return;
 
@@ -202,7 +201,7 @@ export default function ReactionPicker({
       }
 
       if (nextIdx >= 0) {
-        itemRefs.current[nextIdx]?.focus?.();
+        itemRefs.current[nextIdx]?.focus?.({ preventScroll: true });
       }
     },
     [open, orderedIds.length, row1.length, columns, showAll, cancelCharge, onClose, onInteract]
@@ -229,29 +228,25 @@ export default function ReactionPicker({
         aria-label={meta.label}
         disabled={coolingDown}
         onPointerDown={(e) => {
+          e.stopPropagation();
           if (e.button !== undefined && e.button !== 0) return;
-          suppressClickRef.current = false;
           beginHold(id, "pointer");
         }}
-        onPointerUp={() => {
+        onPointerUp={(e) => {
+          e.stopPropagation();
           if (holdRef.current?.id === id && holdRef.current?.mode === "pointer") {
-            suppressClickRef.current = true;
-            setTimeout(() => {
-              suppressClickRef.current = false;
-            }, 0);
+            lastPointerPickAtRef.current = Date.now();
             finishHold(id, "pointer");
           }
         }}
-        onPointerLeave={() => {
+        onPointerLeave={(e) => {
+          e.stopPropagation();
           if (holdRef.current?.id === id && holdRef.current?.mode === "pointer") {
-            suppressClickRef.current = true;
-            setTimeout(() => {
-              suppressClickRef.current = false;
-            }, 0);
             cancelCharge(true);
           }
         }}
-        onPointerCancel={() => {
+        onPointerCancel={(e) => {
+          e.stopPropagation();
           if (holdRef.current?.id === id && holdRef.current?.mode === "pointer") {
             cancelCharge(true);
           }
@@ -278,10 +273,7 @@ export default function ReactionPicker({
         }}
         onClick={(e) => {
           e.stopPropagation();
-          if (suppressClickRef.current) {
-            suppressClickRef.current = false;
-            return;
-          }
+          if (Date.now() - lastPointerPickAtRef.current < 450) return;
           if (!coolingDown) {
             onPick?.(id, 1);
           }
@@ -336,6 +328,8 @@ export default function ReactionPicker({
       role="menu"
       aria-label="Watch party reactions"
       onClick={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
       onKeyDown={handleContainerKeyDown}
       onPointerMove={() => {
         if (!holdRef.current) onInteract?.();

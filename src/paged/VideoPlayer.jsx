@@ -350,7 +350,7 @@ const VideoPlayer = ({
   const startTimeRef = useRef(startTime);
   startTimeRef.current = startTime;   // read by the loader effect without re-running it
   const showControlsRef = useRef(true);      // read inside timers without re-binding
-  const tapRef = useRef({ t: 0, x: 0, id: 0 });
+  const tapRef = useRef({ t: 0, x: 0, id: 0, wasControlsVisible: true });
   const holdTimer = useRef(null);
   const heldRef = useRef(false);             // long-press speed boost is active
   const prevRateRef = useRef(1);
@@ -1455,6 +1455,7 @@ const VideoPlayer = ({
       setSpeedBoost(true);
     }, 550);
     tapRef.current.x = x;
+    tapRef.current.wasControlsVisible = showControlsRef.current;
     swipeRef.current = {
       startX: x,
       startY: y,
@@ -1568,31 +1569,38 @@ const VideoPlayer = ({
     const zone = a && a.len ? a.pos / a.len : 0.5;
     const now = Date.now();
     const prev = tapRef.current;
+    const hadControlsAtStart = Boolean(prev.wasControlsVisible);
     const zoneSide = zone < 0.35 ? "back" : zone > 0.65 ? "fwd" : null;
 
     if (zoneSide && seekFlashRef.current.side === zoneSide && now - seekFlashRef.current.at < 700) {
-      tapRef.current = { t: 0, x, id: 0 };
+      tapRef.current = { t: 0, x, id: 0, wasControlsVisible: showControlsRef.current };
       nudgeSeek(zoneSide === "back" ? -10 : 10, zoneSide);
       bumpControls();
       return;
     }
 
     if (now - prev.t < 320 && Math.abs(x - prev.x) < 80) {   // ── double tap ──
-      tapRef.current = { t: 0, x, id: 0 };
+      tapRef.current = { t: 0, x, id: 0, wasControlsVisible: showControlsRef.current };
       if (zone < 0.35) nudgeSeek(-10, "back");
       else if (zone > 0.65) nudgeSeek(10, "fwd");
-      else keyActionsRef.current?.togglePlay?.();
+      else if (hadControlsAtStart) keyActionsRef.current?.togglePlay?.();
       bumpControls();
       return;
     }
 
+    if (!hadControlsAtStart) {
+      // Controls were hidden when this tap started: only show controls cleanly, never pause!
+      tapRef.current = { t: now, x, id: 0, wasControlsVisible: true };
+      bumpControls(true);
+      return;
+    }
+
     const id = now;
-    tapRef.current = { t: now, x, id };
+    tapRef.current = { t: now, x, id, wasControlsVisible: true };
     setTimeout(() => {
       if (tapRef.current.id !== id) return;      // a double tap consumed it
-      if (!showControlsRef.current) bumpControls(true);      // tap 1 → just show
-      else if (videoRef.current?.paused) { keyActionsRef.current?.togglePlay?.(); bumpControls(true); }
-      else { keyActionsRef.current?.togglePlay?.(); bumpControls(true); }            // tap 2 → play/pause
+      keyActionsRef.current?.togglePlay?.();
+      bumpControls(true);
     }, 300);
   }, [locked, alongPlayer, endHold, showSettings, nudgeSeek, bumpControls, jumpToTime]);
 
@@ -2920,7 +2928,7 @@ const VideoPlayer = ({
           : { inset: 0, width: "100vw", height: "100dvh" }) : {}),
       }}
       onMouseMove={() => {
-        if (locked) return;
+        if (locked || Date.now() - lastTouchRef.current < 900) return;
         if (showSettings || showVolumeSlider) { bumpControls(true); clearTimeout(hideTimer.current); return; }
         bumpControls(true);
       }}
@@ -2939,7 +2947,7 @@ const VideoPlayer = ({
         onClick={() => {
           // Touch devices emit a click after touchend — the gesture handler
           // already dealt with it.
-          if (locked || Date.now() - lastTouchRef.current < 700) return;
+          if (locked || Date.now() - lastTouchRef.current < 900) return;
           togglePlay();
           bumpControls(true);
         }}
@@ -4346,14 +4354,26 @@ const VideoPlayer = ({
                   open={partyReactions.pickerOpen}
                   genres={genres}
                   coolingDown={partyReactions.coolingDown}
-                  onPick={(id, intensity) => partyReactions.pickReaction(id, intensity)}
+                  onPick={(id, intensity) => {
+                    partyReactions.pickReaction(id, intensity);
+                    bumpControls(true);
+                  }}
                   onClose={partyReactions.closePicker}
-                  onHoldStart={partyReactions.pausePickerTimer}
-                  onInteract={partyReactions.resetPickerTimer}
+                  onHoldStart={() => {
+                    partyReactions.pausePickerTimer();
+                    clearTimeout(hideTimer.current);
+                  }}
+                  onInteract={() => {
+                    partyReactions.resetPickerTimer();
+                    bumpControls(true);
+                  }}
                 />
                 <button
                   type="button"
-                  onClick={partyReactions.togglePicker}
+                  onClick={() => {
+                    partyReactions.togglePicker();
+                    bumpControls(true);
+                  }}
                   aria-label="Open emoji reactions"
                   aria-expanded={partyReactions.pickerOpen}
                   className={`min-h-11 min-w-10 sm:min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${

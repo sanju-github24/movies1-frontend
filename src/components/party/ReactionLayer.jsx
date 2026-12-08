@@ -3,7 +3,6 @@ import ReactionArtwork from "./ReactionArtwork";
 import { REACTION_BY_ID } from "./reactionCatalog";
 import {
   allocateParticleCounts,
-  detectLowEndDevice,
   getReactionEffectProfile,
 } from "./reactionEffects";
 
@@ -132,8 +131,7 @@ export default function ReactionLayer({
   moment = null,
   onSpriteEnd,
 }) {
-  const isLowEnd = useMemo(() => detectLowEndDevice(), []);
-  const reduceEffects = Boolean(simpleMode || isLowEnd);
+  const reduceEffects = Boolean(simpleMode);
 
   const particleCounts = useMemo(
     () => allocateParticleCounts(sprites, reduceEffects),
@@ -152,16 +150,16 @@ export default function ReactionLayer({
       <style>{`
         @keyframes prx-float-up {
           0%   { transform: translate3d(-50%, 0, 0); opacity: 0; }
-          8%   { transform: translate3d(-50%, -18px, 0); opacity: 1; }
-          70%  { transform: translate3d(-50%, -158px, 0) scale(1); opacity: 1; }
-          100% { transform: translate3d(-50%, -228px, 0) scale(0.76); opacity: 0; }
+          8%   { transform: translate3d(-50%, -14px, 0); opacity: 1; }
+          70%  { transform: translate3d(-50%, -118px, 0) scale(1); opacity: 1; }
+          100% { transform: translate3d(-50%, -175px, 0) scale(0.76); opacity: 0; }
         }
         @keyframes prx-float-fast {
           0%   { transform: translate3d(-50%, 0, 0); opacity: 0; }
-          8%   { transform: translate3d(-50%, -18px, 0); opacity: 1; }
-          56%  { transform: translate3d(-50%, -140px, 0) scale(1); opacity: 1; }
-          92%  { transform: translate3d(-50%, -220px, 0) scale(0.68); opacity: 0; }
-          100% { transform: translate3d(-50%, -228px, 0) scale(0.68); opacity: 0; }
+          8%   { transform: translate3d(-50%, -14px, 0); opacity: 1; }
+          56%  { transform: translate3d(-50%, -106px, 0) scale(1); opacity: 1; }
+          92%  { transform: translate3d(-50%, -168px, 0) scale(0.68); opacity: 0; }
+          100% { transform: translate3d(-50%, -175px, 0) scale(0.68); opacity: 0; }
         }
         @keyframes prx-pop-entry {
           0%   { transform: scale(0.4); opacity: 0.2; }
@@ -429,7 +427,7 @@ export default function ReactionLayer({
         return (
           <div
             key={sp.key}
-            className={`prx-lane absolute bottom-[84px] flex flex-col items-center ${
+            className={`prx-lane absolute bottom-14 sm:bottom-[84px] touch-land:bottom-12 flex flex-col items-center ${
               profile.exitFast && !reduceEffects ? "prx-lane-fast" : ""
             }`}
             style={{

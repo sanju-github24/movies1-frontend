@@ -20,10 +20,7 @@ export function detectLowEndDevice() {
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent || "";
   if (TV_OR_LOW_END_UA_RE.test(ua)) return true;
-  if (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 2) return true;
-  if (typeof navigator.hardwareConcurrency === "number" && navigator.hardwareConcurrency <= 2) {
-    return true;
-  }
+  if (typeof navigator.deviceMemory === "number" && navigator.deviceMemory <= 1) return true;
   return false;
 }
 
