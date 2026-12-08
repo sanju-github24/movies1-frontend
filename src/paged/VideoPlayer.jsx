@@ -7,8 +7,8 @@ import useWatchParty from "../hooks/useWatchParty";
 import usePartyReactions from "../hooks/usePartyReactions";
 import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
 import ReactionLayer from "../components/party/ReactionLayer";
-import ReactionArtwork from "../components/party/ReactionArtwork";
-import { REACTION_CATALOG, PICKER_ROW1_IDS, preloadReactionArtwork } from "../components/party/reactionCatalog";
+import ReactionPicker from "../components/party/ReactionPicker";
+import { preloadReactionArtwork } from "../components/party/reactionCatalog";
 import ReadyCheck from "../components/party/ReadyCheck";
 import PartyHistory from "../components/party/PartyHistory";
 import { Avatar } from "../utils/avatars";
@@ -1348,6 +1348,7 @@ const VideoPlayer = ({
     const k = e.key.toLowerCase();
     if (k === "escape") {
       e.preventDefault();
+      if (partyReactions.pickerOpen) { partyReactions.closePicker(); bumpControls(); return; }
       if (showSettings) { setShowSettings(null); bumpControls(); return; }
       if (showMoreLike) { setShowMoreLike(false); bumpControls(); return; }
       if (onBackClick) onBackClick();
@@ -1380,7 +1381,7 @@ const VideoPlayer = ({
     }
     bumpControls();
   }, [locked, showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, prevEpData, isPartyGuest,
-      bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
+      partyReactions, bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
      Tap #1 only reveals the controls — it never pauses, which is what makes
@@ -4305,34 +4306,14 @@ const VideoPlayer = ({
           <div className="flex items-center justify-end gap-0.5 sm:gap-2 min-w-0">
             {partyActive && !locked && (
               <div className="relative flex items-center">
-                {partyReactions.pickerOpen && (
-                  <div
-                    role="group"
-                    aria-label="Send reaction"
-                    className="absolute bottom-full right-0 mb-2 flex items-center gap-1 p-1.5 rounded-full bg-neutral-900/95 backdrop-blur-xl border border-white/15 shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-150 z-[90]"
-                  >
-                    {PICKER_ROW1_IDS.map((rid) => {
-                      const item = REACTION_CATALOG.find((r) => r.id === rid);
-                      if (!item) return null;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          disabled={partyReactions.coolingDown}
-                          aria-label={item.label}
-                          onClick={() => partyReactions.pickReaction(item.id, 1)}
-                          className={`min-h-11 min-w-11 flex items-center justify-center rounded-full text-xl sm:text-2xl transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-                            partyReactions.coolingDown
-                              ? "opacity-45 scale-95 cursor-wait"
-                              : "hover:bg-white/15 hover:scale-110 active:scale-90"
-                          }`}
-                        >
-                          <ReactionArtwork id={item.id} className="w-7 h-7 sm:w-8 sm:h-8" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <ReactionPicker
+                  open={partyReactions.pickerOpen}
+                  genres={genres}
+                  coolingDown={partyReactions.coolingDown}
+                  onPick={(id, intensity) => partyReactions.pickReaction(id, intensity)}
+                  onClose={partyReactions.closePicker}
+                  onInteract={partyReactions.resetPickerTimer}
+                />
                 <button
                   type="button"
                   onClick={partyReactions.togglePicker}
