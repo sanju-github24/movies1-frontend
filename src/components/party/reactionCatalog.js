@@ -81,3 +81,18 @@ export const REACTION_COOLDOWN_MS = 300;
 export const PICKER_AUTO_CLOSE_MS = 4000;
 export const HOLD_DELAY_MS = 350;
 export const CHARGE_FILL_MS = 900;
+
+let artworkPreloaded = false;
+export function preloadReactionArtwork() {
+  if (artworkPreloaded || typeof Image === "undefined") return;
+  artworkPreloaded = true;
+  for (const item of REACTION_CATALOG) {
+    try {
+      const img = new Image();
+      img.decoding = "async";
+      img.src = reactionArtworkSrc(item.id);
+    } catch {
+      /* ignore image preload failures */
+    }
+  }
+}

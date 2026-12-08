@@ -7,7 +7,8 @@ import useWatchParty from "../hooks/useWatchParty";
 import usePartyReactions from "../hooks/usePartyReactions";
 import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
 import ReactionLayer from "../components/party/ReactionLayer";
-import { REACTION_CATALOG, PICKER_ROW1_IDS } from "../components/party/reactionCatalog";
+import ReactionArtwork from "../components/party/ReactionArtwork";
+import { REACTION_CATALOG, PICKER_ROW1_IDS, preloadReactionArtwork } from "../components/party/reactionCatalog";
 import ReadyCheck from "../components/party/ReadyCheck";
 import PartyHistory from "../components/party/PartyHistory";
 import { Avatar } from "../utils/avatars";
@@ -405,6 +406,9 @@ const VideoPlayer = ({
     party?.setReactionListener?.(showReactions ? partyReactions.pushReactions : null);
     return () => party?.setReactionListener?.(null);
   }, [party, showReactions, partyReactions.pushReactions]);
+  useEffect(() => {
+    if (partyActive) preloadReactionArtwork();
+  }, [partyActive]);
   useEffect(() => {
     let alive = true;
     getPartyAuthSession().then((u) => {
@@ -4323,7 +4327,7 @@ const VideoPlayer = ({
                               : "hover:bg-white/15 hover:scale-110 active:scale-90"
                           }`}
                         >
-                          {item.emoji}
+                          <ReactionArtwork id={item.id} className="w-7 h-7 sm:w-8 sm:h-8" />
                         </button>
                       );
                     })}

@@ -1,5 +1,6 @@
 import React, { memo } from "react";
 import { userColorFromId, userInitials } from "../../utils/partyAuth";
+import ReactionArtwork from "./ReactionArtwork";
 
 const REACTION_CSS = `
 @keyframes anchorReactionRise {
@@ -84,7 +85,6 @@ const ReactionLayer = memo(function ReactionLayer({
       <style>{REACTION_CSS}</style>
       {sprites.map((sp) => {
         const isOwn = Boolean(currentUserId && sp.userId === currentUserId);
-        const isHeart = sp.emoji === "❤️";
         const combo = sp.count > 1;
         return (
           <div
@@ -98,15 +98,13 @@ const ReactionLayer = memo(function ReactionLayer({
           >
             <div className="anchor-reaction-sway flex items-center gap-1.5">
               <span
-                className={`leading-none select-none ${combo ? "scale-125" : ""}`}
+                className={`inline-flex items-center justify-center leading-none select-none ${combo ? "scale-125" : ""}`}
                 style={{
-                  fontSize: "clamp(30px, 5vw, 54px)",
-                  filter: isHeart
-                    ? "drop-shadow(0 0 18px rgba(244,63,94,0.65)) drop-shadow(0 4px 12px rgba(0,0,0,0.65))"
-                    : "drop-shadow(0 4px 12px rgba(0,0,0,0.65))",
+                  width: "clamp(34px, 5vw, 54px)",
+                  height: "clamp(34px, 5vw, 54px)",
                 }}
               >
-                {sp.emoji}
+                <ReactionArtwork id={sp.id || "like"} className="w-full h-full" />
               </span>
               {combo && (
                 <span className="px-2 py-0.5 rounded-full bg-black/80 border border-white/25 text-white text-xs sm:text-sm font-black shadow-lg">
