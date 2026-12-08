@@ -233,6 +233,13 @@ export async function verifyStreamDuration(url) {
    Malayalam) comes as its own stream after it, offered in the language
    menu beside the stream's tracks; on a browser without HEVC every language
    comes that way. The MP4s too play straight off MoviBox's CDN. */
+const absSubtitles = (subs, backendUrl) => (Array.isArray(subs) ? subs : [])
+  .filter((s) => s?.url)
+  .map((s) => ({
+    ...s,
+    url: /^https?:\/\//i.test(s.url) ? s.url : `${backendUrl}${s.url.startsWith("/") ? "" : "/"}${s.url}`,
+  }));
+
 const moviboxHls = (o) => async () => {
   if (!o.backendUrl || !o.tmdbId) return null;
   const skipShort = await getMovieboxSkipShort(o.backendUrl);
@@ -244,11 +251,16 @@ const moviboxHls = (o) => async () => {
   });
   const d = await getJson(`${o.backendUrl}/api/mbhls/title?${qs}`, 30000);
   const fastStart = Boolean(d?.pinned || d?.cached);
-  const out = hevc ? (d?.streams || []).filter((s) => !skipShort || !isNoticeUrl(s.url)).map((s, i) => ({
-    url: `${o.backendUrl}${s.url}`, own: true, isMoviebox: true,
-    ...(fastStart ? { fastStart: true, score: 50 - i / 1000 } : {}),
-    name: `MoviBox • ${(s.languages || []).map((l) => l.name).join(", ")} ${s.height ? `${s.height}p` : ""}`.trim(),
-  })) : [];
+  const titleSubs = absSubtitles(d?.subtitles, o.backendUrl);
+  const out = hevc ? (d?.streams || []).filter((s) => !skipShort || !isNoticeUrl(s.url)).map((s, i) => {
+    const subs = absSubtitles(s.subtitles, o.backendUrl);
+    return {
+      url: `${o.backendUrl}${s.url}`, own: true, isMoviebox: true,
+      ...(fastStart ? { fastStart: true, score: 50 - i / 1000 } : {}),
+      ...(subs.length ? { subtitles: subs } : (titleSubs.length ? { subtitles: titleSubs } : {})),
+      name: `MoviBox • ${(s.languages || []).map((l) => l.name).join(", ")} ${s.height ? `${s.height}p` : ""}`.trim(),
+    };
+  }) : [];
   (d?.mp4 || []).filter((m) => (!hevc || !m.inStream) && (!skipShort || !isNoticeUrl(m.url))).forEach((m, i) => {
     /* `web`: a version the TV app's API has nothing for, found through
        MoviBox's website API as AnchorMB does. Its CDN wants movibox.net as the
@@ -258,6 +270,7 @@ const moviboxHls = (o) => async () => {
     out.push({
       url: m.web ? `${RELAY}?u=${encodeURIComponent(m.url)}&play=1&n=${encodeURIComponent(`${o.title || "video"} ${m.name} ${m.resolution}.mp4`)}` : m.url,
       own: true, file: true, isMoviebox: true,
+      ...(titleSubs.length ? { subtitles: titleSubs } : {}),
       name: `MoviBox • ${m.name} ${m.resolution ? `${m.resolution}p` : ""}`.trim(),
       score: 1 - i / 1000,   // after the multi-audio stream, which the manifest scores above 1
     });
@@ -312,15 +325,19 @@ const moviBox = (o) => async () => {
   const skipShort = await getMovieboxSkipShort(o.backendUrl);
   const qs = new URLSearchParams({ tmdb: String(o.tmdbId), type: o.type, ...(o.type === "tv" ? { se: String(o.season), ep: String(o.episode) } : {}) });
   const d = await getJson(`${o.backendUrl}/api/movibox?${qs}`, 40000);
+  const subs = absSubtitles(d?.subtitles, o.backendUrl);
   const out = [];
   for (const l of d?.languages || []) {
     const lang = LANG_NAME[l.code] || String(l.language || "").replace(/\s*dub$/i, "");
+    const lSubs = absSubtitles(l.subtitles, o.backendUrl);
+    const useSubs = lSubs.length ? lSubs : subs;
     for (const f of l.mp4 || []) {
       if (skipShort && isNoticeUrl(f.url)) continue;
       out.push({
         name: `MoviBox • ${lang} ${f.resolution}${l.original ? " (original)" : ""}`,
         url: `${RELAY}?u=${encodeURIComponent(f.url)}&play=1&n=${encodeURIComponent(`${o.title || "video"} ${lang} ${f.resolution}.mp4`)}`,
         own: true, file: true, isMoviebox: true,
+        ...(useSubs.length ? { subtitles: useSubs } : {}),
       });
     }
   }
@@ -441,6 +458,7 @@ const castle = (o) => async () => {
   const d = await getJson(`${o.backendUrl}/api/castle/resolve?${qs}`, 20000);
   if (!d?.ok || !Array.isArray(d.servers)) return null;
   const fastStart = Boolean(d.pinned || d.cached);
+  const subs = absSubtitles(d.subtitles, o.backendUrl);
   return d.servers
     .filter((s) => s?.url)
     // "Castle • Hindi 720p" — the player reads the language (SOURCE_LANG) and the
@@ -448,6 +466,7 @@ const castle = (o) => async () => {
     .map((s, i) => ({
       name: `Castle • ${String(s.label || "HD").replace(/^Castle\s*/i, "")} ${s.quality || ""}`.replace(/\s+/g, " ").trim(),
       url: s.url, own: true,
+      ...(subs.length ? { subtitles: subs } : {}),
       ...(fastStart ? { fastStart: true, score: 50 - i / 1000 } : {}),
     }));
 };
@@ -718,6 +737,7 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
           score: c.score,
           fastStart: !!c.fastStart,
           isMoviebox: Boolean(c.isMoviebox || /^MoviBox\b/i.test(c.name || "") || isMovieboxUrl(c.url)),
+          ...(c.subtitles?.length ? { subtitles: c.subtitles } : {}),
           url: c.own ? c.url : viaWorker(c.url, { ref: c.ref, ua: c.ua }),
         }));
       const scored = await Promise.all(fresh.map(async (c, i) => {
@@ -734,7 +754,12 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
         return { ...c, score: c.score ?? (await manifestScore(c.url, { isMoviebox: c.isMoviebox, skipShort: mbSkipShort })) };
       }));
       for (const c of scored.filter((c) => c.score >= 0).sort((a, b) => b.score - a.score)) {
-        yield { url: c.url, name: c.name, ...(c.isMoviebox ? { isMoviebox: true } : {}) };
+        yield {
+          url: c.url,
+          name: c.name,
+          ...(c.subtitles?.length ? { subtitles: c.subtitles } : {}),
+          ...(c.isMoviebox ? { isMoviebox: true } : {}),
+        };
       }
     }
   }
@@ -760,7 +785,12 @@ export async function* moviboxStreams({ tmdbId, type = "movie", season = 1, epis
   for (const c of list || []) {
     // Only skip known notice CDN paths when the admin MovieBox skip option is enabled.
     if (skipShort && isNoticeUrl(c.url)) continue;
-    yield { url: c.url, name: c.name, isMoviebox: true };
+    yield {
+      url: c.url,
+      name: c.name,
+      ...(c.subtitles?.length ? { subtitles: c.subtitles } : {}),
+      isMoviebox: true,
+    };
   }
 }
 

@@ -330,6 +330,7 @@ const VideoPlayer = ({
   onPartyEpisodeSync = null,  // optional (partyTitle) => void when host switches episode
   onRequireLogin = null,      // optional (returnTo) => void when logged-out user clicks Watch together
   openPartyOnMount = false,   // open Watch together panel cleanly after party restart
+  subtitles = null,           // optional [{ name, lang, url, isDefault }] for non-HLS sources (Castle / MP4)
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -497,6 +498,17 @@ const VideoPlayer = ({
   const [externalSubUrl, setExternalSubUrl] = useState(null);
   const [externalSubLabel, setExternalSubLabel] = useState("Uploaded");   // or the online one's language
   const [onlineSubId, setOnlineSubId] = useState("");
+  const [providerSubUrl, setProviderSubUrl] = useState("");
+  const providerSubSeqRef = useRef(0);
+  const activeSourceSubtitles = useMemo(() => {
+    if (Array.isArray(subtitles) && subtitles.length) return subtitles;
+    const cur = (sources || []).find((s) => s?.url === src);
+    return Array.isArray(cur?.subtitles) ? cur.subtitles : [];
+  }, [subtitles, sources, src]);
+  const extraProviderSubs = useMemo(
+    () => (subtitleTracks.length > 0 ? [] : activeSourceSubtitles.filter((s) => s?.url)),
+    [subtitleTracks.length, activeSourceSubtitles],
+  );
   // How subtitles look, sit and are timed — chosen in the Subtitles window, kept across visits.
   const [subStyle, setSubStyleState] = useState(loadSubStyle);
   const setSubStyle = (s) => { setSubStyleState(s); saveSubStyle(s); };
@@ -2436,10 +2448,13 @@ const VideoPlayer = ({
         tracks[i].mode = (id === 999 && i === tracks.length - 1) || (id !== -1 && id !== 999 && i === id) ? 'showing' : 'disabled';
     }
     if (id === -1) {
+      setProviderSubUrl("");
       savePlayerPrefs({ subOn: false });
     } else if (id === 999) {
       savePlayerPrefs({ subOn: true });
     } else {
+      setProviderSubUrl("");
+      setOnlineSubId("");
       const hSub = hlsRef.current?.subtitleTracks?.[id];
       const vSub = tracks?.[id];
       const subLang = hSub?.lang || hSub?.name || vSub?.language || vSub?.label || "";
@@ -2722,14 +2737,59 @@ const VideoPlayer = ({
   const pickOnlineSubtitle = (vtt, label, id) => {
     const url = URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
     setExternalSubUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; });
-    setExternalSubLabel(label); setOnlineSubId(id);
+    setExternalSubLabel(label); setOnlineSubId(id); setProviderSubUrl("");
     setCurrentSubtitleId(999);
   };
+  // A subtitle provided by Castle / MovieBox alongside the stream: fetch proxied VTT into a Blob <track>.
+  const pickProviderSubtitle = useCallback(async (sub, { closeMenu = true } = {}) => {
+    if (!sub?.url) return;
+    const seq = ++providerSubSeqRef.current;
+    try {
+      const r = await fetch(sub.url);
+      if (!r.ok || seq !== providerSubSeqRef.current) return;
+      const vtt = toVtt(await r.text());
+      if (seq !== providerSubSeqRef.current) return;
+      const blobUrl = URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
+      setExternalSubUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return blobUrl; });
+      const label = getLanguageName({ lang: sub.lang, name: sub.name });
+      setExternalSubLabel(label);
+      setOnlineSubId("");
+      setProviderSubUrl(sub.url);
+      setCurrentSubtitleId(999);
+      const prefLang = sub.lang || sub.name || "";
+      savePlayerPrefs({ subOn: true, ...(prefLang ? { subLang: prefLang } : {}) });
+      if (closeMenu) setShowSettings(null);
+    } catch {
+      /* keep playback uninterrupted if subtitle file fails to load */
+    }
+  }, []);
+  // Auto-enable preferred/default Castle or MovieBox MP4 subtitle when stream has no embedded HLS subtitle tracks.
+  useEffect(() => {
+    if (isBuffering || subtitleTracks.length > 0 || !extraProviderSubs.length || appliedSubRef.current) return;
+    const prefs = loadPlayerPrefs();
+    if (prefs.subOn === false) {
+      appliedSubRef.current = true;
+      return;
+    }
+    let pick = null;
+    if (prefs.subLang) {
+      pick = extraProviderSubs.find((t) => audioMatchesLang(t, prefs.subLang)
+        || String(t.name || "").toLowerCase() === String(prefs.subLang).toLowerCase());
+    }
+    if (!pick) {
+      pick = extraProviderSubs.find((t) => t.isDefault)
+        || extraProviderSubs.find((t) => t.lang === "en")
+        || extraProviderSubs[0];
+    }
+    appliedSubRef.current = true;
+    if (pick) pickProviderSubtitle(pick, { closeMenu: false });
+  }, [isBuffering, subtitleTracks.length, extraProviderSubs, pickProviderSubtitle]);
   // Another episode's subtitle does not fit this one.
   useEffect(() => {
-    if (!onlineSubId) return;
+    providerSubSeqRef.current += 1;
+    if (!onlineSubId && !providerSubUrl) return;
     setExternalSubUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; });
-    setOnlineSubId(""); setCurrentSubtitleId(-1);
+    setOnlineSubId(""); setProviderSubUrl(""); setCurrentSubtitleId(-1);
   }, [src]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Quality & Audio menus open from the top-right buttons, so their panel drops
@@ -3300,7 +3360,15 @@ const VideoPlayer = ({
                           {currentSubtitleId === i ? <Check size={15} className="text-blue-400 shrink-0"/> : <span className="w-[15px] shrink-0" />}<span className="text-sm font-medium truncate">{getLanguageName(t)}</span>
                         </button>
                       ))}
-                      {externalSubUrl && (
+                      {extraProviderSubs.map((sub, i) => {
+                        const active = currentSubtitleId === 999 && providerSubUrl === sub.url;
+                        return (
+                          <button key={`ps-${sub.lang || i}-${i}`} onClick={() => pickProviderSubtitle(sub)} className={`w-full flex items-center gap-2 px-4 py-2 transition-colors ${active ? 'text-blue-400' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                            {active ? <Check size={15} className="text-blue-400 shrink-0"/> : <span className="w-[15px] shrink-0" />}<span className="text-sm font-medium truncate">{getLanguageName(sub)}</span>
+                          </button>
+                        );
+                      })}
+                      {externalSubUrl && !providerSubUrl && (
                         <button onClick={() => changeSubtitles(999)} className={`w-full flex items-center gap-2 px-4 py-2 transition-colors ${currentSubtitleId === 999 ? 'text-blue-400' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
                           {currentSubtitleId === 999 ? <Check size={15} className="text-blue-400 shrink-0"/> : <span className="w-[15px] shrink-0" />}<span className="text-sm font-medium truncate">{externalSubLabel}</span>
                         </button>
@@ -3329,12 +3397,20 @@ const VideoPlayer = ({
                       <span className="text-sm font-medium">{getLanguageName(t)}</span>{currentSubtitleId === i && <Check size={16} className="text-blue-400"/>}
                     </button>
                   ))}
-                  {externalSubUrl && (
+                  {extraProviderSubs.map((sub, i) => {
+                    const active = currentSubtitleId === 999 && providerSubUrl === sub.url;
+                    return (
+                      <button key={`ps-${sub.lang || i}-${i}`} onClick={() => pickProviderSubtitle(sub)} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${active ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                        <span className="text-sm font-medium">{getLanguageName(sub)}</span>{active && <Check size={16} className="text-blue-400"/>}
+                      </button>
+                    );
+                  })}
+                  {externalSubUrl && !providerSubUrl && (
                     <button onClick={() => changeSubtitles(999)} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentSubtitleId === 999 ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
                       <span className="text-sm font-medium truncate">{externalSubLabel === "Uploaded" ? "Uploaded subtitle" : externalSubLabel}</span>{currentSubtitleId === 999 && <Check size={16} className="text-blue-400"/>}
                     </button>
                   )}
-                  {subtitleTracks.length === 0 && !externalSubUrl && (
+                  {subtitleTracks.length === 0 && extraProviderSubs.length === 0 && !externalSubUrl && (
                     <p className="px-4 py-2 text-xs text-white/40">No subtitles in this video — search online or upload one below.</p>
                   )}
                   <label className="flex items-center gap-2 mx-3 my-2 px-3 py-2 rounded-lg border border-dashed border-white/15 hover:border-blue-500/50 cursor-pointer text-white/70 hover:text-white transition-all">
