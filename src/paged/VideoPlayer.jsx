@@ -4352,16 +4352,10 @@ const VideoPlayer = ({
               <div className="relative flex items-center">
                 <ReactionPicker
                   open={partyReactions.pickerOpen}
-                  genres={genres}
                   coolingDown={partyReactions.coolingDown}
                   onPick={(id, intensity) => {
                     partyReactions.pickReaction(id, intensity);
                     bumpControls(true);
-                  }}
-                  onClose={partyReactions.closePicker}
-                  onHoldStart={() => {
-                    partyReactions.pausePickerTimer();
-                    clearTimeout(hideTimer.current);
                   }}
                   onInteract={() => {
                     partyReactions.resetPickerTimer();
