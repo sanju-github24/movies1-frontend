@@ -4313,6 +4313,7 @@ const VideoPlayer = ({
                   coolingDown={partyReactions.coolingDown}
                   onPick={(id, intensity) => partyReactions.pickReaction(id, intensity)}
                   onClose={partyReactions.closePicker}
+                  onHoldStart={partyReactions.pausePickerTimer}
                   onInteract={partyReactions.resetPickerTimer}
                 />
                 <button
