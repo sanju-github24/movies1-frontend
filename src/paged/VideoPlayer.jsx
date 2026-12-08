@@ -5,8 +5,9 @@ import OnlineSubtitles from "../components/OnlineSubtitles";
 import SubtitleStyle, { loadSubStyle, saveSubStyle, subtitleCss } from "../components/SubtitleStyle";
 import useWatchParty from "../hooks/useWatchParty";
 import usePartyReactions from "../hooks/usePartyReactions";
-import { buildLoginReturnUrl, getPartyAuthSession, REACTION_EMOJIS } from "../utils/partyAuth";
+import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
 import ReactionLayer from "../components/party/ReactionLayer";
+import { REACTION_CATALOG, PICKER_ROW1_IDS } from "../components/party/reactionCatalog";
 import ReadyCheck from "../components/party/ReadyCheck";
 import PartyHistory from "../components/party/PartyHistory";
 import { Avatar } from "../utils/avatars";
@@ -399,7 +400,7 @@ const VideoPlayer = ({
   const [videoReadyForCheck, setVideoReadyForCheck] = useState(false);
   const [confirmTransferTo, setConfirmTransferTo] = useState(null); // { id, name }
   const [leavePromptOpen, setLeavePromptOpen] = useState(false);
-  const partyReactions = usePartyReactions((emoji) => partyRef.current?.sendReaction?.(emoji));
+  const partyReactions = usePartyReactions((id, intensity) => partyRef.current?.sendReaction?.(id, intensity));
   useEffect(() => {
     party?.setReactionListener?.(showReactions ? partyReactions.pushReactions : null);
     return () => party?.setReactionListener?.(null);
@@ -4306,22 +4307,26 @@ const VideoPlayer = ({
                     aria-label="Send reaction"
                     className="absolute bottom-full right-0 mb-2 flex items-center gap-1 p-1.5 rounded-full bg-neutral-900/95 backdrop-blur-xl border border-white/15 shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-150 z-[90]"
                   >
-                    {REACTION_EMOJIS.map((em) => (
-                      <button
-                        key={em}
-                        type="button"
-                        disabled={partyReactions.coolingDown}
-                        aria-label={`React ${em}`}
-                        onClick={() => partyReactions.pickEmoji(em)}
-                        className={`min-h-11 min-w-11 flex items-center justify-center rounded-full text-xl sm:text-2xl transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-                          partyReactions.coolingDown
-                            ? "opacity-45 scale-95 cursor-wait"
-                            : "hover:bg-white/15 hover:scale-110 active:scale-90"
-                        }`}
-                      >
-                        {em}
-                      </button>
-                    ))}
+                    {PICKER_ROW1_IDS.map((rid) => {
+                      const item = REACTION_CATALOG.find((r) => r.id === rid);
+                      if (!item) return null;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          disabled={partyReactions.coolingDown}
+                          aria-label={item.label}
+                          onClick={() => partyReactions.pickReaction(item.id, 1)}
+                          className={`min-h-11 min-w-11 flex items-center justify-center rounded-full text-xl sm:text-2xl transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                            partyReactions.coolingDown
+                              ? "opacity-45 scale-95 cursor-wait"
+                              : "hover:bg-white/15 hover:scale-110 active:scale-90"
+                          }`}
+                        >
+                          {item.emoji}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
                 <button

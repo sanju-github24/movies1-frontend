@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getPartyAuthSession } from "../utils/partyAuth";
+import { resolveReactionId } from "../components/party/reactionCatalog";
 
 const DEFAULT_PARTY_URL = "https://party.1anchormovies.buzz";
 
@@ -298,13 +299,24 @@ export default function useWatchParty({ onReactions } = {}) {
     if (!Array.isArray(items) || items.length === 0) return;
     const fresh = [];
     for (const item of items) {
-      if (!item || !item.id || seenReactionIdsRef.current.has(item.id)) continue;
-      seenReactionIdsRef.current.add(item.id);
-      if (seenReactionIdsRef.current.size > 200) {
-        const oldest = seenReactionIdsRef.current.values().next().value;
-        seenReactionIdsRef.current.delete(oldest);
+      if (!item) continue;
+      const resolvedId = resolveReactionId(item.id) || resolveReactionId(item.emoji);
+      if (!resolvedId) continue;
+      const dedupKey = item.rid || item.clientRid || item.id;
+      if (dedupKey && item.rid && seenReactionIdsRef.current.has(dedupKey)) continue;
+      if (item.rid) {
+        seenReactionIdsRef.current.add(item.rid);
+        if (seenReactionIdsRef.current.size > 200) {
+          const oldest = seenReactionIdsRef.current.values().next().value;
+          seenReactionIdsRef.current.delete(oldest);
+        }
       }
-      fresh.push(item);
+      fresh.push({
+        rid: item.rid || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        id: resolvedId,
+        intensity: Math.min(3, Math.max(1, Number(item.intensity) || 1)),
+        from: item.from || { userId: "", name: "Member" },
+      });
     }
     if (fresh.length > 0) onReactionsRef.current?.(fresh);
   }, []);
@@ -564,17 +576,21 @@ export default function useWatchParty({ onReactions } = {}) {
     }
   }, []);
 
-  const sendReaction = useCallback((emoji) => {
+  const sendReaction = useCallback((rawId, intensity = 1) => {
     if (!codeRef.current || closedByUserRef.current) return null;
-    const id = genClientReactionId();
-    // Optimistic emission (deduped cleanly when server batch echoes the same id)
+    const id = resolveReactionId(rawId);
+    if (!id) return null;
+    const clamped = Math.min(3, Math.max(1, Math.round(Number(intensity) || 1)));
+    const rid = genClientReactionId();
+    // Optimistic emission (deduped cleanly when server batch echoes the same rid)
     handleIncomingReactions([{
+      rid,
       id,
-      emoji,
+      intensity: clamped,
       from: { userId: userIdRef.current, name: userProfileRef.current?.name || "You" },
     }]);
-    sendAction("react", { emoji, id });
-    return id;
+    sendAction("react", { id, intensity: clamped, rid });
+    return rid;
   }, [handleIncomingReactions, sendAction]);
 
   const sendReady = useCallback((ready) => {
