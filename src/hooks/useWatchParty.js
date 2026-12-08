@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getPartyAuthSession } from "../utils/partyAuth";
-import { resolveReactionId } from "../components/party/reactionCatalog";
+import { NATIVE_EMOJI_MAP, REACTION_BY_ID, resolveReactionId } from "../components/party/reactionCatalog";
 
 const DEFAULT_PARTY_URL = "https://party.1anchormovies.buzz";
 
@@ -121,6 +121,7 @@ export default function useWatchParty({ onReactions } = {}) {
   const closedByUserRef = useRef(false);
   const joinedShownRef = useRef("");
   const seenReactionIdsRef = useRef(new Set());
+  const handleIncomingReactionsRef = useRef(null);
 
   stateRef.current = state;
 
@@ -238,6 +239,7 @@ export default function useWatchParty({ onReactions } = {}) {
     clearInterval(pollTimerRef.current);
     setTransport("poll");
     let ticketForOnce = initialTicket;
+    let reactionSinceMs = Date.now() - 1000;
 
     const pollOnce = async () => {
       if (closedByUserRef.current || codeRef.current !== roomCode) return;
@@ -251,7 +253,7 @@ export default function useWatchParty({ onReactions } = {}) {
           return;
         }
         const headers = { Authorization: `Bearer ${auth.token}`, Accept: "application/json" };
-        const qs = new URLSearchParams({ since: String(since) });
+        const qs = new URLSearchParams({ since: String(since), rSince: String(reactionSinceMs) });
         if (ticketForOnce) {
           qs.set("ticket", ticketForOnce);
           ticketForOnce = "";
@@ -283,7 +285,15 @@ export default function useWatchParty({ onReactions } = {}) {
           joinedShownRef.current = roomCode;
           setJoinedAtInfo({ position: data.joinedAtPosition, title: data.state?.title });
         }
-        if (data.serverNowMs) updateOffsetSample(sent, data.serverNowMs, recv);
+        if (data.serverNowMs) {
+          updateOffsetSample(sent, data.serverNowMs, recv);
+          reactionSinceMs = data.serverNowMs;
+        } else {
+          reactionSinceMs = recv;
+        }
+        if (Array.isArray(data.reactions) && data.reactions.length > 0) {
+          handleIncomingReactionsRef.current?.(data.reactions);
+        }
         if (data.notice) pushNotice(data.notice);
         if (data.state) setState(data.state);
       } catch {
@@ -300,19 +310,25 @@ export default function useWatchParty({ onReactions } = {}) {
     const fresh = [];
     for (const item of items) {
       if (!item) continue;
-      const resolvedId = resolveReactionId(item.id) || resolveReactionId(item.emoji);
+      const resolvedId =
+        resolveReactionId(item.id) ||
+        resolveReactionId(item.emoji) ||
+        resolveReactionId(item.reaction);
       if (!resolvedId) continue;
-      const dedupKey = item.rid || item.clientRid || item.id;
-      if (dedupKey && item.rid && seenReactionIdsRef.current.has(dedupKey)) continue;
-      if (item.rid) {
-        seenReactionIdsRef.current.add(item.rid);
+      const uniqueId =
+        item.rid ||
+        item.clientRid ||
+        (typeof item.id === "string" && !REACTION_BY_ID[item.id] ? item.id : "");
+      if (uniqueId && seenReactionIdsRef.current.has(uniqueId)) continue;
+      if (uniqueId) {
+        seenReactionIdsRef.current.add(uniqueId);
         if (seenReactionIdsRef.current.size > 200) {
           const oldest = seenReactionIdsRef.current.values().next().value;
           seenReactionIdsRef.current.delete(oldest);
         }
       }
       fresh.push({
-        rid: item.rid || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        rid: uniqueId || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         id: resolvedId,
         intensity: Math.min(3, Math.max(1, Number(item.intensity) || 1)),
         from: item.from || { userId: "", name: "Member" },
@@ -320,6 +336,7 @@ export default function useWatchParty({ onReactions } = {}) {
     }
     if (fresh.length > 0) onReactionsRef.current?.(fresh);
   }, []);
+  handleIncomingReactionsRef.current = handleIncomingReactions;
 
   const connect = useCallback((rawCode, opts = {}) => {
     const cleanCode = String(rawCode || "").trim().toUpperCase();
@@ -409,6 +426,10 @@ export default function useWatchParty({ onReactions } = {}) {
         }
         if (data.type === "reactions") {
           handleIncomingReactions(data.items);
+          return;
+        }
+        if (data.type === "reaction") {
+          handleIncomingReactions(data.item ? [data.item] : [data]);
           return;
         }
         if (data.type === "error") {
@@ -589,7 +610,12 @@ export default function useWatchParty({ onReactions } = {}) {
       intensity: clamped,
       from: { userId: userIdRef.current, name: userProfileRef.current?.name || "You" },
     }]);
-    sendAction("react", { id, intensity: clamped, rid });
+    sendAction("react", {
+      id,
+      emoji: NATIVE_EMOJI_MAP[id] || id,
+      intensity: clamped,
+      rid,
+    });
     return rid;
   }, [handleIncomingReactions, sendAction]);
 
@@ -611,6 +637,10 @@ export default function useWatchParty({ onReactions } = {}) {
       wsRef.current = null;
     }
   }, [clearTimers]);
+
+  const setReactionListener = useCallback((fn) => {
+    onReactionsRef.current = fn;
+  }, []);
 
   const currentUserId = userId || userIdRef.current;
   const members = state?.members || [];
@@ -650,7 +680,7 @@ export default function useWatchParty({ onReactions } = {}) {
     startReadyCheckNow: () => sendAction("readyCheckGo"),
     cancelReadyCheck: () => sendAction("readyCheckCancel"),
     transferHost: (toUserId) => sendAction("transferHost", { toUserId }),
-    setReactionListener: (fn) => { onReactionsRef.current = fn; },
+    setReactionListener,
     computeDesiredPosition: (overrideState, nowMs) =>
       computeDesiredPosition(overrideState || stateRef.current, offsetRef.current, nowMs),
   };

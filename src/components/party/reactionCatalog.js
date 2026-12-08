@@ -1,5 +1,6 @@
 // Single source of truth for Watch Party reactions.
 // MUST stay in sync with party-worker/src/constants.ts (ids and costs).
+import { REACTION_SVG_DATA_URLS } from "./reactionSvgData";
 
 export const REACTION_CATALOG = [
   { id: "like", label: "Like", cost: 1, emoji: "👍", effect: "like", color: "#3b82f6" },
@@ -50,7 +51,7 @@ export function getReactionMeta(rawId) {
 }
 
 export function reactionArtworkSrc(id) {
-  return `/reactions/${id}.svg`;
+  return REACTION_SVG_DATA_URLS[id] || `/reactions/${id}.svg`;
 }
 
 // Genre-aware picker rows (Row 1 fixed; Row 2 matched case-insensitively in priority order)

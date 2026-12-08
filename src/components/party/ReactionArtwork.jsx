@@ -28,8 +28,10 @@ export default function ReactionArtwork({ id, className = "w-7 h-7", sizePx }) {
     <img
       src={reactionArtworkSrc(id)}
       alt={label}
+      width={sizePx}
+      height={sizePx}
       draggable={false}
-      decoding="async"
+      decoding="sync"
       onError={() => setFailed(true)}
       className={`inline-block select-none object-contain ${className}`}
       style={sizePx ? { width: `${sizePx}px`, height: `${sizePx}px` } : undefined}

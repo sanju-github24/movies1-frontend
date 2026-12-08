@@ -411,10 +411,12 @@ const VideoPlayer = ({
     (id, intensity) => partyRef.current?.sendReaction?.(id, intensity),
     { simpleEffects: reactionEffects === "simple" }
   );
+  const partySetReactionListener = party?.setReactionListener;
   useEffect(() => {
-    party?.setReactionListener?.(showReactions ? partyReactions.pushReactions : null);
-    return () => party?.setReactionListener?.(null);
-  }, [party, showReactions, partyReactions.pushReactions]);
+    if (!partySetReactionListener) return undefined;
+    partySetReactionListener(showReactions ? partyReactions.pushReactions : null);
+    return () => partySetReactionListener(null);
+  }, [partySetReactionListener, showReactions, partyReactions.pushReactions]);
   useEffect(() => {
     if (partyActive) preloadReactionArtwork();
   }, [partyActive]);

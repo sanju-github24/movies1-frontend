@@ -1,18 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { Users, Play, Loader2, Crown, AlertCircle, Film } from "lucide-react";
-import { supabase } from "../utils/supabaseClient";
 import { Avatar } from "../utils/avatars";
 import { fetchPartySummary } from "../hooks/useWatchParty";
 import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
-
-const generateSlug = (title) =>
-  String(title || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, "")
-    .replace(/[\s_-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+import { resolvePartyDestination } from "../components/party/partyJoinHelper";
 
 export default function PartyJoinPage() {
   const { code: rawCode } = useParams();
@@ -23,7 +15,7 @@ export default function PartyJoinPage() {
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState(null);
   const [errorInfo, setErrorInfo] = useState(null);
-  const [titleRow, setTitleRow] = useState(null);
+  const [destination, setDestination] = useState(null);
   const [joining, setJoining] = useState(false);
 
   useEffect(() => {
@@ -56,36 +48,9 @@ export default function PartyJoinPage() {
         setErrorInfo({ code: "room_full", message: "This room is full (5/5)" });
       }
 
-      const pt = res.state?.title;
-      if (pt) {
-        try {
-          let row = null;
-          if (pt.slug) {
-            const { data } = await supabase.from("watch_html").select("*").eq("slug", pt.slug).maybeSingle();
-            row = data;
-          }
-          if (!row && pt.id && /^\d+$/.test(String(pt.id))) {
-            const { data } = await supabase
-              .from("watch_html")
-              .select("*")
-              .eq("tmdb_id", String(pt.id))
-              .limit(1)
-              .maybeSingle();
-            row = data;
-          }
-          if (!row && (pt.name || pt.title)) {
-            const { data } = await supabase
-              .from("watch_html")
-              .select("*")
-              .ilike("title", pt.name || pt.title)
-              .limit(1)
-              .maybeSingle();
-            row = data;
-          }
-          if (alive && row) setTitleRow(row);
-        } catch {
-          /* ignore metadata lookup error; fall back cleanly */
-        }
+      if (res.state?.title) {
+        const dest = await resolvePartyDestination(res.state.title, code);
+        if (alive) setDestination(dest);
       }
       if (alive) setLoading(false);
     };
@@ -94,8 +59,9 @@ export default function PartyJoinPage() {
   }, [code, navigate]);
 
   const pt = summary?.state?.title;
-  const targetSlug = titleRow?.slug || pt?.slug || generateSlug(pt?.name || pt?.title) || "";
-  const isTv = pt?.type === "tv" || pt?.type === "series" || (pt?.season != null && pt?.episode != null);
+  const titleRow = destination?.titleRow || null;
+  const targetSlug = destination?.targetSlug || "";
+  const isTv = Boolean(destination?.isTv);
   const members = summary?.state?.members || [];
   const host = members.find((m) => m.isHost);
 
@@ -106,17 +72,7 @@ export default function PartyJoinPage() {
     }
     navigate(`/watch/${targetSlug}`, {
       state: {
-        movie: titleRow || (pt ? {
-          slug: targetSlug,
-          title: pt.name || pt.title || "Watch Party",
-          tmdb_id: /^\d+$/.test(String(pt.id)) ? pt.id : undefined,
-          content_type: isTv ? "tv" : "movie",
-        } : undefined),
-        autoPlay: true,
-        autoPlayEpisode: isTv && pt?.episode != null
-          ? { season: pt.season || 1, episode: pt.episode }
-          : undefined,
-        fromParty: true,
+        ...(destination?.watchState || { autoPlay: true, fromParty: true }),
         ...extraState,
       },
     });

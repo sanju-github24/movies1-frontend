@@ -2,6 +2,7 @@
 import React, { useEffect, useState, useContext, useCallback, useMemo, useRef } from "react";
 import VideoPlayer from "./VideoPlayer";
 import useWatchParty from "../hooks/useWatchParty";
+import WatchTogetherModal from "../components/party/WatchTogetherModal";
 import { buildLoginReturnUrl } from "../utils/partyAuth";
 import { useParams, useNavigate, Link, useLocation } from "react-router-dom";
 import { personLink } from "../utils/person";
@@ -654,9 +655,12 @@ const WatchHtmlPage = () => {
   const lastSaveRef = useRef(0);
   const resumedRef = useRef(false);
   const autoPlayedRef = useRef(false);   // state.autoPlay → open the player once
+  const loadedSlugRef = useRef("");
   const party = useWatchParty();
   const joinedPartyRef = useRef("");
   const startedNewPartyRef = useRef(false);
+  const [showWatchTogether, setShowWatchTogether] = useState(false);
+  const [openPartyInPlayer, setOpenPartyInPlayer] = useState(false);
 
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
   const [autoNextEpisode, setAutoNextEpisode] = useState(true);
@@ -1480,11 +1484,25 @@ const WatchHtmlPage = () => {
     setTmdbSources([]);
     tmdbIterRef.current = null;
     setShowOverlay(false);
+    setOpenPartyInPlayer(false);
     setCurrentOverlayEp(null);
     setShowSettingsPanel(false);
     loadContinue();
     if (location.state?.autoPlay && !location.state?.fromParty) navigate(-1);
   }, [location.state, navigate, loadContinue]);
+
+  // Reset per-title auto-play / party refs when navigating between /watch/:slug titles
+  useEffect(() => {
+    loadedSlugRef.current = "";
+    autoPlayedRef.current = false;
+    resumedRef.current = false;
+    joinedPartyRef.current = "";
+    startedNewPartyRef.current = false;
+    setShowOverlay(false);
+    setFinalSource("");
+    setShowWatchTogether(false);
+    setOpenPartyInPlayer(false);
+  }, [routeSlug]);
 
   // Connect to Watch Party room when arriving from /party/:code invite link
   const connectParty = party.connect;
@@ -1533,6 +1551,7 @@ const WatchHtmlPage = () => {
   useEffect(() => {
     if (!location.state?.autoPlay || autoPlayedRef.current) return;
     if (loading || !movieMeta || !availableServers.length) return;
+    if (loadedSlugRef.current !== routeSlug) return;
     const want = location.state?.autoPlayEpisode;
     const isTV = episodes.length > 0 || !!want;
 
@@ -1975,6 +1994,7 @@ const WatchHtmlPage = () => {
             meta = { ...meta, content_type: "tv" };
           }
 
+          loadedSlugRef.current = routeSlug;
           setMovieMeta(meta);
           setTmdbMeta(tData);
           setEpisodes(eps);
@@ -2223,7 +2243,7 @@ const WatchHtmlPage = () => {
                   }}
                   onPartyEpisodeSync={handlePartyEpisodeSync}
                   onRequireLogin={(ret) => navigate(buildLoginReturnUrl(ret))}
-                  openPartyOnMount={Boolean(location.state?.openPartyPanel)}
+                  openPartyOnMount={Boolean(location.state?.openPartyPanel || openPartyInPlayer)}
                   startTime={resumeStart}
                   onProgress={handleProgress}
                   preferredAudioLang={preferredAudioLang}
@@ -2631,7 +2651,7 @@ const WatchHtmlPage = () => {
               const primaryLabel = isLive ? live.cta : resume ? resume.label : "Watch Now";
               return (
                 <div className="flex flex-col gap-3 pt-2 items-center lg:items-start">
-                  <div className="flex items-center gap-3 sm:gap-4">
+                  <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 sm:gap-4">
                     <button
                       onClick={() => playFrom(resume ? resume.ep : (isTVShow && episodes.length > 0 ? episodes[0] : null))}
                       className={`group relative overflow-hidden flex items-center rounded-full py-1 pl-1 pr-5 sm:py-1.5 sm:pl-1.5 sm:pr-7 gap-3 sm:gap-4 transition active:scale-[0.98] touch-manipulation
@@ -2673,6 +2693,16 @@ const WatchHtmlPage = () => {
                         <Download size={19} />
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => setShowWatchTogether(true)}
+                      title="Watch together with friends"
+                      className="flex h-12 sm:h-14 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 sm:px-5 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation"
+                    >
+                      <Users size={18} />
+                      <span className="text-xs sm:text-[13px] font-bold tracking-tight whitespace-nowrap">Watch together</span>
+                    </button>
                   </div>
 
                   {/* A series half-watched gets a second way in: the newest episode. */}
@@ -3193,6 +3223,54 @@ const WatchHtmlPage = () => {
           )}
         </main>
       </div>
+
+      <WatchTogetherModal
+        open={showWatchTogether}
+        currentSlug={movieMeta?.slug || routeSlug}
+        currentTmdbId={movieMeta?.tmdb_id || tmdbMeta?.tmdb_id || ""}
+        movieTitle={movieMeta?.title || ""}
+        onClose={() => setShowWatchTogether(false)}
+        onRequireLogin={(ret) => {
+          setShowWatchTogether(false);
+          navigate(buildLoginReturnUrl(ret));
+        }}
+        onJoinRoom={({ code: joinedCode, dest, sameMovie }) => {
+          setShowWatchTogether(false);
+          if (!sameMovie && dest?.targetSlug) {
+            party.disconnect();
+            navigate(`/watch/${dest.targetSlug}`, { state: dest.watchState });
+            return;
+          }
+          if (!dest?.targetSlug) {
+            navigate(`/party/${joinedCode}`);
+            return;
+          }
+          joinedPartyRef.current = joinedCode;
+          setOpenPartyInPlayer(false);
+          party.connect(joinedCode, { ready: false });
+          const defaultEp = isTVShow && episodes.length > 0
+            ? (dest.autoPlayEpisode
+                ? (numberedEpisodes.find((x) =>
+                    String(x.season || 1) === String(dest.autoPlayEpisode.season || 1) &&
+                    String(x.episodeNumberInSeason || x.episode) === String(dest.autoPlayEpisode.episode))
+                  || { season: dest.autoPlayEpisode.season || 1, episodeNumberInSeason: dest.autoPlayEpisode.episode, episode: dest.autoPlayEpisode.episode })
+                : episodes[0])
+            : null;
+          const ours = availableServers.find((x) => x.id === "ourhls");
+          const start = ours || availableServers.find((x) => x.id === "imdb_reader") || availableServers[0];
+          if (start) setActiveServer(start);
+          handlePlayAction(defaultEp, live?.live ? undefined : start?.id);
+        }}
+        onStartCurrentParty={() => {
+          setShowWatchTogether(false);
+          setOpenPartyInPlayer(true);
+          const defaultEp = isTVShow && episodes.length > 0 ? episodes[0] : null;
+          const ours = availableServers.find((x) => x.id === "ourhls");
+          const start = ours || availableServers.find((x) => x.id === "imdb_reader") || availableServers[0];
+          if (start) setActiveServer(start);
+          handlePlayAction(defaultEp, live?.live ? undefined : start?.id);
+        }}
+      />
 
       <LiveViewer open={!!liveChannel} title={liveChannel?.title || ""} src={liveChannel?.src || ""}
         poster={liveChannel?.poster} onClose={() => setLiveChannel(null)} />
