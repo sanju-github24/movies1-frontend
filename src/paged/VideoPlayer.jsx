@@ -3022,6 +3022,7 @@ const VideoPlayer = ({
         sprites={partyReactions.sprites}
         currentUserId={party?.userId || ""}
         visible={partyActive && showReactions && !pausedDetails}
+        moment={partyReactions.moment}
         onSpriteEnd={partyReactions.removeSprite}
       />
 

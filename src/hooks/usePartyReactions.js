@@ -1,123 +1,268 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import {
+  REACTION_BY_ID,
   NATIVE_EMOJI_MAP,
-  PICKER_AUTO_CLOSE_MS,
   REACTION_COOLDOWN_MS,
+  PICKER_AUTO_CLOSE_MS,
   resolveReactionId,
 } from "../components/party/reactionCatalog";
+import {
+  MOMENT_DISTINCT_USERS,
+  MOMENT_WINDOW_MS,
+  MOMENT_COOLDOWN_MS,
+  MOMENT_GLOW_DURATION_MS,
+  SCREAM_VIGNETTE_DURATION_MS,
+  getReactionEffectProfile,
+} from "../components/party/reactionEffects";
 
-const MAX_SPRITES = 25;
+const MAX_ACTIVE_SPRITES = 20;
 const COMBO_WINDOW_MS = 1000;
 
+function makeRid() {
+  return `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function clampIntensity(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  if (n > 3) return 3;
+  return n;
+}
+
 /**
- * Manages floating reaction sprites (25 max, 1s combo grouping for 4+ of the same
- * id) and the reaction picker cooldown/auto-close timers.
+ * Manages Watch Party floating reaction sprites, combo merging, room-moment
+ * edge glow detection, optimistic local echo deduplication, and reaction picker UI state.
  */
-export default function usePartyReactions(sendReactionFn) {
+export default function usePartyReactions(sendReaction, options = {}) {
+  const {
+    cooldownMs = REACTION_COOLDOWN_MS,
+    autoCloseMs = PICKER_AUTO_CLOSE_MS,
+    simpleEffects = false,
+  } = options;
+
   const [sprites, setSprites] = useState([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [coolingDown, setCoolingDown] = useState(false);
+  const [moment, setMoment] = useState(null);
 
-  const recentByIdRef = useRef({});
-  const pickerTimerRef = useRef(null);
+  const lastSentAtRef = useRef(0);
   const cooldownTimerRef = useRef(null);
-  const sendRef = useRef(sendReactionFn);
-  sendRef.current = sendReactionFn;
+  const pickerTimerRef = useRef(null);
+  const momentTimerRef = useRef(null);
+  const lastMomentAtRef = useRef(0);
+  const comboWindowRef = useRef(new Map());
+  const momentWindowRef = useRef(new Map());
+  const simpleEffectsRef = useRef(simpleEffects);
+  simpleEffectsRef.current = Boolean(simpleEffects);
 
-  useEffect(() => () => {
-    clearTimeout(pickerTimerRef.current);
-    clearTimeout(cooldownTimerRef.current);
+  useEffect(() => {
+    return () => {
+      if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+      if (pickerTimerRef.current) clearTimeout(pickerTimerRef.current);
+      if (momentTimerRef.current) clearTimeout(momentTimerRef.current);
+    };
   }, []);
 
-  const pushReactions = useCallback((items) => {
-    if (!Array.isArray(items) || items.length === 0) return;
-    const now = Date.now();
-    setSprites((prev) => {
-      let next = [...prev];
-      for (const item of items) {
-        const id = resolveReactionId(item?.id) || resolveReactionId(item?.emoji);
-        if (!id) continue;
-        const emoji = NATIVE_EMOJI_MAP[id] || item.emoji || "👍";
-        const intensity = Math.min(3, Math.max(1, Math.round(Number(item.intensity) || 1)));
-        const winList = (recentByIdRef.current[id] || []).filter((t) => now - t <= COMBO_WINDOW_MS);
-        winList.push(now);
-        recentByIdRef.current[id] = winList;
+  const pausePickerTimer = useCallback(() => {
+    if (pickerTimerRef.current) {
+      clearTimeout(pickerTimerRef.current);
+      pickerTimerRef.current = null;
+    }
+  }, []);
 
-        // If 4+ of the same id arrive within 1s, collapse/upgrade an active burst rather than spawning duplicates.
-        if (winList.length >= 4) {
-          const existingIdx = next.findIndex((s) => s.id === id && now - s.createdAt <= COMBO_WINDOW_MS);
-          if (existingIdx >= 0) {
-            const updated = {
-              ...next[existingIdx],
-              count: Math.max(next[existingIdx].count + 1, winList.length),
-              intensity: Math.max(next[existingIdx].intensity || 1, intensity),
-            };
-            next[existingIdx] = updated;
-            continue;
-          }
-        }
+  const resetPickerTimer = useCallback(() => {
+    if (pickerTimerRef.current) clearTimeout(pickerTimerRef.current);
+    pickerTimerRef.current = setTimeout(() => {
+      setPickerOpen(false);
+      pickerTimerRef.current = null;
+    }, autoCloseMs);
+  }, [autoCloseMs]);
 
-        const sprite = {
-          key: item.rid || `${now}_${Math.random().toString(36).slice(2, 8)}`,
-          id,
-          emoji,
-          intensity,
-          userId: item.from?.userId || "",
-          name: item.from?.name || "Member",
-          xPct: 74 + Math.random() * 16,
-          durationMs: 2600 + Math.floor(Math.random() * 1201),
-          count: winList.length >= 4 ? winList.length : 1,
-          createdAt: now,
-        };
-        next.push(sprite);
-        if (next.length > MAX_SPRITES) {
-          next = next.slice(next.length - MAX_SPRITES);
-        }
+  const closePicker = useCallback(() => {
+    pausePickerTimer();
+    setPickerOpen(false);
+  }, [pausePickerTimer]);
+
+  const togglePicker = useCallback(() => {
+    setPickerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        resetPickerTimer();
+      } else {
+        pausePickerTimer();
       }
       return next;
     });
-  }, []);
+  }, [resetPickerTimer, pausePickerTimer]);
 
   const removeSprite = useCallback((key) => {
     setSprites((prev) => prev.filter((s) => s.key !== key));
   }, []);
 
-  const closePicker = useCallback(() => {
-    clearTimeout(pickerTimerRef.current);
-    setPickerOpen(false);
+  const maybeTriggerRoomMoment = useCallback((id, senderKey, now) => {
+    if (simpleEffectsRef.current) return;
+    if (!senderKey) return;
+
+    const entries = (momentWindowRef.current.get(id) || []).filter(
+      (entry) => now - entry.at <= MOMENT_WINDOW_MS
+    );
+    entries.push({ userId: senderKey, at: now });
+    momentWindowRef.current.set(id, entries);
+
+    const distinctUsers = new Set(entries.map((entry) => entry.userId));
+    if (distinctUsers.size < MOMENT_DISTINCT_USERS) return;
+    if (now - lastMomentAtRef.current < MOMENT_COOLDOWN_MS) return;
+
+    lastMomentAtRef.current = now;
+    momentWindowRef.current.set(id, []);
+
+    const profile = getReactionEffectProfile(id);
+    const durationMs = profile.isScream ? SCREAM_VIGNETTE_DURATION_MS : MOMENT_GLOW_DURATION_MS;
+    const momentKey = `m_${now}_${id}`;
+    setMoment({
+      key: momentKey,
+      id,
+      glowColor: profile.glowColor,
+      isScream: profile.isScream,
+      durationMs,
+    });
+
+    if (momentTimerRef.current) clearTimeout(momentTimerRef.current);
+    momentTimerRef.current = setTimeout(() => {
+      setMoment((curr) => (curr && curr.key === momentKey ? null : curr));
+      momentTimerRef.current = null;
+    }, durationMs + 40);
   }, []);
 
-  const resetPickerTimer = useCallback(() => {
-    clearTimeout(pickerTimerRef.current);
-    pickerTimerRef.current = setTimeout(() => setPickerOpen(false), PICKER_AUTO_CLOSE_MS);
-  }, []);
+  const pushReactions = useCallback((items) => {
+    if (!Array.isArray(items) || items.length === 0) return;
+    const now = Date.now();
 
-  const togglePicker = useCallback(() => {
-    setPickerOpen((was) => {
-      clearTimeout(pickerTimerRef.current);
-      const next = !was;
-      if (next) {
-        pickerTimerRef.current = setTimeout(() => setPickerOpen(false), PICKER_AUTO_CLOSE_MS);
+    const added = [];
+    let mergeComboKey = null;
+    let mergeComboCount = 1;
+    let mergeIntensity = 1;
+
+    for (const raw of items) {
+      if (!raw || typeof raw !== "object") continue;
+
+      const id = resolveReactionId(raw.id ?? raw.emoji ?? "");
+      if (!id || !REACTION_BY_ID[id]) continue;
+
+      const intensity = clampIntensity(raw.intensity);
+      const senderUserId = raw.from?.userId || "";
+      const senderName = raw.from?.name || "Member";
+
+      maybeTriggerRoomMoment(id, senderUserId || senderName, now);
+
+      const recentTimes = (comboWindowRef.current.get(id) || []).filter(
+        (ts) => now - ts <= COMBO_WINDOW_MS
+      );
+      recentTimes.push(now);
+      comboWindowRef.current.set(id, recentTimes);
+
+      if (recentTimes.length >= 4) {
+        mergeComboKey = id;
+        mergeComboCount = recentTimes.length;
+        mergeIntensity = Math.max(intensity, mergeIntensity);
+      }
+
+      const key = raw.rid || makeRid();
+      added.push({
+        key,
+        id,
+        emoji: NATIVE_EMOJI_MAP[id] || "👍",
+        intensity,
+        userId: senderUserId,
+        name: senderName,
+        xPct: 72 + Math.random() * 18,
+        durationMs: 2600 + Math.floor(Math.random() * 1201),
+        count: recentTimes.length >= 4 ? recentTimes.length : 1,
+        createdAt: now,
+      });
+    }
+
+    if (added.length === 0) return;
+
+    setSprites((prev) => {
+      let next = [...prev];
+      if (mergeComboKey) {
+        // Merge recent individual sprites of same id within combo window into one larger burst
+        let foundExistingCombo = false;
+        next = next.filter((sp) => {
+          if (sp.id === mergeComboKey && now - sp.createdAt <= COMBO_WINDOW_MS) {
+            if (!foundExistingCombo && sp.count >= 4) {
+              foundExistingCombo = true;
+              return true;
+            }
+            return false;
+          }
+          return true;
+        });
+
+        if (foundExistingCombo) {
+          next = next.map((sp) =>
+            sp.id === mergeComboKey && now - sp.createdAt <= COMBO_WINDOW_MS && sp.count >= 4
+              ? {
+                  ...sp,
+                  count: Math.max(sp.count, mergeComboCount),
+                  intensity: Math.max(sp.intensity, mergeIntensity, 2),
+                }
+              : sp
+          );
+          const remainingOthers = added.filter((sp) => sp.id !== mergeComboKey);
+          next = [...next, ...remainingOthers];
+        } else {
+          const nonCombo = added.filter((sp) => sp.id !== mergeComboKey);
+          const lastComboItem = [...added].reverse().find((sp) => sp.id === mergeComboKey);
+          if (lastComboItem) {
+            lastComboItem.count = mergeComboCount;
+            lastComboItem.intensity = Math.max(lastComboItem.intensity, mergeIntensity, 2);
+            next = [...next, ...nonCombo, lastComboItem];
+          } else {
+            next = [...next, ...nonCombo];
+          }
+        }
+      } else {
+        next = [...next, ...added];
+      }
+
+      if (next.length > MAX_ACTIVE_SPRITES) {
+        next = next.slice(next.length - MAX_ACTIVE_SPRITES);
       }
       return next;
     });
-  }, []);
+  }, [maybeTriggerRoomMoment]);
 
-  const pickReaction = useCallback((rawId, intensity = 1) => {
-    if (coolingDown) return false;
-    const id = resolveReactionId(rawId);
-    if (!id) return false;
-    setCoolingDown(true);
-    clearTimeout(cooldownTimerRef.current);
-    cooldownTimerRef.current = setTimeout(() => setCoolingDown(false), REACTION_COOLDOWN_MS);
-    sendRef.current?.(id, intensity);
-    clearTimeout(pickerTimerRef.current);
-    setPickerOpen(false);
-    return true;
-  }, [coolingDown]);
+  const pickReaction = useCallback(
+    (rawId, rawIntensity = 1) => {
+      const id = resolveReactionId(rawId);
+      if (!id || !REACTION_BY_ID[id]) return false;
+
+      const now = Date.now();
+      if (now - lastSentAtRef.current < cooldownMs) return false;
+
+      lastSentAtRef.current = now;
+      setCoolingDown(true);
+      if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+      cooldownTimerRef.current = setTimeout(() => {
+        setCoolingDown(false);
+        cooldownTimerRef.current = null;
+      }, cooldownMs);
+
+      const intensity = clampIntensity(rawIntensity);
+      if (typeof sendReaction === "function") {
+        sendReaction(id, intensity);
+      }
+      closePicker();
+      return true;
+    },
+    [cooldownMs, sendReaction, closePicker]
+  );
 
   return {
     sprites,
+    moment,
     pickerOpen,
     coolingDown,
     pushReactions,
@@ -125,7 +270,7 @@ export default function usePartyReactions(sendReactionFn) {
     togglePicker,
     closePicker,
     resetPickerTimer,
+    pausePickerTimer,
     pickReaction,
-    pickEmoji: pickReaction,
   };
 }
