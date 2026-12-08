@@ -9,6 +9,7 @@ import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
 import ReactionLayer from "../components/party/ReactionLayer";
 import ReactionPicker from "../components/party/ReactionPicker";
 import { preloadReactionArtwork } from "../components/party/reactionCatalog";
+import { detectLowEndDevice } from "../components/party/reactionEffects";
 import ReadyCheck from "../components/party/ReadyCheck";
 import PartyHistory from "../components/party/PartyHistory";
 import { Avatar } from "../utils/avatars";
@@ -394,6 +395,11 @@ const VideoPlayer = ({
   const [partyPanelError, setPartyPanelError] = useState("");
   const partyCopiedTimerRef = useRef(null);
   const [showReactions, setShowReactions] = useState(() => loadPlayerPrefs().showReactions !== false);
+  const [reactionEffects, setReactionEffects] = useState(() => {
+    const saved = loadPlayerPrefs().reactionEffects;
+    if (saved === "full" || saved === "simple") return saved;
+    return detectLowEndDevice() ? "simple" : "full";
+  });
   const [readyCheckBeforePlay, setReadyCheckBeforePlay] = useState(() => loadPlayerPrefs().readyCheckBeforePlay !== false);
   const readyCheckBeforePlayRef = useRef(readyCheckBeforePlay);
   readyCheckBeforePlayRef.current = readyCheckBeforePlay;
@@ -401,7 +407,10 @@ const VideoPlayer = ({
   const [videoReadyForCheck, setVideoReadyForCheck] = useState(false);
   const [confirmTransferTo, setConfirmTransferTo] = useState(null); // { id, name }
   const [leavePromptOpen, setLeavePromptOpen] = useState(false);
-  const partyReactions = usePartyReactions((id, intensity) => partyRef.current?.sendReaction?.(id, intensity));
+  const partyReactions = usePartyReactions(
+    (id, intensity) => partyRef.current?.sendReaction?.(id, intensity),
+    { simpleEffects: reactionEffects === "simple" }
+  );
   useEffect(() => {
     party?.setReactionListener?.(showReactions ? partyReactions.pushReactions : null);
     return () => party?.setReactionListener?.(null);
@@ -3022,6 +3031,7 @@ const VideoPlayer = ({
         sprites={partyReactions.sprites}
         currentUserId={party?.userId || ""}
         visible={partyActive && showReactions && !pausedDetails}
+        simpleMode={reactionEffects === "simple"}
         moment={partyReactions.moment}
         onSpriteEnd={partyReactions.removeSprite}
       />
@@ -3681,6 +3691,29 @@ const VideoPlayer = ({
                         <span className="text-xs font-medium text-white/90">Show reactions</span>
                         <span className={`w-8 h-4.5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${showReactions ? 'bg-blue-500 justify-end' : 'bg-white/20 justify-start'}`}>
                           <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={reactionEffects === "full"}
+                        aria-label={`Reaction effects: ${reactionEffects === "full" ? "Full" : "Simple"}`}
+                        onClick={() => {
+                          const next = reactionEffects === "full" ? "simple" : "full";
+                          setReactionEffects(next);
+                          savePlayerPrefs({ reactionEffects: next });
+                        }}
+                        className="w-full min-h-11 flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-left transition-colors"
+                      >
+                        <span className="text-xs font-medium text-white/90">Reaction effects</span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-white/65">
+                            {reactionEffects === "full" ? "Full" : "Simple"}
+                          </span>
+                          <span className={`w-8 h-4.5 rounded-full transition-colors p-0.5 shrink-0 flex items-center ${reactionEffects === "full" ? 'bg-blue-500 justify-end' : 'bg-white/20 justify-start'}`}>
+                            <span className="w-3.5 h-3.5 rounded-full bg-white shadow" />
+                          </span>
                         </span>
                       </button>
 
