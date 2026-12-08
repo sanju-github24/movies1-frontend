@@ -408,7 +408,7 @@ const VideoPlayer = ({
   const [confirmTransferTo, setConfirmTransferTo] = useState(null); // { id, name }
   const [leavePromptOpen, setLeavePromptOpen] = useState(false);
   const partyReactions = usePartyReactions(
-    (id, intensity) => partyRef.current?.sendReaction?.(id, intensity),
+    (id, intensity, rid) => partyRef.current?.sendReaction?.(id, intensity, rid),
     { simpleEffects: reactionEffects === "simple" }
   );
   const partySetReactionListener = party?.setReactionListener;
@@ -4354,11 +4354,10 @@ const VideoPlayer = ({
                   open={partyReactions.pickerOpen}
                   coolingDown={partyReactions.coolingDown}
                   onPick={(id, intensity) => {
-                    partyReactions.pickReaction(id, intensity);
-                    bumpControls(true);
-                  }}
-                  onInteract={() => {
-                    partyReactions.resetPickerTimer();
+                    partyReactions.pickReaction(id, intensity, {
+                      userId: party?.userId || "",
+                      name: partyAuthUser?.name || "You",
+                    });
                     bumpControls(true);
                   }}
                 />

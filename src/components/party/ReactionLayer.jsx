@@ -3,35 +3,64 @@ import { userColorFromId, userInitials } from "../../utils/partyAuth";
 import { NATIVE_EMOJI_MAP } from "./reactionCatalog";
 
 const REACTION_CSS = `
+.anchor-reaction-layer {
+  container-type: size;
+}
+
 @keyframes anchorReactionRise {
   0% {
     opacity: 0;
     transform: translate3d(0, 0, 0) scale(0.5);
   }
-  7% {
+  8% {
     opacity: 1;
-    transform: translate3d(0, -4vh, 0) scale(1.15);
+    transform: translate3d(0, -18px, 0) scale(1.2);
   }
-  14% {
+  16% {
     opacity: 1;
-    transform: translate3d(0, -8vh, 0) scale(1);
+    transform: translate3d(0, -34px, 0) scale(1);
   }
-  70% {
+  72% {
     opacity: 1;
-    transform: translate3d(0, -44vh, 0) scale(1);
+    transform: translate3d(0, -165px, 0) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -60vh, 0) scale(0.96);
+    transform: translate3d(0, -220px, 0) scale(0.95);
+  }
+}
+
+@supports (transform: translate3d(0, -10cqh, 0)) {
+  @keyframes anchorReactionRise {
+    0% {
+      opacity: 0;
+      transform: translate3d(0, 0, 0) scale(0.5);
+    }
+    8% {
+      opacity: 1;
+      transform: translate3d(0, -6cqh, 0) scale(1.2);
+    }
+    16% {
+      opacity: 1;
+      transform: translate3d(0, -12cqh, 0) scale(1);
+    }
+    72% {
+      opacity: 1;
+      transform: translate3d(0, -56cqh, 0) scale(1);
+    }
+    100% {
+      opacity: 0;
+      transform: translate3d(0, -74cqh, 0) scale(0.95);
+    }
   }
 }
 
 @keyframes anchorReactionSway {
   0%, 100% {
-    transform: translate3d(-14px, 0, 0) rotate(-12deg);
+    transform: translate3d(-12px, 0, 0) rotate(-12deg);
   }
   50% {
-    transform: translate3d(14px, 0, 0) rotate(12deg);
+    transform: translate3d(12px, 0, 0) rotate(12deg);
   }
 }
 
@@ -80,7 +109,7 @@ const ReactionLayer = memo(function ReactionLayer({
   return (
     <div
       aria-hidden="true"
-      className="anchor-reaction-layer absolute inset-0 overflow-hidden pointer-events-none z-[35]"
+      className="anchor-reaction-layer absolute inset-0 overflow-hidden pointer-events-none z-[55]"
     >
       <style>{REACTION_CSS}</style>
       {sprites.map((sp) => {
@@ -106,7 +135,7 @@ const ReactionLayer = memo(function ReactionLayer({
               <span
                 className={`leading-none select-none ${combo ? "scale-125" : ""}`}
                 style={{
-                  fontSize: "clamp(30px, 5vw, 54px)",
+                  fontSize: "clamp(28px, 5vw, 54px)",
                   filter: isHeart
                     ? "drop-shadow(0 0 18px rgba(244,63,94,0.65)) drop-shadow(0 4px 12px rgba(0,0,0,0.65))"
                     : "drop-shadow(0 4px 12px rgba(0,0,0,0.65))",

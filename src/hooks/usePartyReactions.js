@@ -235,7 +235,7 @@ export default function usePartyReactions(sendReaction, options = {}) {
   }, [maybeTriggerRoomMoment]);
 
   const pickReaction = useCallback(
-    (rawId, rawIntensity = 1) => {
+    (rawId, rawIntensity = 1, userInfo = null) => {
       const id = resolveReactionId(rawId);
       if (!id || !REACTION_BY_ID[id]) return false;
 
@@ -251,13 +251,29 @@ export default function usePartyReactions(sendReaction, options = {}) {
       }, cooldownMs);
 
       const intensity = clampIntensity(rawIntensity);
+      const rid = makeRid();
+
+      // Always pop locally right away even if WS/listener rebinds mid-render; rid deduplicates echo
+      pushReactions([
+        {
+          rid,
+          id,
+          emoji: NATIVE_EMOJI_MAP[id] || "👍",
+          intensity,
+          from: {
+            userId: userInfo?.userId || "local",
+            name: userInfo?.name || "You",
+          },
+        },
+      ]);
+
       if (typeof sendReaction === "function") {
-        sendReaction(id, intensity);
+        sendReaction(id, intensity, rid);
       }
       closePicker();
       return true;
     },
-    [cooldownMs, sendReaction, closePicker]
+    [cooldownMs, pushReactions, sendReaction, closePicker]
   );
 
   return {

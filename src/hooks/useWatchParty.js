@@ -597,19 +597,28 @@ export default function useWatchParty({ onReactions } = {}) {
     }
   }, []);
 
-  const sendReaction = useCallback((rawId, intensity = 1) => {
+  const sendReaction = useCallback((rawId, intensity = 1, preGeneratedRid = "") => {
     if (!codeRef.current || closedByUserRef.current) return null;
     const id = resolveReactionId(rawId);
     if (!id) return null;
     const clamped = Math.min(3, Math.max(1, Math.round(Number(intensity) || 1)));
-    const rid = genClientReactionId();
-    // Optimistic emission (deduped cleanly when server batch echoes the same rid)
-    handleIncomingReactions([{
-      rid,
-      id,
-      intensity: clamped,
-      from: { userId: userIdRef.current, name: userProfileRef.current?.name || "You" },
-    }]);
+    const rid = preGeneratedRid || genClientReactionId();
+    if (preGeneratedRid) {
+      // Caller already showed optimistic sprite; record rid so incoming server echo skips duplicate
+      seenReactionIdsRef.current.add(rid);
+      if (seenReactionIdsRef.current.size > 200) {
+        const oldest = seenReactionIdsRef.current.values().next().value;
+        seenReactionIdsRef.current.delete(oldest);
+      }
+    } else {
+      // Optimistic emission (deduped cleanly when server batch echoes the same rid)
+      handleIncomingReactions([{
+        rid,
+        id,
+        intensity: clamped,
+        from: { userId: userIdRef.current, name: userProfileRef.current?.name || "You" },
+      }]);
+    }
     sendAction("react", {
       id,
       emoji: NATIVE_EMOJI_MAP[id] || id,
