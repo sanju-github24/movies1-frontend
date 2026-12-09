@@ -1,16 +1,12 @@
 /**
  * TG TV (https://livetgtv.lovable.app/) public CORS-enabled catalog client.
- * Explicitly excludes FanCode entries and resolves direct stream URLs + ClearKey
- * DRM for AnchorPlayer / LiveViewer (zero iframe embeds).
+ * Explicitly excludes FanCode entries and resolves direct CDN stream URLs +
+ * ClearKey DRM for AnchorPlayer / LiveViewer with zero AnchorHD proxy bandwidth.
  */
-
-import { backendUrl } from "./api";
 
 export const TGTV_ORIGIN = "https://livetgtv.lovable.app";
 export const TGTV_CHANNELS_URL = `${TGTV_ORIGIN}/api/public/channels`;
 const TGTV_M3U_URL = `${TGTV_ORIGIN}/api/public/playlist.m3u`;
-const VERCEL_PROXY = "https://m3u8-player-orcin.vercel.app/api/live-proxy";
-const JIO_PLAYTV_UA = "PlayTV/7.1.5 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7";
 
 // Public Sony channel IDs in TG TV do not return `sources` directly on
 // /api/public/channels/sl-*, whereas their JioTV numeric IDs on V1 do.
@@ -39,7 +35,6 @@ const SONY_JIO_MAP = {
   "sl-bbc-earth": "821",
 };
 
-const NO_CORS_HLS_HOST = /mediatailor\.|vidgyor\.com|hereisman\.net/i;
 const M3U_TTL = 10 * 60_000;
 let _m3uNameToId = null;
 let _m3uFetchedAt = 0;
@@ -143,19 +138,10 @@ export async function fetchTgTvChannels(signal) {
 export function buildTgTvViewerSources(ch) {
   const id = String(ch?.id || "").trim();
   const name = String(ch?.name || "Live TV").trim();
-  const qBase = `https://anchorhd.local/?tab=tgtv&id=${encodeURIComponent(id)}&n=${encodeURIComponent(name)}`;
-  const jioId = resolveTgTvJioIdSync(id);
-
-  if (jioId) {
-    return [
-      { label: "Live", src: qBase },
-      { label: "Backup", src: `https://anchorhd.local/?tab=live&id=${encodeURIComponent(jioId)}` },
-    ];
-  }
-  return [
-    { label: "Live", src: qBase },
-    { label: "Relay", src: `${qBase}&srv=relay` },
-  ];
+  return [{
+    label: "Live",
+    src: `https://anchorhd.local/?tab=tgtv&id=${encodeURIComponent(id)}&n=${encodeURIComponent(name)}`,
+  }];
 }
 
 export async function fetchTgTvStream(rawId, name = "", { srv } = {}) {
@@ -187,19 +173,11 @@ export async function fetchTgTvStream(rawId, name = "", { srv } = {}) {
   const drm = normalizeDrm(data?.drm);
   const jioCookie = extractJioCookie(url);
 
-  let proxy;
-  if (/jiotvmblive\.cdn\.jio\.com/i.test(url)) {
-    proxy = { base: VERCEL_PROXY, ua: JIO_PLAYTV_UA, noref: 1 };
-  } else if (kind === "hls" && (srv === "relay" || NO_CORS_HLS_HOST.test(url))) {
-    proxy = { base: `${backendUrl}/api/hls-proxy` };
-  }
-
   return {
     kind,
     url,
     ...(drm ? { drm } : {}),
     ...(jioCookie ? { jioCookie } : {}),
-    ...(proxy ? { proxy } : {}),
     title: data?.name || name || "Live TV",
     poster: normalizeTgTvLogo(data?.logo),
   };
