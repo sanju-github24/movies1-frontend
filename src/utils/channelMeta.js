@@ -7,7 +7,7 @@
  * TV" Tamil — with the feed's own group trusted whenever it has one.
  */
 
-export const CATEGORIES = ["Sports", "News", "Entertainment", "Movies", "Kids", "Music", "Devotional", "Knowledge"];
+export const CATEGORIES = ["Live Sports", "Sports", "News", "Entertainment", "Movies", "Kids", "Music", "Devotional", "Knowledge"];
 
 // Order matters: the first rule that matches wins.
 const CATEGORY_RULES = [
@@ -36,7 +36,34 @@ const LANGUAGE_RULES = [
 
 const pick = (rules, text) => (rules.find(([, re]) => re.test(text)) || [])[0] || "";
 
-const GROUP_ALIASES = { documentary: "Knowledge", infotainment: "Knowledge", lifestyle: "Knowledge", educational: "Knowledge", religious: "Devotional", spiritual: "Devotional", business: "News", "business news": "News", music: "Music", movies: "Movies", kids: "Kids", news: "News", sports: "Sports", entertainment: "Entertainment" };
+const GROUP_ALIASES = {
+  "live sports": "Live Sports",
+  sports: "Sports",
+  news: "News",
+  "business news": "News",
+  business: "News",
+  legislative: "News",
+  weather: "News",
+  entertainment: "Entertainment",
+  comedy: "Entertainment",
+  classic: "Entertainment",
+  movies: "Movies",
+  kids: "Kids",
+  animation: "Kids",
+  music: "Music",
+  devotional: "Devotional",
+  religious: "Devotional",
+  spiritual: "Devotional",
+  knowledge: "Knowledge",
+  documentary: "Knowledge",
+  infotainment: "Knowledge",
+  lifestyle: "Knowledge",
+  education: "Knowledge",
+  culture: "Knowledge",
+  cooking: "Knowledge",
+  auto: "Knowledge",
+  science: "Knowledge",
+};
 
 export function categoryOf(name, group = "") {
   const g = GROUP_ALIASES[String(group || "").toLowerCase().trim()];

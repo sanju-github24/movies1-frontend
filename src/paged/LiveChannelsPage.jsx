@@ -1,12 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { supabase } from "../utils/supabaseClient";
-import AnchorPlayer from "../components/AnchorPlayer";
-import { resolveChannelSource } from "../utils/liveSources";
 import LiveTvBrowse from "../components/livetv/LiveTvBrowse";
-import LiveViewer from "../components/LiveViewer";
 import LiveNowRow from "../components/LiveNowRow";
 import { categoryOf, languageOf, displayName, isHD } from "../utils/channelMeta";
-import { backendUrl } from "../utils/api";
+import { fetchTgTvChannels, isFancodeChannel } from "../utils/tgTv";
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const tokens = {
@@ -41,12 +38,15 @@ const tokens = {
 
 // ─── Category Palette ─────────────────────────────────────────────────────────
 const CAT_CONFIG = {
+  "Live Sports": { color: "#f97316", bg: "rgba(249,115,22,0.12)", border: "rgba(249,115,22,0.28)" },
   Sports: { color: "#3b82f6", bg: "rgba(59,130,246,0.12)", border: "rgba(59,130,246,0.28)" },
   News: { color: "#ef4444", bg: "rgba(239,68,68,0.12)", border: "rgba(239,68,68,0.28)" },
   Entertainment: { color: "#a855f7", bg: "rgba(168,85,247,0.12)", border: "rgba(168,85,247,0.28)" },
   Movies: { color: "#f59e0b", bg: "rgba(245,158,11,0.12)", border: "rgba(245,158,11,0.28)" },
   Kids: { color: "#ec4899", bg: "rgba(236,72,153,0.12)", border: "rgba(236,72,153,0.28)" },
   Music: { color: "#10b981", bg: "rgba(16,185,129,0.12)", border: "rgba(16,185,129,0.28)" },
+  Knowledge: { color: "#06b6d4", bg: "rgba(6,182,212,0.12)", border: "rgba(6,182,212,0.28)" },
+  Devotional: { color: "#eab308", bg: "rgba(234,179,8,0.12)", border: "rgba(234,179,8,0.28)" },
   Other: { color: "#6b7280", bg: "rgba(107,114,128,0.12)", border: "rgba(107,114,128,0.28)" },
 };
 function getCat(cat) { return CAT_CONFIG[cat] || CAT_CONFIG.Other; }
@@ -126,21 +126,24 @@ const Icon = {
   ),
 };
 
-const CAT_ICONS = { Sports: Icon.Sports, News: Icon.News, Entertainment: Icon.Film, Movies: Icon.Film, Music: Icon.Music, Kids: Icon.Kids };
+const CAT_ICONS = {
+  "Live Sports": Icon.Sports,
+  Sports: Icon.Sports,
+  News: Icon.News,
+  Entertainment: Icon.Film,
+  Movies: Icon.Film,
+  Music: Icon.Music,
+  Kids: Icon.Kids,
+};
 function getCatIcon(cat) { return CAT_ICONS[cat] || Icon.Tv; }
 
-// ─── XOR helpers ──────────────────────────────────────────────────────────────
+// ─── XOR helpers (for admin bundle_url decoding) ──────────────────────────────
 const _SK = "sx2025xjio";
 function _xor(str, k) {
   let r = "";
   for (let i = 0; i < str.length; i++)
     r += String.fromCharCode(str.charCodeAt(i) ^ k.charCodeAt(i % k.length));
   return r;
-}
-function obf(s) {
-  if (!s) return "";
-  try { return btoa(_xor(unescape(encodeURIComponent(s)), _SK)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, ""); }
-  catch { return btoa(s); }
 }
 function dob(s) {
   if (!s) return "";
@@ -157,11 +160,7 @@ function dob(s) {
 function parseBundleUrl(bundleUrl) {
   try {
     const raw = String(bundleUrl || "").trim();
-    if (!raw) return null;
-
-    if (raw.includes("tab=live")) {
-      return { title: "Live TV", _format: "tab_live", channels: [] };
-    }
+    if (!raw || raw.includes("tab=live") || raw.includes("tab=fc")) return null;
 
     const params = new URLSearchParams(new URL(raw).search);
     const encoded = params.get("bundle");
@@ -204,7 +203,7 @@ function buildChannelUrl(basePlayerUrl, channel) {
       if (tab && id) {
         return solo(`tab=${encodeURIComponent(tab)}&id=${encodeURIComponent(id)}`);
       }
-    } catch {}
+    } catch { /* ignore malformed bundle link */ }
   }
 
   // Live TV channels from live feed (tab=live)
@@ -232,16 +231,9 @@ function buildChannelUrl(basePlayerUrl, channel) {
   return solo("");
 }
 
-function extractBaseUrl(bundleUrl) {
-  try { const u = new URL(bundleUrl); return `${u.origin}${u.pathname}`; }
-  catch { return bundleUrl.split("?")[0]; }
-}
-
-// ─── Live feed fetchers ───────────────────────────────────────────────────────
+// ─── Legacy admin-bundle feed fetchers ────────────────────────────────────────
 const OLD_JSON = "https://binge-giotv.pages.dev/data/id.json";
 const NEW_JSON = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
-const ALLROUNDER_SPORTS =
-  "https://raw.githubusercontent.com/dilzyking/allrounder2.0/refs/heads/main/api/sports.json";
 
 function normalizeFeedChannel(ch) {
   const clean = (v) => v == null || String(v).toLowerCase() === "null" ? "" : String(v);
@@ -335,7 +327,7 @@ async function resolveBundle(parsed, logoMap) {
     try {
       const chMap = await getChMap();
       Object.values(chMap).forEach((ch) => { nameMap[ch.name] = ch; });
-    } catch { }
+    } catch { /* fallback to bundled stream */ }
     const refreshed = parsed.channels.map((ch) => {
       const live = nameMap[ch.name];
       return live ? { ...live, logo: live.logo || ch.logo } : ch;
@@ -433,53 +425,65 @@ const LiveChannelsPage = () => {
   const [bundles, setBundles] = useState([]);
   // resolvedBundles: Map<row.id, { ...parsedBundle, channels: [...] }>
   const [resolvedBundles, setResolvedBundles] = useState({});
-  const [allChannels, setAllChannels] = useState([]);
+  const [tgChannels, setTgChannels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [feedError, setFeedError] = useState(false);
-  const [logoMap, setLogoMap] = useState({});
 
   const [activeBundle, setActiveBundle] = useState(null);
   const [activeBundleMeta, setActiveBundleMeta] = useState(null);
   const [activeChannel, setActiveChannel] = useState(null);
-  const [activeSource, setActiveSource] = useState(null);
   const [playerUrl, setPlayerUrl] = useState("");
   const [iframeLoading, setIframeLoading] = useState(false);
   const [channelListOpen, setChannelListOpen] = useState(false);
 
-
   const iframeRef = useRef(null);
   const playRequestRef = useRef(0);
+  const iframeTimerRef = useRef(null);
   const playerRef = useRef(null);
 
-  /* In solo the player has no launcher to fall back to, so when a viewer
-     closes a stream it tells us instead. Without this the frame would simply
-     go black and stay there. */
-  useEffect(() => {
-    const onMessage = (e) => {
-      /* Ad scripts post messages constantly and some carry an origin that is
-         not a URL at all ("null" for a sandboxed frame), so this must never
-         throw — an exception here would surface as a page error on every one. */
-      let host = "";
-      try { host = new URL(e.origin).host; } catch { return; }
-      if (host !== "m3u8-player-orcin.vercel.app") return;
-      if (e.data?.type === "anchor:close") {
-        setPlayerUrl(null);
-        setActiveChannel(null);
-        setIframeLoading(false);
-      }
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+  const closePlayer = useCallback(() => {
+    if (iframeTimerRef.current) {
+      clearTimeout(iframeTimerRef.current);
+      iframeTimerRef.current = null;
+    }
+    setPlayerUrl("");
+    setActiveChannel(null);
+    setActiveBundle(null);
+    setActiveBundleMeta(null);
+    setActiveKey(null);
+    setIframeLoading(false);
+    setChannelListOpen(false);
   }, []);
 
-  // ── Boot: fetch feed + bundles in parallel ──────────────────────────────────
+  /* Close player on Escape or postMessage close from player frame */
   useEffect(() => {
+    const onMessage = (e) => {
+      let host = "";
+      try { host = new URL(e.origin).host; } catch { return; }
+      if (host !== "m3u8-player-orcin.vercel.app" && host !== "livetgtv.lovable.app") return;
+      if (e.data?.type === "anchor:close") {
+        closePlayer();
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") closePlayer();
+    };
+    window.addEventListener("message", onMessage);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [closePlayer]);
+
+  // ── Boot: fetch TG TV catalog + optional admin bundles in parallel ──────────
+  useEffect(() => {
+    const controller = new AbortController();
     (async () => {
       setLoading(true);
       try {
-        // Kick off both in parallel
-        const [map, { data: rows, error }] = await Promise.all([
-          fetchLogoMap(),
+        const [tgRes, bundlesRes] = await Promise.allSettled([
+          fetchTgTvChannels(controller.signal),
           supabase
             .from("live_channel_bundles")
             .select("*")
@@ -487,55 +491,48 @@ const LiveChannelsPage = () => {
             .order("created_at", { ascending: false }),
         ]);
 
-        if (error) throw error;
-        setLogoMap(map);
+        if (controller.signal.aborted) return;
 
-        /* Live TV is not an admin's bundle — it is the whole channel feed, the
-           same one the player's own Live TV tab reads. It used to depend on
-           somebody remembering to publish a ?tab=live row, and there is no such
-           row in the table, so the page offered everything EXCEPT live TV while
-           being called the Live TV page. It is always present now, and costs
-           nothing extra: resolveBundle reads a feed the page already fetches. */
-        const bundleRows = [...(rows || [])];
-        if (!bundleRows.some((r) => String(r?.bundle_url || "").includes("tab=live"))) {
-          bundleRows.unshift({
-            id: "__live_tv__",
-            title: "Live TV",
-            bundle_url: "https://m3u8-player-orcin.vercel.app/?tab=live",
-            is_active: true,
-            _builtin: true,
-          });
+        if (tgRes.status === "fulfilled") {
+          setTgChannels(tgRes.value || []);
+          setFeedError(false);
+        } else {
+          console.error("LiveChannelsPage TG TV fetch error:", tgRes.reason);
+          setFeedError(true);
         }
+
+        const bundleRows = bundlesRes.status === "fulfilled" && !bundlesRes.value?.error
+          ? (bundlesRes.value.data || []).filter(
+              (r) => !String(r?.bundle_url || "").includes("tab=live") && !isFancodeChannel({ name: r?.title, category: r?.category })
+            )
+          : [];
         setBundles(bundleRows);
 
-        // Resolve all bundles (ID-based and legacy) against the live feed
-        const resolved = {};
-        const flat = [];
-
-        await Promise.all(
-          bundleRows.map(async (row) => {
-            const parsed = parseBundleUrl(row.bundle_url);
-            if (!parsed) return;
-
-            const fullBundle = await resolveBundle(parsed, map);
-            if (!fullBundle || !fullBundle.channels.length) return;
-
-            resolved[row.id] = fullBundle;
-            fullBundle.channels.forEach((ch) =>
-              flat.push({ ...ch, _bundleMeta: row, _parsedBundle: fullBundle })
-            );
-          })
-        );
-
-        setResolvedBundles(resolved);
-        setAllChannels(flat);
+        if (bundleRows.length > 0) {
+          const logoMap = await fetchLogoMap().catch(() => ({}));
+          const resolved = {};
+          await Promise.all(
+            bundleRows.map(async (row) => {
+              const parsed = parseBundleUrl(row.bundle_url);
+              if (!parsed || parsed._format === "tab_live") return;
+              const fullBundle = await resolveBundle(parsed, logoMap);
+              if (!fullBundle?.channels?.length) return;
+              const cleanChannels = fullBundle.channels.filter((ch) => !isFancodeChannel(ch));
+              if (cleanChannels.length) resolved[row.id] = { ...fullBundle, channels: cleanChannels };
+            })
+          );
+          if (!controller.signal.aborted) setResolvedBundles(resolved);
+        }
       } catch (e) {
-        console.error("LiveChannelsPage boot error:", e);
-        setFeedError(true);
+        if (!controller.signal.aborted) {
+          console.error("LiveChannelsPage boot error:", e);
+          setFeedError(true);
+        }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     })();
+    return () => controller.abort();
   }, []);
 
   const playChannel = useCallback(async (ch, bundleMeta, parsedBundle) => {
@@ -545,7 +542,7 @@ const LiveChannelsPage = () => {
       if (requestId !== playRequestRef.current) return;
       const fresh = map[ch.id] || Object.values(map).find(item => item.name === ch.name);
       if (fresh) ch = { ...ch, ...fresh };
-    } catch (error) {
+    } catch {
       if (requestId !== playRequestRef.current) return;
     }
     const base = "https://m3u8-player-orcin.vercel.app/";
@@ -557,7 +554,8 @@ const LiveChannelsPage = () => {
     setIframeLoading(true);
     setChannelListOpen(false);
 
-    setTimeout(() => setIframeLoading(false), 1200);
+    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+    iframeTimerRef.current = setTimeout(() => setIframeLoading(false), 1200);
     setTimeout(() => playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   }, []);
 
@@ -569,118 +567,63 @@ const LiveChannelsPage = () => {
 
   const catInfo = activeChannel ? getCat(activeBundleMeta?.category) : null;
 
-  /* ── One list for the page: JioTV and Hotstar together ──────────────────
-     Hotstar's channels play through the player's own Hotstar tab by id — the
-     same link the Bigg Boss card uses — and JioTV's as they always have. Each
-     is given a category and a language from its name (utils/channelMeta). */
-  // Sports channels fetched freshly from allrounder2.0/api/sports.json (via worker with raw fallback).
-  const [sports, setSports] = useState([]);
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      const ts = Date.now();
-      for (const u of [`${NEW_JSON}?feed=sports&_=${ts}`, `${ALLROUNDER_SPORTS}?_=${ts}`]) {
-        try {
-          const r = await fetch(u, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-          if (!r.ok) continue;
-          const b = await r.json();
-          const list = Array.isArray(b) ? b : b?.channels;
-          if (Array.isArray(list) && list.length) {
-            if (alive) setSports(list);
-            return;
-          }
-        } catch {
-          // Try fallback source.
-        }
-      }
-    })();
-    return () => { alive = false; };
-  }, []);
-  const [hotstar, setHotstar] = useState([]);
-  useEffect(() => {
-    fetch(`${NEW_JSON}?feed=hotstar`)
-      .then((r) => r.json())
-      .then((b) => setHotstar(Array.isArray(b?.channels) ? b.channels : []))
-      .catch(() => { /* the JioTV channels still fill the page */ });
-  }, []);
-  // Open IPTV channels (news, entertainment, sports, movies…) from our backend
-  // feed — plain HLS, no DRM, refreshed from the upstream repo on its own.
-  const [iptv, setIptv] = useState([]);
-  useEffect(() => {
-    fetch(`${backendUrl}/api/iptv/channels`)
-      .then((r) => r.json())
-      .then((d) => setIptv(Array.isArray(d?.channels) ? d.channels : []))
-      .catch(() => { /* the other channels still fill the page */ });
-  }, []);
   const [activeKey, setActiveKey] = useState(null);
-  /* Channels play in AnchorHD's own live player — the one live sports uses —
-     given the same player link the cards elsewhere pass: ?tab=bb&id= for
-     Hotstar, ?tab=live&id= for JioTV. It resolves the stream natively. */
-  const [viewer, setViewer] = useState(null);   // { title, src, poster }
-  const watch = useCallback((title, src, poster) => setViewer({ title, src, poster }), []);
 
+  const playTgChannel = useCallback((ch, categoryChannels) => {
+    playRequestRef.current++;
+    setActiveBundle({
+      title: ch.category,
+      channels: categoryChannels,
+    });
+    setActiveBundleMeta({
+      name: ch.rawCategory || "Live TV",
+      category: ch.category,
+    });
+    setActiveChannel(ch);
+    setPlayerUrl(ch.embedUrl);
+    setIframeLoading(true);
+    setChannelListOpen(false);
+
+    if (iframeTimerRef.current) clearTimeout(iframeTimerRef.current);
+    iframeTimerRef.current = setTimeout(() => setIframeLoading(false), 1500);
+    setTimeout(() => playerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }, []);
 
   const liveTv = useMemo(() => {
-    const normName = (s) => String(s || "").toLowerCase().replace(/\bsports\s+ten\b/g, "sports").replace(/\s+/g, " ").trim();
-    const logoByName = new Map();
-    for (const c of hotstar) {
-      if (c?.name && c?.logo) logoByName.set(normName(displayName(c.name)), c.logo);
-    }
-    for (const ch of allChannels) {
-      if (ch?.name && ch?.logo) logoByName.set(normName(ch.name), ch.logo);
-    }
-
-    const sp = sports
-      .filter((c) => (c?.channel_id || c?.id) && (c?.channel_url || c?.stream_url || c?.url))
-      .map((c) => {
-        const cid = String(c.channel_id || c.id);
-        const cname = String(c.channel_name || c.name || "Sports").trim();
-        const logo = c.channel_logo || c.logo || logoByName.get(normName(cname)) || "";
+    const mapped = tgChannels
+      .filter((ch) => !isFancodeChannel(ch))
+      .map((ch) => {
+        const cleanName = displayName(ch.name) || ch.name;
+        const category = categoryOf(cleanName, ch.rawCategory);
+        const lang = languageOf(cleanName, ch.rawLanguage || ch.rawCategory) || ch.rawLanguage || "Other";
         return {
-          key: `sp:${cid}`, name: cname, rawName: cname, logo, group: "Sports",
-          category: "Sports", lang: languageOf(cname), hd: isHD(cname),
-          /* Each play resolves ?tab=sports&id=... fresh so __hdnea__ tokens
-             and ClearKey keys never go stale between page load and click. */
-          play: () => watch(cname, `${PLAYER}?tab=sports&id=${encodeURIComponent(cid)}`, logo),
+          key: `tg:${ch.id}`,
+          id: ch.id,
+          name: cleanName,
+          rawName: ch.name,
+          logo: ch.logo,
+          rawCategory: ch.rawCategory,
+          category,
+          lang,
+          hd: isHD(ch.name),
+          status: ch.status,
+          startTime: ch.startTime,
+          embedUrl: ch.embedUrl,
         };
       });
 
-    const hs = hotstar.filter((c) => c?.id && c?.url).map((c) => ({
-      key: `hs:${c.id}`, name: displayName(c.name), rawName: c.name, logo: c.logo, group: c.group,
-      play: () => watch(displayName(c.name), `${PLAYER}?tab=bb&id=${encodeURIComponent(c.id)}`, c.logo),
+    const byCat = new Map();
+    for (const ch of mapped) {
+      if (!byCat.has(ch.category)) byCat.set(ch.category, []);
+      byCat.get(ch.category).push(ch);
+    }
+
+    return mapped.map((ch) => ({
+      ...ch,
+      play: () => playTgChannel(ch, byCat.get(ch.category) || [ch]),
     }));
-    // The whole JioTV feed, whether it came as the built-in row or a saved ?tab=live one.
-    const jio = allChannels.filter((ch) => ch._parsedBundle?._format === "tab_live").map((ch) => ({
-      key: `jio:${ch.id}`, name: ch.name, rawName: ch.name, logo: ch.logo, group: ch.group || "",
-      /* Our worker's channels (numeric ids) play in AnchorHD's player; the
-         few that come only from the second feed keep the player page. */
-      play: /^\d+$/.test(String(ch.id))
-        ? () => watch(ch.name, `${PLAYER}?tab=live&id=${encodeURIComponent(ch.id)}`, ch.logo)
-        : () => playChannel(ch, ch._bundleMeta, ch._parsedBundle),
-    }));
-    const otherMapped = [...hs, ...jio].map((c) => ({
-      ...c, category: categoryOf(c.rawName, c.group), lang: languageOf(c.rawName, c.group), hd: isHD(c.rawName),
-    }));
-    const filteredOther = sp.length
-      ? otherMapped.filter((c) => c.category !== "Sports" || (!c.key.startsWith("jio:") && !sp.some((s) => normName(s.name) === normName(c.name))))
-      : otherMapped;
-    const mapped = [...sp, ...filteredOther];
-    // The open IPTV channels: each plays its own HLS link(s) through our CORS
-    // proxy, in the same live player. Its category comes from the feed.
-    const proxied = (u) => `${backendUrl}/api/hls-proxy?url=${encodeURIComponent(u)}`;
-    const ipt = iptv.filter((c) => c?.name && c.streams?.length).map((c) => {
-      const sources = c.streams.map((s, i) => ({ label: s.label || `Link ${i + 1}`, src: proxied(s.url) }));
-      return {
-        key: `iptv:${c.provider}:${c.name}:${c.category}`, name: c.name, rawName: c.name, logo: c.logo,
-        category: c.category === "Movie" ? "Movies" : c.category,
-        lang: languageOf(c.name), hd: isHD(c.name),
-        play: () => setViewer({ title: c.name, sources, poster: c.logo }),
-      };
-    });
-    // Fresh Sports + curated channels first, then IPTV; drop duplicates by normalized name.
-    const have = new Set(mapped.map((c) => normName(c.name)));
-    return [...mapped, ...ipt.filter((c) => !have.has(normName(c.name)))];
-  }, [sports, hotstar, allChannels, playChannel, watch, iptv]);
+  }, [tgChannels, playTgChannel]);
+
   const playTile = useCallback((c) => { setActiveKey(c.key); c.play(); }, []);
 
   // ── Loading ─────────────────────────────────────────────────────────────────
@@ -730,31 +673,33 @@ const LiveChannelsPage = () => {
       {/* ══ PLAYER ZONE ═════════════════════════════════════════════════════════ */}
       {playerUrl && (
         <div ref={playerRef} style={{ background: "#000", borderBottom: `1px solid ${tokens.border.subtle}` }}>
-          <div style={{ position: "relative", width: "100%", paddingBottom: "56.25%" }}>
-            {iframeLoading && (
-              <div style={{
-                position: "absolute", inset: 0, zIndex: 5,
-                display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-                background: "#000", gap: 14,
-              }}>
+          <div style={{ maxWidth: 1200, margin: "0 auto", position: "relative", width: "100%" }}>
+            <div style={{ position: "relative", width: "100%", paddingBottom: "56.25%" }}>
+              {iframeLoading && (
                 <div style={{
-                  width: 40, height: 40, borderRadius: "50%",
-                  border: "2.5px solid rgba(255,255,255,0.07)",
-                  borderTop: "2.5px solid rgba(255,255,255,0.7)",
-                  animation: "spin 0.75s linear infinite",
-                }} />
-                <span style={{ fontSize: 12, color: tokens.text.muted, letterSpacing: "0.02em" }}>Loading stream…</span>
-              </div>
-            )}
-            <iframe
-              ref={iframeRef}
-              src={playerUrl}
-              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: "none" }}
-              allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
-              allowFullScreen
-              title={activeChannel?.name || "Live TV"}
-              onLoad={() => setIframeLoading(false)}
-            />
+                  position: "absolute", inset: 0, zIndex: 5,
+                  display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+                  background: "#000", gap: 14,
+                }}>
+                  <div style={{
+                    width: 40, height: 40, borderRadius: "50%",
+                    border: "2.5px solid rgba(255,255,255,0.07)",
+                    borderTop: "2.5px solid rgba(255,255,255,0.7)",
+                    animation: "spin 0.75s linear infinite",
+                  }} />
+                  <span style={{ fontSize: 12, color: tokens.text.muted, letterSpacing: "0.02em" }}>Loading stream…</span>
+                </div>
+              )}
+              <iframe
+                ref={iframeRef}
+                src={playerUrl}
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: "none" }}
+                allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+                allowFullScreen
+                title={activeChannel?.name || "Live TV"}
+                onLoad={() => setIframeLoading(false)}
+              />
+            </div>
           </div>
 
           {/* Now-playing bar */}
@@ -804,34 +749,50 @@ const LiveChannelsPage = () => {
               </div>
             </div>
 
-            <button
-              onClick={() => setChannelListOpen(!channelListOpen)}
-              style={{
-                display: "flex", alignItems: "center", gap: 6, flexShrink: 0,
-                background: channelListOpen ? tokens.accent.redDim : tokens.bg.glass,
-                border: channelListOpen ? `1px solid ${tokens.accent.redBorder}` : `1px solid ${tokens.border.default}`,
-                color: channelListOpen ? tokens.accent.red : tokens.text.secondary,
-                borderRadius: tokens.radius.full, padding: "7px 14px",
-                fontSize: 12, fontWeight: 600, cursor: "pointer", transition: "all 0.18s",
-              }}
-            >
-              <Icon.Channels width={13} height={13} />
-              <span>{activeBundle?.channels?.length} ch</span>
-              <Icon.ChevronDown width={12} height={12} style={{ transform: channelListOpen ? "rotate(180deg)" : "none", transition: "transform 0.2s" }} />
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              {activeBundle?.channels?.length > 1 && (
+                <button
+                  onClick={() => setChannelListOpen(!channelListOpen)}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 6, flexShrink: 0,
+                    background: channelListOpen ? tokens.accent.redDim : tokens.bg.glass,
+                    border: channelListOpen ? `1px solid ${tokens.accent.redBorder}` : `1px solid ${tokens.border.default}`,
+                    color: channelListOpen ? tokens.accent.red : tokens.text.secondary,
+                    borderRadius: tokens.radius.full, padding: "7px 14px",
+                    fontSize: 12, fontWeight: 600, cursor: "pointer", transition: "all 0.18s",
+                  }}
+                >
+                  <Icon.Channels width={13} height={13} />
+                  <span>{activeBundle.channels.length} ch</span>
+                  <Icon.ChevronDown width={12} height={12} style={{ transform: channelListOpen ? "rotate(180deg)" : "none", transition: "transform 0.2s" }} />
+                </button>
+              )}
+              <button
+                onClick={closePlayer}
+                aria-label="Close live player"
+                style={{
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  width: 32, height: 32, borderRadius: tokens.radius.full,
+                  background: tokens.bg.glass, border: `1px solid ${tokens.border.default}`,
+                  color: tokens.text.secondary, cursor: "pointer",
+                }}
+              >
+                <Icon.X width={14} height={14} />
+              </button>
+            </div>
           </div>
 
           {/* Channel drawer */}
           {channelListOpen && activeBundle?.channels && (
             <div style={{ background: "rgba(5,5,12,0.98)", borderTop: `1px solid ${tokens.border.subtle}`, animation: "slide-down 0.18s ease" }}>
               <div style={{ display: "flex", gap: 6, overflowX: "auto", padding: "12px 16px 8px", scrollbarWidth: "none" }}>
-                {activeBundle.channels.map((ch, i) => {
-                  const isActive = activeChannel?.name === ch.name;
+                {activeBundle.channels.slice(0, 60).map((ch, i) => {
+                  const isActive = (activeChannel?.id && ch.id === activeChannel.id) || activeChannel?.name === ch.name;
                   return (
                     <button
-                      key={i}
+                      key={ch.key || i}
                       className={`strip-ch${isActive ? " active" : ""}`}
-                      onClick={() => playChannel(ch, activeBundleMeta, activeBundle)}
+                      onClick={() => ch.embedUrl ? playTgChannel(ch, activeBundle.channels) : playChannel(ch, activeBundleMeta, activeBundle)}
                       style={{
                         flexShrink: 0, display: "flex", alignItems: "center", gap: 6,
                         background: isActive ? tokens.accent.redDim : tokens.bg.surface,
@@ -856,12 +817,12 @@ const LiveChannelsPage = () => {
               </div>
 
               <div style={{ maxHeight: 290, overflowY: "auto", padding: "8px 16px 18px", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: 8 }}>
-                {activeBundle.channels.map((ch, i) => {
-                  const isActive = activeChannel?.name === ch.name;
+                {activeBundle.channels.slice(0, 120).map((ch, i) => {
+                  const isActive = (activeChannel?.id && ch.id === activeChannel.id) || activeChannel?.name === ch.name;
                   return (
                     <button
-                      key={i}
-                      onClick={() => playChannel(ch, activeBundleMeta, activeBundle)}
+                      key={ch.key || i}
+                      onClick={() => ch.embedUrl ? playTgChannel(ch, activeBundle.channels) : playChannel(ch, activeBundleMeta, activeBundle)}
                       style={{
                         background: isActive ? tokens.accent.redDim : tokens.bg.surface,
                         border: isActive ? `1px solid ${tokens.accent.redBorder}` : `1px solid ${tokens.border.subtle}`,
@@ -901,9 +862,6 @@ const LiveChannelsPage = () => {
             onPlayChannel={playChannel} onPlayBundle={playBundle} />
         ))}
       </LiveTvBrowse>
-
-      <LiveViewer open={!!viewer} title={viewer?.title || ""} src={viewer?.src || ""} sources={viewer?.sources} poster={viewer?.poster}
-        onClose={() => { setViewer(null); setActiveKey(null); }} />
     </div>
   );
 };

@@ -9,12 +9,12 @@ import { CATEGORIES } from "../../utils/channelMeta";
 
    channels: [{ key, name, logo, category, lang, hd, play }] */
 
-const LANGS = ["Kannada", "Hindi", "Tamil", "Telugu", "Malayalam", "English", "Bengali", "Marathi", "Gujarati", "Punjabi", "Odia", "Bhojpuri", "Assamese", "Urdu"];
+const LANGS = ["Kannada", "Hindi", "Tamil", "Telugu", "Malayalam", "English", "Bengali", "Marathi", "Gujarati", "Punjabi", "Odia", "Bhojpuri", "Assamese", "Urdu", "Multi"];
 const CODE_TO_LANG = { kan: "Kannada", hin: "Hindi", tam: "Tamil", tel: "Telugu", mal: "Malayalam", eng: "English", ben: "Bengali", mar: "Marathi", guj: "Gujarati", pan: "Punjabi" };
 const LANG_KEY = "live_tv_lang";
 
 const CATEGORY_TITLES = {
-  Sports: "Sports", News: "News", Entertainment: "Entertainment", Movies: "Movies",
+  "Live Sports": "Live Sports", Sports: "Sports", News: "News", Entertainment: "Entertainment", Movies: "Movies",
   Kids: "Kids", Music: "Music", Devotional: "Devotional", Knowledge: "Knowledge & learning",
 };
 
@@ -199,22 +199,21 @@ export default function LiveTvBrowse({ channels, activeKey, onPlay, showHero = t
     const bbLang = lang === "All" ? "Kannada" : lang;
     add(channels.find((c) => /bigg ?boss/i.test(c.name) && c.lang === bbLang && c.logo));
     const pool = byLook(inLang);
-    add(pool.find((c) => c.category === "Sports" && c.logo));
+    add(pool.find((c) => (c.category === "Live Sports" || c.category === "Sports") && c.logo));
     trending.filter((c) => c.logo).slice(0, 3).forEach(add);
     for (const cat of ["Entertainment", "News", "Movies", "Kids"]) add(pool.find((c) => c.category === cat && c.logo && !seen.has(c.key)));
     return out.slice(0, 8);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channels, inLang, trending, lang]);
 
   const rows = useMemo(() => CATEGORIES
     .map((cat) => ({ cat, items: byLook(inLang.filter((c) => c.category === cat)) }))
     .filter((r) => r.items.length >= 4),
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   [inLang]);
 
   const q = query.trim().toLowerCase();
-  const results = useMemo(() => (q ? byLook(channels.filter((c) => c.name.toLowerCase().includes(q))) : []),
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const results = useMemo(() => (q
+    ? byLook(channels.filter((c) => `${c.name} ${c.category || ""} ${c.lang || ""}`.toLowerCase().includes(q)))
+    : []),
   [channels, q]);
 
   return (
