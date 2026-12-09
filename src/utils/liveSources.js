@@ -15,6 +15,7 @@
  */
 
 import { langCode, baseId, langName } from "./langs";
+import { fetchTgTvStream } from "./tgTv";
 
 const WORKER = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
 const ALLROUNDER_SPORTS_URL =
@@ -402,7 +403,8 @@ export function parseSourceLink(link) {
     const tabKey = u.searchParams.get("tab");
     const id = u.searchParams.get("id");
     const srv = u.searchParams.get("srv");
-    return tabKey ? { tabKey, id, ...(srv !== null ? { srv } : {}) } : null;
+    const name = u.searchParams.get("n");
+    return tabKey ? { tabKey, id, ...(srv !== null ? { srv } : {}), ...(name ? { name } : {}) } : null;
   } catch { return null; }
 }
 
@@ -443,7 +445,7 @@ export async function resolveChannelSource(ch, bundleMeta) {
   };
 }
 
-export async function resolveSource({ tabKey, id, srv, item }) {
+export async function resolveSource({ tabKey, id, srv, name, item }) {
   warmProxy();
   switch (tabKey) {
     case "sony":
@@ -474,6 +476,8 @@ export async function resolveSource({ tabKey, id, srv, item }) {
       return jioSource(id || item?.id);
     case "sports":
       return sportsSource(id || item?.id);
+    case "tgtv":
+      return fetchTgTvStream(id || item?.id, name || item?.name || "", { srv });
     default:
       throw new Error(`Nothing plays from "${tabKey}" here`);
   }

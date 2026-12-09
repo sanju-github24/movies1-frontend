@@ -23,6 +23,8 @@ const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
 
   const current = list[idx] || list[0];
   const link = current?.src || "";
+  const currentRef = useRef({ current, title });
+  currentRef.current = { current, title };
 
   /* A language picked in the player. Each commentary is a separate stream
      with its own id, so choosing one means resolving and loading that one.
@@ -42,7 +44,7 @@ const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
   }));
 
   // A new fixture starts at its first source.
-  useEffect(() => { setIdx(0); }, [src, open]);
+  useEffect(() => { setIdx(0); }, [src, sources, open]);
 
   /* Players, by key. Normally one. Switching language, or recovering a
      stream that died, adds a second that loads silently behind the one on
@@ -85,12 +87,13 @@ const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
         // A live added in the admin can be a stream's own address, played as it is.
         // A caller can state the kind (Cricfy does) for URLs that don't end in
         // .m3u8/.mpd — e.g. a "load-playlist" endpoint that still returns HLS.
-        const kindHint = current?.kind;
+        const snap = currentRef.current;
+        const kindHint = snap.current?.kind;
         const playable = kindHint || /\.(m3u8|mpd)(\?|$)/i.test(link);
         const direct = !ref && playable
-          ? { kind: kindHint || (/\.mpd(\?|$)/i.test(link) ? "dash" : "hls"), url: link, title,
-              ...(current?.drm ? { drm: current.drm } : {}),
-              ...(current?.proxy ? { proxy: current.proxy } : {}) } : null;
+          ? { kind: kindHint || (/\.mpd(\?|$)/i.test(link) ? "dash" : "hls"), url: link, title: snap.title,
+              ...(snap.current?.drm ? { drm: snap.current.drm } : {}),
+              ...(snap.current?.proxy ? { proxy: snap.current.proxy } : {}) } : null;
         if (!ref && !direct) throw new Error("This link does not say what to play.");
         const source = direct || await resolveSource(pickedId ? { ...ref, id: pickedId } : ref);
         if (dead) return;
@@ -98,12 +101,16 @@ const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
         if (!liveRef.current) { liveRef.current = key; setLive(key); }
       } catch (e) {
         if (dead) return;
+        if (idx + 1 < list.length) {
+          setIdx((i) => (i + 1 < list.length ? i + 1 : i));
+          return;
+        }
         if (liveRef.current) setNote(e.message || "Could not switch.");
         else setErr(e.message || "Could not start this stream.");
       }
     })();
     return () => { dead = true; };
-  }, [open, link, pickedId, gen]);
+  }, [open, link, pickedId, gen, idx, list.length]);
 
   const promote = (key) => {
     revived.current = 0;
@@ -135,6 +142,13 @@ const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
         revived.current = 0;
         setPick({ link, id: next.id });
         setNote(`${lang.label} is not available — playing ${next.label}`);
+        return;
+      }
+      if (idx + 1 < list.length) {
+        revived.current = 0;
+        const nextIdx = idx + 1;
+        setIdx(nextIdx);
+        setNote(`Switching to ${list[nextIdx].label}…`);
         return;
       }
       setErr(msg);
