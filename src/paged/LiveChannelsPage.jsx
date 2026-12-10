@@ -4,8 +4,9 @@ import LiveTvBrowse from "../components/livetv/LiveTvBrowse";
 import LiveViewer from "../components/LiveViewer";
 import LiveNowRow from "../components/LiveNowRow";
 import { categoryOf, languageOf, displayName, isHD } from "../utils/channelMeta";
-import { fetchTgTvChannels, buildTgTvViewerSources, isFancodeChannel } from "../utils/tgTv";
+import { isFancodeChannel } from "../utils/tgTv";
 import { warmPlayer } from "../utils/liveSources";
+import { backendUrl } from "../utils/api";
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const tokens = {
@@ -162,7 +163,11 @@ function dob(s) {
 function parseBundleUrl(bundleUrl) {
   try {
     const raw = String(bundleUrl || "").trim();
-    if (!raw || raw.includes("tab=live") || raw.includes("tab=fc")) return null;
+    if (!raw || raw.includes("tab=fc")) return null;
+
+    if (raw.includes("tab=live")) {
+      return { title: "Live TV", _format: "tab_live", channels: [] };
+    }
 
     const params = new URLSearchParams(new URL(raw).search);
     const encoded = params.get("bundle");
@@ -220,9 +225,11 @@ function buildViewerTarget(channel) {
   return null;
 }
 
-// ─── Legacy admin-bundle feed fetchers ────────────────────────────────────────
+// ─── Live feed fetchers ───────────────────────────────────────────────────────
 const OLD_JSON = "https://binge-giotv.pages.dev/data/id.json";
 const NEW_JSON = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
+const ALLROUNDER_SPORTS =
+  "https://raw.githubusercontent.com/dilzyking/allrounder2.0/refs/heads/main/api/sports.json";
 
 function normalizeFeedChannel(ch) {
   const clean = (v) => v == null || String(v).toLowerCase() === "null" ? "" : String(v);
@@ -414,73 +421,126 @@ const LiveChannelsPage = () => {
   const [bundles, setBundles] = useState([]);
   // resolvedBundles: Map<row.id, { ...parsedBundle, channels: [...] }>
   const [resolvedBundles, setResolvedBundles] = useState({});
-  const [tgChannels, setTgChannels] = useState([]);
+  const [allChannels, setAllChannels] = useState([]);
+  const [sports, setSports] = useState([]);
+  const [iptv, setIptv] = useState([]);
   const [loading, setLoading] = useState(true);
   const [feedError, setFeedError] = useState(false);
 
   const [activeChannel, setActiveChannel] = useState(null);
   const [activeKey, setActiveKey] = useState(null);
   const [viewer, setViewer] = useState(null);   // { title, src, sources, poster }
+  const watch = useCallback((title, src, poster) => setViewer({ title, src, poster }), []);
 
   useEffect(() => { warmPlayer(); }, []);
 
-  // ── Boot: fetch TG TV catalog + optional admin bundles in parallel ──────────
+  // ── Boot: fetch channel feeds + admin bundles in parallel ───────────────────
   useEffect(() => {
-    const controller = new AbortController();
+    let alive = true;
+    const ts = Date.now();
+
+    const loadSports = async () => {
+      for (const u of [`${NEW_JSON}?feed=sports&_=${ts}`, `${ALLROUNDER_SPORTS}?_=${ts}`]) {
+        try {
+          const r = await fetch(u, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+          if (!r.ok) continue;
+          const b = await r.json();
+          const list = Array.isArray(b) ? b : b?.channels;
+          if (Array.isArray(list) && list.length) return list;
+        } catch { /* try fallback */ }
+      }
+      return [];
+    };
+
+    const loadIptv = async () => {
+      try {
+        const r = await fetch(`${backendUrl}/api/iptv/channels`, { signal: AbortSignal.timeout(15000) });
+        if (!r.ok) return [];
+        const d = await r.json();
+        return Array.isArray(d?.channels) ? d.channels : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const loadJioAndBundles = async () => {
+      const [mapRes, dbRes] = await Promise.allSettled([
+        fetchLogoMap(),
+        supabase
+          .from("live_channel_bundles")
+          .select("*")
+          .eq("is_active", true)
+          .order("created_at", { ascending: false }),
+      ]);
+
+      const logoMap = mapRes.status === "fulfilled" ? mapRes.value : {};
+      const rows = dbRes.status === "fulfilled" && !dbRes.value?.error ? (dbRes.value.data || []) : [];
+
+      const bundleRows = rows.filter((r) => !isFancodeChannel({ name: r?.title, category: r?.category }));
+      if (!bundleRows.some((r) => String(r?.bundle_url || "").includes("tab=live"))) {
+        bundleRows.unshift({
+          id: "__live_tv__",
+          title: "Live TV",
+          bundle_url: "https://m3u8-player-orcin.vercel.app/?tab=live",
+          is_active: true,
+          _builtin: true,
+        });
+      }
+
+      const resolved = {};
+      const flat = [];
+      await Promise.all(
+        bundleRows.map(async (row) => {
+          const parsed = parseBundleUrl(row.bundle_url);
+          if (!parsed) return;
+          const fullBundle = await resolveBundle(parsed, logoMap);
+          if (!fullBundle?.channels?.length) return;
+          const cleanChannels = fullBundle.channels.filter((ch) => !isFancodeChannel(ch));
+          if (!cleanChannels.length) return;
+          resolved[row.id] = { ...fullBundle, channels: cleanChannels };
+          cleanChannels.forEach((ch) =>
+            flat.push({ ...ch, _bundleMeta: row, _parsedBundle: resolved[row.id] })
+          );
+        })
+      );
+
+      return { bundleRows, resolved, flat };
+    };
+
     (async () => {
       setLoading(true);
       try {
-        const [tgRes, bundlesRes] = await Promise.allSettled([
-          fetchTgTvChannels(controller.signal),
-          supabase
-            .from("live_channel_bundles")
-            .select("*")
-            .eq("is_active", true)
-            .order("created_at", { ascending: false }),
+        const [jioRes, spRes, iptvRes] = await Promise.allSettled([
+          loadJioAndBundles(),
+          loadSports(),
+          loadIptv(),
         ]);
 
-        if (controller.signal.aborted) return;
+        if (!alive) return;
 
-        if (tgRes.status === "fulfilled") {
-          setTgChannels(tgRes.value || []);
-          setFeedError(false);
-        } else {
-          console.error("LiveChannelsPage TG TV fetch error:", tgRes.reason);
-          setFeedError(true);
-        }
+        const jioData = jioRes.status === "fulfilled" ? jioRes.value : { bundleRows: [], resolved: {}, flat: [] };
+        const spList = spRes.status === "fulfilled" ? spRes.value : [];
+        const iptvList = iptvRes.status === "fulfilled" ? iptvRes.value : [];
 
-        const bundleRows = bundlesRes.status === "fulfilled" && !bundlesRes.value?.error
-          ? (bundlesRes.value.data || []).filter(
-              (r) => !String(r?.bundle_url || "").includes("tab=live") && !isFancodeChannel({ name: r?.title, category: r?.category })
-            )
-          : [];
-        setBundles(bundleRows);
+        setBundles(jioData.bundleRows);
+        setResolvedBundles(jioData.resolved);
+        setAllChannels(jioData.flat);
+        setSports(spList);
+        setIptv(iptvList);
 
-        if (bundleRows.length > 0) {
-          const logoMap = await fetchLogoMap().catch(() => ({}));
-          const resolved = {};
-          await Promise.all(
-            bundleRows.map(async (row) => {
-              const parsed = parseBundleUrl(row.bundle_url);
-              if (!parsed || parsed._format === "tab_live") return;
-              const fullBundle = await resolveBundle(parsed, logoMap);
-              if (!fullBundle?.channels?.length) return;
-              const cleanChannels = fullBundle.channels.filter((ch) => !isFancodeChannel(ch));
-              if (cleanChannels.length) resolved[row.id] = { ...fullBundle, channels: cleanChannels };
-            })
-          );
-          if (!controller.signal.aborted) setResolvedBundles(resolved);
-        }
+        const totalLoaded = jioData.flat.length + spList.length + iptvList.length;
+        setFeedError(totalLoaded === 0);
       } catch (e) {
-        if (!controller.signal.aborted) {
+        if (alive) {
           console.error("LiveChannelsPage boot error:", e);
           setFeedError(true);
         }
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (alive) setLoading(false);
       }
     })();
-    return () => controller.abort();
+
+    return () => { alive = false; };
   }, []);
 
   const playChannel = useCallback((ch) => {
@@ -497,32 +557,62 @@ const LiveChannelsPage = () => {
   }, [resolvedBundles, playChannel]);
 
   const liveTv = useMemo(() => {
-    return tgChannels
-      .filter((ch) => !isFancodeChannel(ch))
-      .map((ch) => {
-        const cleanName = displayName(ch.name) || ch.name;
-        const category = categoryOf(cleanName, ch.rawCategory);
-        const lang = languageOf(cleanName, ch.rawLanguage || ch.rawCategory) || ch.rawLanguage || "Other";
+    const normName = (s) => String(s || "").toLowerCase().replace(/\bsports\s+ten\b/g, "sports").replace(/\s+/g, " ").trim();
+    const logoByName = new Map();
+    for (const ch of allChannels) {
+      if (ch?.name && ch?.logo) logoByName.set(normName(ch.name), ch.logo);
+    }
+
+    const sp = sports
+      .filter((c) => (c?.channel_id || c?.id) && (c?.channel_url || c?.stream_url || c?.url) && !isFancodeChannel(c))
+      .map((c) => {
+        const cid = String(c.channel_id || c.id);
+        const cname = String(c.channel_name || c.name || "Sports").trim();
+        const logo = c.channel_logo || c.logo || logoByName.get(normName(cname)) || "";
         return {
-          key: `tg:${ch.id}`,
-          id: ch.id,
-          name: cleanName,
-          rawName: ch.name,
-          logo: ch.logo,
-          rawCategory: ch.rawCategory,
-          category,
-          lang,
-          hd: isHD(ch.name),
-          status: ch.status,
-          startTime: ch.startTime,
-          play: () => setViewer({
-            title: cleanName,
-            poster: ch.logo || "",
-            sources: buildTgTvViewerSources({ id: ch.id, name: cleanName }),
-          }),
+          key: `sp:${cid}`, name: cname, rawName: cname, logo, group: "Sports",
+          category: "Sports", lang: languageOf(cname), hd: isHD(cname),
+          play: () => watch(cname, `${PLAYER}?tab=sports&id=${encodeURIComponent(cid)}&noproxy=1`, logo),
         };
       });
-  }, [tgChannels]);
+
+    const jio = allChannels
+      .filter((ch) => ch._parsedBundle?._format === "tab_live" && !isFancodeChannel(ch))
+      .map((ch) => ({
+        key: `jio:${ch.id}`, name: ch.name, rawName: ch.name, logo: ch.logo, group: ch.group || "",
+        play: /^\d+$/.test(String(ch.id))
+          ? () => watch(ch.name, `${PLAYER}?tab=live&id=${encodeURIComponent(ch.id)}&noproxy=1`, ch.logo)
+          : () => playChannel(ch),
+      }));
+
+    const jioMapped = jio.map((c) => ({
+      ...c, category: categoryOf(c.rawName, c.group), lang: languageOf(c.rawName, c.group), hd: isHD(c.rawName),
+    }));
+    const filteredJio = sp.length
+      ? jioMapped.filter((c) => c.category !== "Sports" || !sp.some((s) => normName(s.name) === normName(c.name)))
+      : jioMapped;
+    const mapped = [...sp, ...filteredJio];
+
+    // Direct open IPTV streams (zero /api/hls-proxy backend bandwidth)
+    const ipt = iptv
+      .filter((c) => c?.name && c.streams?.length && !isFancodeChannel(c))
+      .map((c) => {
+        const sources = c.streams.map((s, i) => ({ label: s.label || `Link ${i + 1}`, src: s.url }));
+        return {
+          key: `iptv:${c.provider}:${c.name}:${c.category}`,
+          name: displayName(c.name),
+          rawName: c.name,
+          logo: c.logo,
+          category: c.category === "Movie" ? "Movies" : c.category,
+          lang: languageOf(c.name, c.category),
+          hd: isHD(c.name),
+          play: () => setViewer({ title: c.name, sources, poster: c.logo }),
+        };
+      });
+
+    const have = new Set(mapped.map((c) => normName(c.name)));
+    return [...mapped, ...ipt.filter((c) => !have.has(normName(c.name)))];
+  }, [sports, allChannels, playChannel, watch, iptv]);
 
   const playTile = useCallback((c) => { setActiveKey(c.key); c.play(); }, []);
 

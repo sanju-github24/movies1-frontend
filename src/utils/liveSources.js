@@ -182,7 +182,7 @@ async function hotstarSource(id) {
    is the __hdnea__ token on every request — the manifest and each segment —
    which is why it is handed over separately rather than left on the URL: on
    the URL it would sign the manifest and nothing after it. */
-async function jioSource(id) {
+async function jioSource(id, { noproxy = false } = {}) {
   const list = await feed("");
   const rows = Array.isArray(list) ? list : [];
   const ch = rows.find((c) => String(c.channel_id) === String(id));
@@ -209,7 +209,7 @@ async function jioSource(id) {
     const drm = clearKeys
       ? { clearKeys }
       : (ch.keyId && ch.key ? { keyId: ch.keyId, key: ch.key } : undefined);
-    const needsNoOriginProxy = /jiotvmblive\.cdn\.jio\.com/i.test(resolvedUrl);
+    const needsNoOriginProxy = !noproxy && /jiotvmblive\.cdn\.jio\.com/i.test(resolvedUrl);
 
     if (isDash(resolvedUrl)) {
       return {
@@ -293,7 +293,7 @@ async function fetchFreshSportsFeed() {
   throw lastErr || new Error("Unable to fetch sports channel feed");
 }
 
-async function sportsSource(id) {
+async function sportsSource(id, { noproxy = false } = {}) {
   const rows = await fetchFreshSportsFeed();
   const ch = rows.find((c) => String(c.channel_id ?? c.id) === String(id));
   if (!ch) throw new Error("That sports channel is not in the feed right now");
@@ -326,7 +326,7 @@ async function sportsSource(id) {
   return {
     kind: "hls",
     url,
-    ...(cookie ? { proxy: { base: WORKER, cookie } } : {}),
+    ...(!noproxy && cookie ? { proxy: { base: WORKER, cookie } } : {}),
     title,
     poster,
   };
@@ -404,7 +404,8 @@ export function parseSourceLink(link) {
     const id = u.searchParams.get("id");
     const srv = u.searchParams.get("srv");
     const name = u.searchParams.get("n");
-    return tabKey ? { tabKey, id, ...(srv !== null ? { srv } : {}), ...(name ? { name } : {}) } : null;
+    const noproxy = u.searchParams.get("noproxy") === "1";
+    return tabKey ? { tabKey, id, ...(srv !== null ? { srv } : {}), ...(name ? { name } : {}), ...(noproxy ? { noproxy: true } : {}) } : null;
   } catch { return null; }
 }
 
@@ -445,8 +446,8 @@ export async function resolveChannelSource(ch, bundleMeta) {
   };
 }
 
-export async function resolveSource({ tabKey, id, srv, name, item }) {
-  warmProxy();
+export async function resolveSource({ tabKey, id, srv, name, noproxy = false, item }) {
+  if (!noproxy) warmProxy();
   switch (tabKey) {
     case "sony":
     case "fc":
@@ -473,9 +474,9 @@ export async function resolveSource({ tabKey, id, srv, name, item }) {
     case "bb":
       return hotstarSource(id || item?.id);
     case "live":
-      return jioSource(id || item?.id);
+      return jioSource(id || item?.id, { noproxy });
     case "sports":
-      return sportsSource(id || item?.id);
+      return sportsSource(id || item?.id, { noproxy });
     case "tgtv":
       return fetchTgTvStream(id || item?.id, name || item?.name || "", { srv });
     default:
