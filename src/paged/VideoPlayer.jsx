@@ -73,8 +73,10 @@ const audioMatchesLang = (track, pref) => {
 };
 const AUDIO_PREF_KEY = "preferred_audio_lang";
 // Last sustained throughput (bits/s) — seeds the ABR estimate on the next load so
-// the very first fragment is already the right quality.
+// the very first fragment is already the right quality. Separate keys for direct
+// vs proxied so fast CDN movies don't trick proxied streams into starting at 1080p.
 const BW_KEY = "hls_bw_estimate_v1";
+const BW_KEY_PROXIED = "hls_bw_proxied_v1";
 const PLAYER_PREFS_KEY = "anchorhd_player_prefs_v1";
 const loadPlayerPrefs = () => {
   try { return JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) || "{}") || {}; } catch { return {}; }
@@ -93,8 +95,8 @@ const ASPECT_MODES = [
 
 // A stream we fetch through a proxy — the StreamX worker or the backend's CORS
 // proxy — where every request costs an extra hop.
-const isProxied = (u) => /workers\.dev\/\?url=|\/api\/hls-proxy\?|\/api\/hdplay4u\//.test(u || "");
-const isHlsUrl = (u) => Boolean(u && (u.includes(".m3u8") || /\/api\/(?:hls-proxy|hdplay4u\/(?:proxy|master|playlist))/.test(u)));
+const isProxied = (u) => /workers\.dev\/\?url=|\/api\/hls-proxy\?|\/api\/hdplay4u\/|\/api\/ph\/master\/cf\//.test(u || "");
+const isHlsUrl = (u) => Boolean(u && (u.includes(".m3u8") || /\/api\/(?:hls-proxy|hdplay4u\/(?:proxy|master|playlist)|ph\/master\/)/.test(u)));
 
 // The languages a source names its per-language streams by ("Bastion Tamil HD 720P").
 const SOURCE_LANG = /\b(English|Hindi|Tamil|Telugu|Malayalam|Kannada|Bengali|Marathi|Punjabi|Gujarati|Urdu|Odia)\b/i;
@@ -1694,24 +1696,21 @@ const VideoPlayer = ({
       const smallScreen = Math.min(window.innerWidth, window.innerHeight) <= 820
         || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       const link = navigator.connection || {};
-      // Remember what this device actually sustained last time: a cold guess is
-      // what makes the first seconds either grainy (too low) or slow (too high).
-      const remembered = Number(localStorage.getItem(BW_KEY)) || 0;
-      const estimate = remembered > 300e3
-        ? remembered
-        : (link.downlink ? Math.max(500e3, link.downlink * 1e6 * 0.7)   // 70% of downlink
-                         : (smallScreen ? 900e3 : 3e6));
-
-      /* Through a proxy (our worker, or the backend's CORS proxy) every
-         request is an extra hop, so the bandwidth probe is a whole round trip
-         spent before the first fragment — the first fragment measures it
-         anyway. */
       const proxied = isProxied(src);
       const saveData = !!navigator.connection?.saveData;
+      // Remember what this device actually sustained last time (separate direct vs proxy).
+      const bwKey = proxied ? BW_KEY_PROXIED : BW_KEY;
+      const remembered = Number(localStorage.getItem(bwKey)) || 0;
+      const fallbackEst = proxied ? (smallScreen ? 900e3 : 1.8e6) : (smallScreen ? 900e3 : 3e6);
+      const estimate = remembered > 300e3
+        ? (proxied ? Math.min(remembered, 4e6) : remembered)
+        : (link.downlink ? Math.max(500e3, Math.min(proxied ? 2.5e6 : Infinity, link.downlink * 1e6 * 0.7))
+                         : fallbackEst);
+
       const tier = saveData ? "saveData" : proxied ? "proxied" : "direct";
-      const maxBufLen = saveData ? 20 : proxied ? (smallScreen ? 30 : 60) : (smallScreen ? 90 : 300);
-      const maxMaxBufLen = saveData ? 40 : proxied ? (smallScreen ? 60 : 120) : (smallScreen ? 300 : 900);
-      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 30 : 60) : (smallScreen ? 60 : 180);
+      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 20 : 30) : (smallScreen ? 90 : 300);
+      const maxMaxBufLen = saveData ? 30 : proxied ? (smallScreen ? 40 : 60) : (smallScreen ? 300 : 900);
+      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 24 : 45) : (smallScreen ? 60 : 180);
 
       const partyStartAt = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -1727,27 +1726,35 @@ const VideoPlayer = ({
         // Rendition selection
         startLevel: -1,
         abrEwmaDefaultEstimate: estimate,
-        abrBandWidthFactor: 0.9,
-        abrBandWidthUpFactor: 0.6,         // climb carefully, don't overshoot and stall
+        abrBandWidthFactor: proxied ? 0.85 : 0.9,
+        abrBandWidthUpFactor: proxied ? 0.5 : 0.6,   // climb carefully over proxies, avoid 1080p overshoot stalls
         capLevelOnFPSDrop: true,           // auto-quality is capped to 720p on phones
                                            // in MANIFEST_PARSED (see autoLevelCapping)
 
-        // Tiered forward buffer: big aggressive buffer for direct CDN streams, smaller for proxied/saveData
+        // Tiered forward buffer: big aggressive buffer for direct CDN streams, nimble for proxied/saveData
         maxBufferLength: maxBufLen,
         maxMaxBufferLength: maxMaxBufLen,
         maxBufferSize: maxBufSizeMb * 1000 * 1000,
         backBufferLength: smallScreen ? 20 : 60,
         maxBufferHole: 0.5,
         maxFragLookUpTolerance: 0.2,
-        maxStarvationDelay: 2,
-        maxLoadingDelay: 2,
+        maxStarvationDelay: 4,
+        maxLoadingDelay: 4,
 
-        // Flaky mobile networks: retry hard instead of parking on the spinner
+        // Generous segment timeouts so large 1080p chunks never abort mid-transfer
         manifestLoadingMaxRetry: 6,
         levelLoadingMaxRetry: 6,
         fragLoadingMaxRetry: 8,
         fragLoadingRetryDelay: 400,
-        fragLoadingMaxRetryTimeout: 8000,
+        fragLoadingMaxRetryTimeout: proxied ? 25000 : 15000,
+        fragLoadPolicy: {
+          default: {
+            maxTimeToFirstByteMs: proxied ? 15000 : 10000,
+            maxLoadTimeMs: proxied ? 30000 : 20000,
+            timeoutRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4000 },
+            errorRetry: { maxNumRetry: 6, retryDelayMs: 500, maxRetryDelayMs: 8000 },
+          },
+        },
         nudgeOffset: 0.1,
         nudgeMaxRetry: 12,
       };
@@ -1949,7 +1956,11 @@ const VideoPlayer = ({
       // Healthy again → clear the banner, reset the backoff, and remember the
       // throughput for the next session's start level.
       let bwSaved = 0;
+      let fragInFlight = false;
+      hls.on(Hls.Events.FRAG_LOADING, () => { fragInFlight = true; });
+      hls.on(Hls.Events.FRAG_LOADED, () => { fragInFlight = false; });
       hls.on(Hls.Events.FRAG_BUFFERED, () => {
+        fragInFlight = false;
         mediaRetries = 0; backoff = 500;
         setReconnecting(false);
         syncBuffered(videoRef.current);
@@ -1961,7 +1972,7 @@ const VideoPlayer = ({
         const now = Date.now();
         if (hls.bandwidthEstimate > 0 && now - bwSaved > 15000) {
           bwSaved = now;
-          try { localStorage.setItem(BW_KEY, String(Math.round(hls.bandwidthEstimate))); } catch {}
+          try { localStorage.setItem(bwKey, String(Math.round(hls.bandwidthEstimate))); } catch { /* ignore */ }
         }
       });
 
@@ -1969,16 +1980,25 @@ const VideoPlayer = ({
       const onOnline = () => { backoff = 500; if (pending) { clearTimeout(pending); pending = null; } reload(); };
       window.addEventListener("online", onOnline);
 
-      /* Watchdog: if playback hasn't advanced for 10s while we think we're
-         playing, kick the loader (and nudge past a bad segment boundary). */
+      /* Watchdog: never abort a 1080p segment that is still actively downloading;
+         only restart the loader if idle-stalled or stalled beyond 14 s. */
       let lastT = 0, stuck = 0;
       const watchdog = setInterval(() => {
         const v = videoRef.current;
         if (!v || v.paused || v.seeking || v.ended) { stuck = 0; return; }
         if (v.currentTime > lastT + 0.05) { lastT = v.currentTime; stuck = 0; return; }
         stuck += 1;
-        if (stuck === 2) { try { hls.startLoad(v.currentTime); } catch {} }         // ~4s
-        if (stuck >= 5) { try { v.currentTime = v.currentTime + 0.2; } catch {} stuck = 0; }
+        const kickAt = fragInFlight ? 7 : 3; // 14 s while downloading 1080p, 6 s if idle
+        if (stuck === kickAt) { try { hls.startLoad(v.currentTime); } catch { /* ignore */ } }
+        if (stuck >= kickAt + 3) {
+          stuck = 0;
+          try {
+            const b = v.buffered;
+            const hasAhead = Array.from({ length: b.length }, (_, k) => k)
+              .some((k) => b.start(k) <= v.currentTime + 0.3 && b.end(k) > v.currentTime + 0.25);
+            if (hasAhead) v.currentTime = v.currentTime + 0.2;
+          } catch { /* ignore */ }
+        }
       }, 2000);
 
       /* Mobile browsers tear down the media pipeline when the tab/app goes to the

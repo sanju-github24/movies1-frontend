@@ -202,22 +202,60 @@ function buildXhSources(m3u8Url, rawUrl) {
   return sources;
 }
 
-function buildPhSources(mediaUrls, fallbackM3u8) {
+function buildPhSources(mediaUrls, fallbackM3u8, { videoId = "", adaptiveVariants = [] } = {}) {
   const wrap = (u) =>
     `${WORKER}?url=${encodeURIComponent(u)}&ref=${encodeURIComponent("https://www.pornhub.org/")}`;
   const seen = new Set();
   const sources = [];
-  const push = (label, rawUrl) => {
-    if (!rawUrl || seen.has(rawUrl)) return;
-    seen.add(rawUrl);
-    sources.push({ name: label, url: wrap(rawUrl) });
+  const push = (label, url) => {
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    sources.push({ name: label, url });
   };
-  for (const m of mediaUrls || []) {
-    if (m?.format === "hls" && m.url) {
-      push(m.quality || "HLS", m.url);
+
+  // Prefer true multi-bitrate adaptive master first so playback starts instantaneously
+  // and upgrades smoothly to 1080p without stalling on slow segments.
+  if (videoId && Array.isArray(adaptiveVariants) && adaptiveVariants.length >= 2) {
+    push("Auto (Cloudflare)", `${backendUrl}/api/ph/master/cf/${encodeURIComponent(videoId)}.m3u8`);
+    push("Auto (Direct CDN)", `${backendUrl}/api/ph/master/direct/${encodeURIComponent(videoId)}.m3u8`);
+  }
+
+  const hlsList = (mediaUrls || []).filter((m) => m?.format === "hls" && m.url);
+  for (const m of hlsList) {
+    if (m.adaptive) {
+      push(`${m.quality || "Auto"} (Cloudflare)`, wrap(m.url));
+      push(`${m.quality || "Auto"} (Direct)`, m.url);
     }
   }
-  if (fallbackM3u8) push("Auto HLS", fallbackM3u8);
+
+  // Discrete quality streams: start with 720p before single-bitrate 1080p so
+  // switching away from Auto never traps slow links on a locked 1080p file.
+  const discrete = hlsList.filter((m) => !m.adaptive);
+  const rank = (m) => {
+    const q = Number(m.quality_num) || 0;
+    if (q === 720) return 0;
+    if (q === 1080) return 1;
+    if (q === 480) return 2;
+    if (q > 1080) return 3;
+    return 4;
+  };
+  discrete.sort((a, b) => rank(a) - rank(b) || (b.quality_num || 0) - (a.quality_num || 0));
+
+  for (const m of discrete) {
+    const label = m.quality || "HLS";
+    if ((Number(m.quality_num) || 0) >= 1080) {
+      push(`${label} (Direct)`, m.url);
+      push(`${label} (Cloudflare)`, wrap(m.url));
+    } else {
+      push(`${label} (Cloudflare)`, wrap(m.url));
+      push(`${label} (Direct)`, m.url);
+    }
+  }
+
+  if (fallbackM3u8 && !seen.has(wrap(fallbackM3u8))) {
+    push("Auto HLS (Cloudflare)", wrap(fallbackM3u8));
+    push("Auto HLS (Direct)", fallbackM3u8);
+  }
   return sources;
 }
 
@@ -607,7 +645,10 @@ export default function AdultCategoryView() {
       if (!res.ok || !data.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
-      const sources = buildPhSources(data.media_urls, data.m3u8_url);
+      const sources = buildPhSources(data.media_urls, data.m3u8_url, {
+        videoId: vidId,
+        adaptiveVariants: data.adaptive_variants,
+      });
       if (!sources.length) {
         setPlaying((cur) => {
           if (!cur || cur.id !== playId) return cur;
@@ -655,12 +696,15 @@ export default function AdultCategoryView() {
     if (!cur || cur.kind !== "ph" || !cur.videoId) return;
     setPlaying((p) => (p && p.id === cur.id ? { ...p, resolving: true, resumeAt: atSeconds || 0, error: "" } : p));
     try {
-      const res = await fetch(`${backendUrl}/api/ph/video/${encodeURIComponent(cur.videoId)}`, {
+      const res = await fetch(`${backendUrl}/api/ph/video/${encodeURIComponent(cur.videoId)}?refresh=1`, {
         signal: AbortSignal.timeout(40000),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Stream refresh failed");
-      const sources = buildPhSources(data.media_urls, data.m3u8_url);
+      const sources = buildPhSources(data.media_urls, data.m3u8_url, {
+        videoId: cur.videoId,
+        adaptiveVariants: data.adaptive_variants,
+      });
       setPlaying((latest) => {
         if (!latest || latest.id !== cur.id) return latest;
         return {

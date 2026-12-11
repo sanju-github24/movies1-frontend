@@ -79,6 +79,9 @@ function ReelSlide({
   const [progress, setProgress] = useState(0);
   const [streamError, setStreamError] = useState("");
   const [fallbackNonce, setFallbackNonce] = useState(0);
+  const [useDirectCdn, setUseDirectCdn] = useState(false);
+  const useDirectRef = useRef(false);
+  useDirectRef.current = useDirectCdn;
 
   const chosenMedia = useMemo(() => {
     const list = Array.isArray(item.media_urls) ? item.media_urls : [];
@@ -94,7 +97,12 @@ function ReelSlide({
     );
   }, [item.media_urls, item.m3u8_url, selectedQuality]);
 
-  const proxiedStreamUrl = useMemo(() => toCfHlsUrl(chosenMedia?.url), [chosenMedia?.url]);
+  useEffect(() => { setUseDirectCdn(false); }, [chosenMedia?.url, isActive]);
+
+  const proxiedStreamUrl = useMemo(() => {
+    if (!chosenMedia?.url) return "";
+    return useDirectCdn ? chosenMedia.url : toCfHlsUrl(chosenMedia.url);
+  }, [chosenMedia?.url, useDirectCdn]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -122,11 +130,23 @@ function ReelSlide({
     setPaused(false);
 
     if (Hls.isSupported()) {
+      let netRetries = 0;
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
         maxBufferLength: 18,
         maxMaxBufferLength: 30,
+        maxStarvationDelay: 4,
+        maxLoadingDelay: 4,
+        fragLoadingMaxRetryTimeout: 25000,
+        fragLoadPolicy: {
+          default: {
+            maxTimeToFirstByteMs: 12000,
+            maxLoadTimeMs: 25000,
+            timeoutRetry: { maxNumRetry: 3, retryDelayMs: 500, maxRetryDelayMs: 4000 },
+            errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 6000 },
+          },
+        },
       });
       hlsRef.current = hls;
       hls.loadSource(proxiedStreamUrl);
@@ -141,6 +161,11 @@ function ReelSlide({
       hls.on(Hls.Events.ERROR, (_ev, data) => {
         if (!data?.fatal || cancelled) return;
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          netRetries += 1;
+          if (netRetries >= 2 && !useDirectRef.current) {
+            setUseDirectCdn(true);
+            return;
+          }
           hls.startLoad();
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           hls.recoverMediaError();
