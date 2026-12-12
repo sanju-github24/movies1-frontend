@@ -4,6 +4,7 @@ import { Link, useNavigate, NavLink, useLocation } from "react-router-dom";
 import { AppContext } from "../context/AppContext";
 import { MobileBackButton } from "./BackBar";
 import { supabase } from "../utils/supabaseClient";
+import { backendUrl } from "../utils/api";
 import { useMusicPlayer } from "../context/MusicPlayerContext";
 import { X, LogOut, Settings } from "lucide-react";
 import { Avatar } from "../utils/avatars";
@@ -77,9 +78,12 @@ const OWN_TOP = /^\/watch\/(?!search(?:\/|$))[^/]+/;
 const Navbar = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { setIsLoggedIn, setUserData } = useContext(AppContext);
+  const { isLoggedIn, userData, setIsLoggedIn, setUserData } = useContext(AppContext);
 
   const [session, setSession] = useState(null);
+  const hasAccount = Boolean(session || isLoggedIn);
+  const accountName = activeProfile?.name || session?.user?.user_metadata?.full_name || userData?.name || session?.user?.email || userData?.email || "Explorer";
+  const accountAvatarUrl = userData?.avatarUrl || "";
   /* The profile watching now, for its avatar at the foot of the rail. Read off
      the account, and again whenever the profile page switches or edits one. */
   const [activeProfile, setActiveProfile] = useState(null);
@@ -134,6 +138,7 @@ const Navbar = () => {
   const player = useMusicPlayer();
 
   const handleLogout = async () => {
+    await fetch(`${String(backendUrl || "").replace(/\/+$/, "")}/api/auth/logout`, { method: "POST", credentials: "include" }).catch(() => {});
     await supabase.auth.signOut();
     localStorage.clear();
     setIsLoggedIn(false);
@@ -165,9 +170,8 @@ const Navbar = () => {
   };
 
   const getInitial = () => {
-    if (!session?.user) return "";
-    const name = session.user.user_metadata?.full_name;
-    return (name ? name[0] : session.user.email[0]).toUpperCase();
+    const rawName = session?.user?.user_metadata?.full_name || userData?.name || session?.user?.email || userData?.email || "";
+    return rawName ? rawName.trim()[0].toUpperCase() : "A";
   };
 
   /* The phone's tab bar gets out of the way of what is being read: it slides
@@ -318,12 +322,14 @@ const Navbar = () => {
 
           {/* My Space, at the foot of the rail. */}
           <div className="mt-auto px-2 pb-4 pt-4" ref={profileRef}>
-            {session ? (
+            {hasAccount ? (
               <>
                 <button type="button" onClick={() => { setRailOpen(true); setProfileOpen(o => !o); }}
                   className={railItem(location.pathname === "/profile")}>
                   {activeProfile ? (
                     <Avatar id={activeProfile.avatar} size={30} className="shrink-0" title={activeProfile.name} />
+                  ) : accountAvatarUrl ? (
+                    <img src={accountAvatarUrl} alt="" referrerPolicy="no-referrer" className="w-[26px] h-[26px] shrink-0 rounded-full object-cover" />
                   ) : (
                     <span className="w-[26px] h-[26px] shrink-0 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center">
                       {getInitial()}
@@ -334,7 +340,7 @@ const Navbar = () => {
                 {railOpen && profileOpen && (
                   <div className="mt-1 pl-[38px] space-y-0.5">
                     <p className="text-xs font-bold text-gray-500 truncate py-1">
-                      {activeProfile?.name || session.user.user_metadata?.full_name || session.user.email}
+                      {accountName}
                     </p>
                     <button onClick={() => { navigate("/profile"); setProfileOpen(false); }}
                       className="flex items-center gap-2 py-2 text-base font-normal text-gray-400 hover:text-white transition-colors whitespace-nowrap">
@@ -470,7 +476,7 @@ const Navbar = () => {
             </ul>
 
             <div className="mt-auto pt-6 border-t border-gray-100">
-              {!session ? (
+              {!hasAccount ? (
                 <button
                   onClick={() => { navigate("/auth"); setMobileOpen(false); }}
                   className="w-full bg-blue-600 text-white py-4 rounded-2xl font-black shadow-xl"
@@ -479,11 +485,15 @@ const Navbar = () => {
                 </button>
               ) : (
                 <div className="flex items-center gap-4 p-2">
-                  <div className="w-12 h-12 rounded-full bg-blue-700 flex items-center justify-center text-white font-black text-xl">
-                    {getInitial()}
-                  </div>
+                  {accountAvatarUrl ? (
+                    <img src={accountAvatarUrl} alt="" referrerPolicy="no-referrer" className="w-12 h-12 rounded-full object-cover" />
+                  ) : (
+                    <div className="w-12 h-12 rounded-full bg-blue-700 flex items-center justify-center text-white font-black text-xl">
+                      {getInitial()}
+                    </div>
+                  )}
                   <div>
-                    <p className="font-black text-sm">{session.user.user_metadata?.full_name || "Explorer"}</p>
+                    <p className="font-black text-sm">{accountName}</p>
                     <button onClick={handleLogout} className="text-xs font-bold text-red-500 uppercase tracking-widest">Logout</button>
                   </div>
                 </div>
@@ -531,14 +541,16 @@ const Navbar = () => {
               </NavLink>
             );
           })}
-          <button type="button" onClick={() => { session ? navigate("/profile") : navigate("/auth"); }}
-            aria-label={session ? "Profile" : "Log in"}
+          <button type="button" onClick={() => { hasAccount ? navigate("/profile") : navigate("/auth"); }}
+            aria-label={hasAccount ? "Profile" : "Log in"}
             className={`w-11 h-11 rounded-full flex items-center justify-center transition active:scale-90
                         ${location.pathname.startsWith("/profile") ? "ring-2 ring-white" : ""}
-                        ${session && activeProfile ? "" : "bg-white/[0.07] text-white/85"}`}>
-            {session && activeProfile
+                        ${hasAccount && (activeProfile || accountAvatarUrl) ? "" : "bg-white/[0.07] text-white/85"}`}>
+            {hasAccount && activeProfile
               ? <Avatar id={activeProfile.avatar} size={40} />
-              : <ProfileIcon size={23} />}
+              : hasAccount && accountAvatarUrl
+                ? <img src={accountAvatarUrl} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded-full object-cover" />
+                : <ProfileIcon size={23} />}
           </button>
         </nav>
       </div>

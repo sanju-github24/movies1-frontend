@@ -4,6 +4,7 @@ import { toast } from "react-toastify";
 import { Loader2, Settings, Pencil, Plus, Check, Play, X, ChevronRight, User } from "lucide-react";
 import { supabase } from "../utils/supabaseClient";
 import { AppContext } from "../context/AppContext";
+import { backendUrl } from "../utils/api";
 import { Avatar } from "../utils/avatars";
 import { readProfiles, saveProfiles, newProfileId, MAX_PROFILES } from "../utils/profiles";
 import { progressPercent, timeLeft } from "../utils/continueWatching";
@@ -91,7 +92,7 @@ function ContinueCard({ r, editing, onRemove }) {
 }
 
 export default function Profile() {
-  const { isAdmin: isSiteAdmin } = useContext(AppContext);
+  const { isAdmin: isSiteAdmin, isLoggedIn, userData } = useContext(AppContext);
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
   const [profiles, setProfiles] = useState([]);
@@ -114,17 +115,47 @@ export default function Profile() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
     (async () => {
       const { data: { session } } = await supabase.auth.getSession();
+      if (!alive) return;
       const u = session?.user || null;
-      setUser(u);
       if (u) {
+        setUser(u);
         const { list, active: a } = readProfiles(u);
         setProfiles(list); setActive(a);
+        setReady(true);
+        return;
       }
-      setReady(true);
+
+      const token = localStorage.getItem("token");
+      if (isLoggedIn && token) {
+        let info = userData || null;
+        try {
+          const apiBase = String(backendUrl || "").replace(/\/+$/, "");
+          const res = await fetch(`${apiBase}/api/user/data`, {
+            headers: { Authorization: `Bearer ${token}` },
+            credentials: "include",
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.success && data.userData) info = data.userData;
+        } catch { /* fallback to local userData */ }
+        if (!alive) return;
+        if (info?.email || info?.name) {
+          const backendUser = {
+            ...info,
+            id: info._id || info.id || "user",
+            isBackendAccount: true,
+          };
+          setUser(backendUser);
+          setProfiles([{ id: "p1", name: backendUser.name || (backendUser.email || "User").split("@")[0], avatar: "smile-blue" }]);
+          setActive("p1");
+        }
+      }
+      if (alive) setReady(true);
     })();
-  }, []);
+    return () => { alive = false; };
+  }, [isLoggedIn, userData]);
 
   const greeting = useMemo(() => GREETINGS[new Date().getDate() % GREETINGS.length], []);
   const current = profiles.find((p) => p.id === active) || profiles[0];
@@ -203,11 +234,13 @@ export default function Profile() {
         <section className="mt-8 sm:mt-12">
           <div className="flex items-center justify-between mb-6 sm:mb-8">
             <h1 className="text-2xl sm:text-[34px] font-bold tracking-tight">Profiles</h1>
-            <button type="button" onClick={() => setEditMode((v) => !v)} aria-pressed={editMode}
-              className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm sm:text-base font-semibold border transition
-                ${editMode ? "bg-white text-black border-white" : "bg-white/[0.06] border-white/[0.06] hover:bg-white/[0.12]"}`}>
-              {editMode ? <><Check className="w-4 h-4" /> Done</> : <><Pencil className="w-4 h-4" /> Edit</>}
-            </button>
+            {!user?.isBackendAccount && (
+              <button type="button" onClick={() => setEditMode((v) => !v)} aria-pressed={editMode}
+                className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm sm:text-base font-semibold border transition
+                  ${editMode ? "bg-white text-black border-white" : "bg-white/[0.06] border-white/[0.06] hover:bg-white/[0.12]"}`}>
+                {editMode ? <><Check className="w-4 h-4" /> Done</> : <><Pencil className="w-4 h-4" /> Edit</>}
+              </button>
+            )}
           </div>
           <div className="flex gap-6 sm:gap-10 overflow-x-auto no-scrollbar pb-2">
             {profiles.map((p) => {
@@ -217,6 +250,9 @@ export default function Profile() {
                   className="group shrink-0 flex flex-col items-center gap-3 focus:outline-none" aria-label={editMode ? `Edit ${p.name}` : `Watch as ${p.name}`}>
                   <span className={`relative block rounded-full transition ${on ? "ring-[3px] ring-white" : "ring-0 group-hover:ring-2 group-hover:ring-white/40"} group-focus-visible:ring-4 group-focus-visible:ring-blue-400`}>
                     <Avatar id={p.avatar} size={undefined} className="w-24 h-24 sm:w-[150px] sm:h-[150px]" />
+                    {user?.avatarUrl && on && !editMode && (
+                      <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" className="absolute inset-0 w-24 h-24 sm:w-[150px] sm:h-[150px] rounded-full object-cover" />
+                    )}
                     {editMode ? (
                       <span className="absolute inset-0 rounded-full bg-black/55 flex items-center justify-center"><Pencil className="w-7 h-7" /></span>
                     ) : on && (
@@ -229,7 +265,7 @@ export default function Profile() {
                 </button>
               );
             })}
-            {profiles.length < MAX_PROFILES && (
+            {!user?.isBackendAccount && profiles.length < MAX_PROFILES && (
               <button type="button" onClick={() => setEditor({ profile: null })}
                 className="group shrink-0 flex flex-col items-center gap-3 focus:outline-none">
                 <span className="w-24 h-24 sm:w-[150px] sm:h-[150px] rounded-full border-2 border-dashed border-white/20 group-hover:border-white/50 flex items-center justify-center transition">

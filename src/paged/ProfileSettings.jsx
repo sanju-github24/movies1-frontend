@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../utils/supabaseClient";
 import { AppContext } from "../context/AppContext";
+import { backendUrl } from "../utils/api";
 
 /* Help & Settings: what the account is and how to reach us. A menu on the
    left and the chosen section on the right; on a phone the menu comes first
@@ -38,22 +39,46 @@ const Button = ({ children, className = "", ...rest }) => (
   </button>
 );
 
-function Account({ user, onLogout }) {
+function Account({ user, onLogout, onUserUpdated }) {
   const meta = user.user_metadata || {};
-  const [name, setName] = useState(meta.full_name || user.email.split("@")[0]);
-  const [langs, setLangs] = useState(Array.isArray(meta.languages) ? meta.languages : []);
+  const [name, setName] = useState(meta.full_name || user.name || (user.email || "").split("@")[0]);
+  const [langs, setLangs] = useState(Array.isArray(meta.languages) ? meta.languages : (() => {
+    try { const l = JSON.parse(localStorage.getItem("profile_langs") || "[]"); return Array.isArray(l) ? l : []; } catch { return []; }
+  })());
   const [initial, setInitial] = useState({ name, langs });
   const [saving, setSaving] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const device = useMemo(thisDevice, []);
   const dirty = name.trim() !== initial.name || langs.length !== initial.langs.length || langs.some((l) => !initial.langs.includes(l));
-  const since = user.created_at ? new Date(user.created_at).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "";
+  const since = user.created_at || user.createdAt ? new Date(user.created_at || user.createdAt).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "";
+  const isVerified = Boolean(user.email_confirmed_at || user.isAccountVerified);
 
   const save = async () => {
     if (!name.trim()) return toast.error("Name cannot be empty");
     setSaving(true);
     try {
-      const { error } = await supabase.auth.updateUser({ data: { full_name: name.trim(), languages: langs } });
-      if (error) throw error;
+      if (user.isBackendAccount) {
+        const token = localStorage.getItem("token");
+        const apiBase = String(backendUrl || "").replace(/\/+$/, "");
+        if (name.trim() !== initial.name) {
+          const res = await fetch(`${apiBase}/api/user/update-name`, {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            credentials: "include",
+            body: JSON.stringify({ newName: name.trim() }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.success) throw new Error(data?.message || "Could not update name");
+          onUserUpdated?.({ ...user, name: name.trim() });
+        }
+        try { localStorage.setItem("profile_langs", JSON.stringify(langs)); } catch { /* ignore */ }
+      } else {
+        const { error } = await supabase.auth.updateUser({ data: { full_name: name.trim(), languages: langs } });
+        if (error) throw error;
+      }
       // The player picks the audio track by this.
       if (langs[0]) try { localStorage.setItem("preferred_audio_lang", langs[0]); } catch { /* private mode */ }
       setInitial({ name: name.trim(), langs });
@@ -62,16 +87,88 @@ function Account({ user, onLogout }) {
     finally { setSaving(false); }
   };
 
+  const connectGoogle = async () => {
+    if (googleBusy) return;
+    setGoogleBusy(true);
+    try {
+      const token = localStorage.getItem("token");
+      const apiBase = String(backendUrl || "").replace(/\/+$/, "");
+      const res = await fetch(`${apiBase}/api/auth/google/link-ticket`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !data?.ticket) {
+        throw new Error(data?.message || "Unable to start Google connection");
+      }
+      window.location.assign(
+        `${apiBase}/api/auth/google?link=${encodeURIComponent(data.ticket)}&returnTo=${encodeURIComponent("/profile/settings?s=account")}`
+      );
+    } catch (e) {
+      toast.error(e.message || "Could not start Google connection");
+      setGoogleBusy(false);
+    }
+  };
+
+  const disconnectGoogle = async () => {
+    if (googleBusy) return;
+    setGoogleBusy(true);
+    try {
+      const token = localStorage.getItem("token");
+      const apiBase = String(backendUrl || "").replace(/\/+$/, "");
+      const res = await fetch(`${apiBase}/api/auth/google/unlink`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || "Could not disconnect Google");
+      }
+      onUserUpdated?.({ ...user, hasGoogle: false });
+      toast.success("Google account disconnected");
+    } catch (e) {
+      toast.error(e.message || "Could not disconnect Google");
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-10">
       <div>
         <p className="text-sm text-gray-500">Registered Email</p>
         <p className="mt-1 text-lg sm:text-xl font-semibold break-all">{user.email}</p>
-        <p className={`mt-2 inline-flex items-center gap-1.5 text-xs font-semibold ${user.email_confirmed_at ? "text-emerald-400" : "text-amber-400"}`}>
-          {user.email_confirmed_at ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
-          {user.email_confirmed_at ? "Verified" : "Not verified"}{since && <span className="text-gray-500 font-normal"> · Member since {since}</span>}
+        <p className={`mt-2 inline-flex items-center gap-1.5 text-xs font-semibold ${isVerified ? "text-emerald-400" : "text-amber-400"}`}>
+          {isVerified ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
+          {isVerified ? "Verified" : "Not verified"}{since && <span className="text-gray-500 font-normal"> · Member since {since}</span>}
         </p>
       </div>
+
+      {user.isBackendAccount && (
+        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5">
+          <Row>
+            <div className="min-w-0">
+              <p className="font-semibold text-base sm:text-lg">Google Account</p>
+              <p className="text-sm text-gray-400 mt-0.5">
+                {user.hasGoogle
+                  ? "Connected to Google for one-tap sign-in."
+                  : "Connect your Google account to sign in quickly."}
+              </p>
+            </div>
+            {user.hasGoogle ? (
+              <Button onClick={disconnectGoogle} disabled={googleBusy} className="shrink-0 min-h-[44px]">
+                {googleBusy ? "Disconnecting…" : "Disconnect Google"}
+              </Button>
+            ) : (
+              <Button onClick={connectGoogle} disabled={googleBusy} className="shrink-0 min-h-[44px] bg-white text-black hover:bg-gray-200 border-white">
+                {googleBusy ? "Opening…" : "Connect Google"}
+              </Button>
+            )}
+          </Row>
+        </div>
+      )}
 
       <div>
         <h3 className="text-lg sm:text-xl font-semibold mb-4">Your details</h3>
@@ -132,21 +229,52 @@ function Help() {
 
 export default function ProfileSettings() {
   const navigate = useNavigate();
-  const { setUserData, setIsLoggedIn } = useContext(AppContext);
+  const { isLoggedIn, userData, setUserData, setIsLoggedIn } = useContext(AppContext);
   const [params, setParams] = useSearchParams();
   const section = params.get("s");                 // null on a phone = the menu
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => { setUser(session?.user || null); setReady(true); });
-  }, []);
+    let alive = true;
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!alive) return;
+      if (session?.user) {
+        setUser(session.user);
+        setReady(true);
+        return;
+      }
+
+      const token = localStorage.getItem("token");
+      if (isLoggedIn && token) {
+        let info = userData || null;
+        try {
+          const apiBase = String(backendUrl || "").replace(/\/+$/, "");
+          const res = await fetch(`${apiBase}/api/user/data`, {
+            headers: { Authorization: `Bearer ${token}` },
+            credentials: "include",
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.success && data.userData) info = data.userData;
+        } catch { /* fallback to local userData */ }
+        if (!alive) return;
+        if (info?.email || info?.name) {
+          setUser({ ...info, isBackendAccount: true });
+        }
+      }
+      if (alive) setReady(true);
+    })();
+    return () => { alive = false; };
+  }, [isLoggedIn, userData]);
 
   const open = (id) => setParams({ s: id });
   const shown = section || "account";              // desktop always shows one
 
   const logout = async () => {
     try {
+      const apiBase = String(backendUrl || "").replace(/\/+$/, "");
+      await fetch(`${apiBase}/api/auth/logout`, { method: "POST", credentials: "include" }).catch(() => {});
       await supabase.auth.signOut();
       localStorage.clear();
       setIsLoggedIn(false); setUserData(null);
@@ -200,7 +328,19 @@ export default function ProfileSettings() {
           <button type="button" onClick={() => setParams({})} className="lg:hidden mb-6 inline-flex items-center gap-2 text-sm text-gray-400 hover:text-white">
             <ArrowLeft className="w-4 h-4" /> Help &amp; Settings
           </button>
-          {shown === "help" ? <Help /> : <Account user={user} onLogout={logout} />}
+          {shown === "help" ? <Help /> : (
+            <Account
+              user={user}
+              onLogout={logout}
+              onUserUpdated={(next) => {
+                setUser(next);
+                if (next?.isBackendAccount) {
+                  setUserData(next);
+                  try { localStorage.setItem("userData", JSON.stringify(next)); } catch { /* ignore */ }
+                }
+              }}
+            />
+          )}
         </main>
       </div>
     </div>
