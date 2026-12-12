@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { AppContext } from "../context/AppContext";
 import { backendUrl } from "../utils/api";
 import { consumePartyReturnPath } from "../utils/partyAuth";
+import { supabase } from "../utils/supabaseClient";
 
 const safeNext = (n) => (typeof n === "string" && /^\/(?!\/|\\)/.test(n) ? n : "/");
 
@@ -39,6 +40,14 @@ export default function AuthCallbackPage() {
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.success || !data?.token || !data?.user) {
           throw new Error(data?.message || "google_failed");
+        }
+
+        // If this verified email already had a Supabase Auth account, restore that exact session too
+        if (data.supabaseTokenHash) {
+          await supabase.auth.verifyOtp({
+            token_hash: data.supabaseTokenHash,
+            type: "magiclink",
+          }).catch(() => {});
         }
 
         login(data.user, data.token);

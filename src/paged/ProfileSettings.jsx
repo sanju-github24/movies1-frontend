@@ -146,7 +146,7 @@ function Account({ user, onLogout, onUserUpdated }) {
         </p>
       </div>
 
-      {user.isBackendAccount && (
+      {(user.isBackendAccount || user.canManageGoogle) && (
         <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5">
           <Row>
             <div className="min-w-0">
@@ -240,15 +240,10 @@ export default function ProfileSettings() {
     (async () => {
       const { data: { session } } = await supabase.auth.getSession();
       if (!alive) return;
-      if (session?.user) {
-        setUser(session.user);
-        setReady(true);
-        return;
-      }
 
       const token = localStorage.getItem("token");
+      let backendInfo = isLoggedIn ? userData || null : null;
       if (isLoggedIn && token) {
-        let info = userData || null;
         try {
           const apiBase = String(backendUrl || "").replace(/\/+$/, "");
           const res = await fetch(`${apiBase}/api/user/data`, {
@@ -256,12 +251,22 @@ export default function ProfileSettings() {
             credentials: "include",
           });
           const data = await res.json().catch(() => null);
-          if (res.ok && data?.success && data.userData) info = data.userData;
+          if (res.ok && data?.success && data.userData) backendInfo = data.userData;
         } catch { /* fallback to local userData */ }
-        if (!alive) return;
-        if (info?.email || info?.name) {
-          setUser({ ...info, isBackendAccount: true });
-        }
+      }
+      if (!alive) return;
+
+      if (session?.user) {
+        setUser({
+          ...session.user,
+          ...(backendInfo ? { canManageGoogle: true, hasGoogle: Boolean(backendInfo.hasGoogle), hasPassword: Boolean(backendInfo.hasPassword) } : {}),
+        });
+        setReady(true);
+        return;
+      }
+
+      if (backendInfo?.email || backendInfo?.name) {
+        setUser({ ...backendInfo, isBackendAccount: true });
       }
       if (alive) setReady(true);
     })();
