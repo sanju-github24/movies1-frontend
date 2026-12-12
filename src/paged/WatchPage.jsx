@@ -10,7 +10,7 @@ import { supabase } from "../utils/supabaseClient";
 import { getResumeTime, readOne, progressPercent, timeLeft, hasNextEpisode, isFinished } from "../utils/continueWatching";
 import { useContinueWatching } from "../hooks/useContinueWatching";
 import { usePlayerAudioSync } from "../hooks/usePlayerAudioSync";
-import { bcp47FromCode, hasVisibleAudioLabel, THUMBNAIL_AUDIO_LABEL_STYLE } from "../utils/audioLabels";
+import ContinueCardOverlay from "../components/ContinueCardOverlay";
 import { inWatchlist, toggleWatchlist } from "../utils/watchlist";
 import { AppContext } from "../context/AppContext";
 import axios from "axios";
@@ -2864,24 +2864,14 @@ const WatchHtmlPage = () => {
                     <div key={r.slug} className="relative shrink-0 w-48 sm:w-56 cursor-pointer group" onClick={goPlay}>
                       <div className="relative aspect-video rounded-xl overflow-hidden bg-gray-800 border border-white/10">
                         <img src={r.backdrop || r.poster || "/default-cover.jpg"} alt={r.title} className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" onError={(e) => { if (!e.currentTarget.src.endsWith("/default-cover.jpg")) e.currentTarget.src = "/default-cover.jpg"; }} />
-                        {r.logo && <img src={r.logo} alt="" className={`absolute left-2.5 ${hasVisibleAudioLabel(r) ? "bottom-10" : "bottom-3"} h-5 sm:h-6 max-w-[55%] object-contain drop-shadow pointer-events-none`} onError={(e) => { e.currentTarget.style.display = "none"; }} />}
-                        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[45%] bg-gradient-to-t from-black/65 via-black/20 to-transparent pointer-events-none" />
-                        <div className={`absolute inset-x-0 ${!next ? "bottom-[18px]" : "bottom-3"} flex items-center pl-2.5 sm:pl-3 pr-3 pointer-events-none z-10`}>
-                          {next
-                            ? <span className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-blue-600 text-white text-[10px] font-black uppercase"><Play size={12} fill="white" /> Next Episode</span>
-                            : <Play className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0 text-white" fill="white" />}
-                          {hasVisibleAudioLabel(r) && (
-                            <span
-                              lang={bcp47FromCode(r.audioLang)}
-                              className="ml-2 sm:ml-3 max-w-[55%] truncate font-semibold text-[15px] sm:text-lg md:text-xl leading-none tracking-normal normal-case text-white"
-                              style={THUMBNAIL_AUDIO_LABEL_STYLE}
-                            >
-                              {r.audioLabel}
-                            </span>
-                          )}
-                        </div>
+                        <ContinueCardOverlay item={r} compact showPlay={!next} />
+                        {next && (
+                          <span className="absolute top-1.5 left-1.5 z-20 flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-black uppercase pointer-events-none">
+                            <Play size={11} fill="white" /> Next Episode
+                          </span>
+                        )}
                         <button onClick={(e) => { e.stopPropagation(); removeContinueItem(r.slug); }} className="absolute top-1.5 right-1.5 z-20 p-1 rounded-full bg-black/60 text-white/70 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity"><X size={12} /></button>
-                        {!next && <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15 z-10"><div className="h-full bg-blue-500" style={{ width: `${progressPercent(r)}%` }} /></div>}
+                        {!next && <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15 z-20"><div className="h-full bg-blue-500" style={{ width: `${progressPercent(r)}%` }} /></div>}
                       </div>
                       <p className="mt-2 text-xs font-bold text-white truncate">{r.title || r.slug}</p>
                       <p className="mt-0.5 text-[10px] font-black uppercase tracking-wider">
