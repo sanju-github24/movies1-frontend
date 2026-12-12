@@ -1,4 +1,4 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { absUrl } from "../utils/seo";
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
@@ -20,6 +20,13 @@ const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const googleError = params.get('error') === 'google_failed';
+
+  useEffect(() => {
+    if (googleError) {
+      toast.error('Google sign-in did not complete or was canceled. Please try again.');
+    }
+  }, [googleError]);
   
   // Define the specific admin email
   const ADMIN_EMAIL = 'sanjusanjay0444@gmail.com';
@@ -133,6 +140,12 @@ const Login = () => {
           <p className="text-center mb-6 text-blue-100 text-sm sm:text-base">
             {mode === 'Sign Up' ? 'Create your account' : 'Login to your account'}
           </p>
+
+          {googleError && (
+            <div role="alert" className="mb-4 rounded-xl bg-red-500/20 border border-red-400/40 px-4 py-3 text-xs sm:text-sm text-red-100 text-center">
+              Google sign-in did not complete or was canceled. Please try again.
+            </div>
+          )}
 
           <form onSubmit={onSubmitHandler} className="flex flex-col gap-4">
             {mode === 'Sign Up' && (

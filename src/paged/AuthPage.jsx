@@ -175,6 +175,13 @@ export default function AuthPage() {
   const codeRef = useRef(null);
 
   useEffect(() => {
+    const err = params.get("error");
+    if (err === "google_failed") {
+      setMsg({ type: "error", text: "Google sign-in did not complete or was canceled. Please try again." });
+    }
+  }, [params]);
+
+  useEffect(() => {
     if (wait <= 0) return;
     const t = setTimeout(() => setWait((w) => w - 1), 1000);
     return () => clearTimeout(t);
@@ -212,9 +219,14 @@ export default function AuthPage() {
   const oauth = async (provider) => {
     if (social || busy) return;
     setSocial(provider); setMsg({ type: "", text: "" });
+    if (provider === "google") {
+      const apiBase = String(backendUrl || "").replace(/\/+$/, "");
+      window.location.assign(`${apiBase}/api/auth/google?returnTo=${encodeURIComponent(next)}`);
+      return;
+    }
     const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: `${window.location.origin}${next}` } });
     if (error) {
-      const name = provider === "google" ? "Google" : "GitHub";
+      const name = "GitHub";
       setMsg({ type: "error", text: /not enabled|unsupported/i.test(error.message) ? `${name} sign-in isn't switched on yet.` : error.message });
       setSocial("");
     }   // on success the browser is already on its way to the provider
@@ -446,7 +458,7 @@ export default function AuthPage() {
                   <div className="mt-5 sm:mt-6 space-y-3">
                     {[["google", "Continue with Google", <GoogleIcon key="g" />], ["github", "Continue with GitHub", <GitHubIcon key="h" />]].map(([p, label, icon]) => (
                       <button key={p} type="button" onClick={() => oauth(p)} disabled={!!social || busy}
-                        className="w-full h-[52px] sm:h-[60px] flex items-center justify-center gap-3 rounded-2xl border border-white/12 bg-transparent hover:bg-white/[0.06] text-[15px] sm:text-lg font-medium transition disabled:opacity-60">
+                        className="w-full min-h-[44px] h-[52px] sm:h-[60px] flex items-center justify-center gap-3 rounded-2xl border border-white/12 bg-transparent hover:bg-white/[0.06] text-[15px] sm:text-lg font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-60">
                         {social === p ? <Loader2 size={20} className="animate-spin" /> : icon}{label}
                       </button>
                     ))}

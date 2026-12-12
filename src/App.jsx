@@ -100,6 +100,7 @@ const AdminLiveMatchUpload = safeLazy(() => import('./paged/AdminLiveMatchUpload
 const LiveStreamPlayer = safeLazy(() => import('./paged/LiveStreamPlayer'));
 const SeriesView = safeLazy(() => import('./paged/SeriesView'));
 const AuthPage = safeLazy(() => import('./paged/AuthPage'));
+const AuthCallbackPage = safeLazy(() => import('./paged/AuthCallbackPage'));
 const QrApprove = safeLazy(() => import('./paged/QrApprove'));   // a signed-in phone approves a QR sign-in
 const UpdatePassword = safeLazy(() => import('./paged/UpdatePassword'));
 const TorrentSearch = safeLazy(() => import('./paged/Torrentsearch'));
@@ -159,9 +160,9 @@ const LockoutOverlay = () => {
 };
 
 // ── Protected Routes ──
-const ProtectedRoute = ({ children, session, initialized }) => {
+const ProtectedRoute = ({ children, session, isLoggedIn, initialized }) => {
   if (!initialized) return null;
-  return session ? children : <Navigate to="/auth" />;
+  return (session || isLoggedIn) ? children : <Navigate to="/auth" />;
 };
 
 const ProtectedAdminRoute = ({ children, session, initialized }) => {
@@ -252,7 +253,7 @@ const AppContent = () => {
      What stays without chrome is only what is not a page in that sense: the
      auth screens, the admin studio, and the full-screen players, where a rail
      down the side of a video is just something covering the video. */
-  const authPaths = ["/login", "/auth", "/qr-approve", "/verify-account", "/reset-password", "/update-password"];
+  const authPaths = ["/login", "/auth", "/auth/callback", "/qr-approve", "/verify-account", "/reset-password", "/update-password"];
 
   /* /watch is the watchlist — a browsing page, and a rail destination.
      /watch/:slug is a title's page — details, servers, episodes, with the
@@ -330,7 +331,8 @@ const AppContent = () => {
           <Route path="/blogs" element={<BlogList />} />
           <Route path="/news" element={<NewsViewer />} />
           <Route path="/blogs/:slug" element={<BlogViewer />} />
-          <Route path="/auth" element={session ? <AuthRedirect /> : <AuthPage />} />
+          <Route path="/auth" element={(session || isLoggedIn) && !location.search.includes("error=") ? <AuthRedirect /> : <AuthPage />} />
+          <Route path="/auth/callback" element={<AuthCallbackPage />} />
           <Route path="/qr-approve" element={<QrApprove />} />
           <Route path="/update-password" element={<UpdatePassword />} />
           <Route path="/watch" element={<WatchListPage />} />
@@ -364,12 +366,12 @@ const AppContent = () => {
           <Route path="/music/track/:id" element={<TrackDetailPage />} />
 
           <Route path="/profile" element={
-            <ProtectedRoute session={session} initialized={initialized}>
+            <ProtectedRoute session={session} isLoggedIn={isLoggedIn} initialized={initialized}>
               <Profile />
             </ProtectedRoute>
           } />
           <Route path="/profile/settings" element={
-            <ProtectedRoute session={session} initialized={initialized}>
+            <ProtectedRoute session={session} isLoggedIn={isLoggedIn} initialized={initialized}>
               <ProfileSettings />
             </ProtectedRoute>
           } />
