@@ -81,12 +81,12 @@ const Navbar = () => {
   const { isLoggedIn, userData, setIsLoggedIn, setUserData } = useContext(AppContext);
 
   const [session, setSession] = useState(null);
-  const hasAccount = Boolean(session || isLoggedIn);
-  const accountName = activeProfile?.name || session?.user?.user_metadata?.full_name || userData?.name || session?.user?.email || userData?.email || "Explorer";
-  const accountAvatarUrl = userData?.avatarUrl || "";
   /* The profile watching now, for its avatar at the foot of the rail. Read off
      the account, and again whenever the profile page switches or edits one. */
   const [activeProfile, setActiveProfile] = useState(null);
+  const hasAccount = Boolean(session || isLoggedIn);
+  const accountName = activeProfile?.name || session?.user?.user_metadata?.full_name || userData?.name || session?.user?.email || userData?.email || "Explorer";
+  const accountAvatarUrl = userData?.avatarUrl || "";
   useEffect(() => {
     const read = async () => {
       const { data: { session: s } } = await supabase.auth.getSession();
