@@ -569,7 +569,21 @@ const VideoPlayer = ({
   const [reconnecting, setReconnecting] = useState(false);  // recovering from a drop
   const [locked, setLocked] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
+  const [lockHint, setLockHint] = useState(false);
   const unlockTimerRef = useRef(null);
+  const lockHintTimerRef = useRef(null);
+  const lastLockTouchRef = useRef(0);
+  const showLockHint = useCallback((ms = 2000) => {
+    setLockHint(true);
+    clearTimeout(lockHintTimerRef.current);
+    if (ms > 0) {
+      lockHintTimerRef.current = setTimeout(() => setLockHint(false), ms);
+    }
+  }, []);
+  const hideLockHint = useCallback(() => {
+    clearTimeout(lockHintTimerRef.current);
+    setLockHint(false);
+  }, []);
   const [brightnessDim, setBrightnessDim] = useState(0); // 0..0.75 dimming overlay
   const [swipeHud, setSwipeHud] = useState(null); // { kind, text }
   const swipeHudTimerRef = useRef(null);
@@ -685,6 +699,7 @@ const VideoPlayer = ({
   };
   useEffect(() => () => {
     clearTimeout(unlockTimerRef.current);
+    clearTimeout(lockHintTimerRef.current);
     clearTimeout(swipeHudTimerRef.current);
     clearTimeout(partyPlayTimerRef.current);
     clearTimeout(syncingTimerRef.current);
@@ -2943,7 +2958,7 @@ const VideoPlayer = ({
   return (
     <div
       ref={containerRef}
-      className={`${cssFullScreen ? "fixed z-[10000]" : inline ? "relative w-full h-full" : "fixed inset-0 w-full h-[100dvh]"} bg-black group overflow-hidden font-sans text-white select-none transition-all ${showControls || langIntro ? "" : "cursor-none"}`}
+      className={`${cssFullScreen ? "fixed z-[10000]" : inline ? "relative w-full h-full" : "fixed inset-0 w-full h-[100dvh]"} bg-black group overflow-hidden font-sans text-white select-none transition-all ${(locked ? lockHint : (showControls || langIntro)) ? "" : "cursor-none"}`}
       style={{
         touchAction: "manipulation",   /* no double-tap zoom stealing our gestures */
         ...(cssFullScreen ? (rotated
@@ -2952,16 +2967,20 @@ const VideoPlayer = ({
           : { inset: 0, width: "100vw", height: "100dvh" }) : {}),
       }}
       onMouseMove={() => {
-        if (locked || Date.now() - lastTouchRef.current < 900) return;
+        if (Date.now() - lastTouchRef.current < 900) return;
+        if (locked) { showLockHint(2000); return; }
         if (showSettings || showVolumeSlider) { bumpControls(true); clearTimeout(hideTimer.current); return; }
         bumpControls(true);
+      }}
+      onMouseLeave={() => {
+        if (locked && !unlocking) hideLockHint();
       }}
     >
       {/* cursor-none while the HUD is hidden — otherwise the pointer sits on top
           of a fullscreen movie forever */}
       <style>{subtitleCss("video.anchorhd-video", subStyle)}</style>
       <video ref={videoRef} webkit-playsinline="true" preload="auto"
-        className={`anchorhd-video w-full h-full ${videoFitClass} bg-black transition-transform duration-300 ${showControls && !locked ? "cursor-pointer" : "cursor-none"}`}
+        className={`anchorhd-video w-full h-full ${videoFitClass} bg-black transition-transform duration-300 ${showControls && !locked ? "cursor-pointer" : (locked && lockHint ? "cursor-default" : "cursor-none")}`}
         style={aspectMode === "zoom" ? { transform: "scale(1.18)" } : undefined}
         playsInline autoPlay
         onTouchStart={(e) => { lastTouchRef.current = Date.now(); onVideoTouchStart(e); }}
@@ -3129,32 +3148,70 @@ const VideoPlayer = ({
         </div>
       )}
 
-      {/* A3b: Lock mode — blocks touches/HUD cleanly and requires 600ms hold to unlock */}
+      {/* A3b: Lock mode — auto-hides unlock button after 2s; tap or mouse hover brings it back */}
       {locked && (
         <div
           className="absolute inset-0 z-[110] flex flex-col items-center justify-end pb-10 sm:pb-14 touch-land:pb-5"
-          onClick={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (Date.now() - lastLockTouchRef.current < 700 || unlocking) return;
+            showLockHint(2000);
+          }}
+          onMouseMove={() => {
+            if (Date.now() - lastTouchRef.current < 900) return;
+            showLockHint(2000);
+          }}
+          onTouchStart={(e) => {
+            e.stopPropagation();
+            lastTouchRef.current = Date.now();
+            lastLockTouchRef.current = Date.now();
+          }}
           onTouchMove={(e) => e.stopPropagation()}
-          onTouchEnd={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => {
+            e.stopPropagation();
+            lastTouchRef.current = Date.now();
+            lastLockTouchRef.current = Date.now();
+            if (unlocking) return;
+            if (lockHint) hideLockHint();
+            else showLockHint(2000);
+          }}
         >
           <button
             type="button"
             aria-label="Hold to unlock controls"
+            onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+            onMouseEnter={() => {
+              if (Date.now() - lastTouchRef.current < 900) return;
+              clearTimeout(lockHintTimerRef.current);
+              setLockHint(true);
+            }}
+            onMouseLeave={() => {
+              if (Date.now() - lastTouchRef.current < 900 || unlocking) return;
+              showLockHint(2000);
+            }}
             onPointerDown={(e) => {
               e.stopPropagation();
+              clearTimeout(lockHintTimerRef.current);
               clearTimeout(unlockTimerRef.current);
+              setLockHint(true);
               setUnlocking(true);
               unlockTimerRef.current = setTimeout(() => {
                 setLocked(false);
                 setUnlocking(false);
+                setLockHint(false);
                 bumpControls(true);
               }, 600);
             }}
-            onPointerUp={() => { clearTimeout(unlockTimerRef.current); setUnlocking(false); }}
-            onPointerCancel={() => { clearTimeout(unlockTimerRef.current); setUnlocking(false); }}
+            onPointerUp={() => { clearTimeout(unlockTimerRef.current); setUnlocking(false); showLockHint(2000); }}
+            onPointerCancel={() => { clearTimeout(unlockTimerRef.current); setUnlocking(false); showLockHint(2000); }}
             onPointerLeave={() => { clearTimeout(unlockTimerRef.current); setUnlocking(false); }}
-            className={`min-h-11 min-w-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-xs sm:text-sm font-bold shadow-2xl transition-all select-none ${
+            className={`min-h-11 min-w-11 inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-xs sm:text-sm font-bold shadow-2xl transition-all duration-200 select-none ${
+              lockHint || unlocking
+                ? "opacity-100 translate-y-0"
+                : "opacity-0 translate-y-2 pointer-events-none"
+            } ${
               unlocking
                 ? "bg-blue-600/90 border-blue-400 text-white scale-105"
                 : "bg-black/75 border-white/25 text-white/90 hover:bg-black/90"
@@ -4418,7 +4475,7 @@ const VideoPlayer = ({
               <Ratio className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
               <span className="hidden md:inline">{ASPECT_MODES.find((m) => m.id === aspectMode)?.label || "Fit"}</span>
             </button>
-            <button onClick={() => { setLocked(true); setShowSettings(null); bumpControls(false); }} aria-label="Lock controls"
+            <button onClick={() => { setLocked(true); setShowSettings(null); bumpControls(false); showLockHint(2000); }} aria-label="Lock controls"
               className="min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all text-white/85 hover:text-white active:scale-90">
               <Lock className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
             </button>
