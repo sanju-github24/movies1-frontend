@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Check, MoreVertical, Play, Trash2 } from "lucide-react";
+import { Check, MoreVertical, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
 import ScrollRow from "./ScrollRow";
+import ContinueCardOverlay from "./ContinueCardOverlay";
 import { useContinueWatching } from "../hooks/useContinueWatching";
 import { progressPercent, timeLeft } from "../utils/continueWatching";
-import { bcp47FromCode, englishLangName, hasVisibleAudioLabel, THUMBNAIL_AUDIO_LABEL_STYLE } from "../utils/audioLabels";
+import { englishLangName, hasVisibleAudioLabel } from "../utils/audioLabels";
 
 function formatLeftShort(seconds) {
   const mins = Math.max(1, Math.round((Number(seconds) || 0) / 60));
@@ -99,6 +100,7 @@ export default function ContinueWatchingRow({ movies = [] }) {
             title: item.title,
             poster: item.poster,
             backdrop: item.backdrop,
+            logo: item.logo || "",
             tmdbId: item.tmdb_id,
             slug: item.slug,
             resumeTime: item.nextUp ? 0 : item.time,
@@ -130,6 +132,7 @@ export default function ContinueWatchingRow({ movies = [] }) {
             poster: item.poster || matched?.poster,
             background: item.backdrop || matched?.cover_poster,
             cover_poster: item.backdrop || matched?.cover_poster,
+            title_logo: matched?.title_logo || item.logo || undefined,
             content_type: item.type || matched?.content_type || "movie",
             tmdb_id: item.tmdb_id || matched?.tmdb_id,
             imdb_id: item.imdb_id || matched?.imdb_id,
@@ -204,28 +207,9 @@ export default function ContinueWatchingRow({ movies = [] }) {
                     </span>
                   )}
 
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-[45%] bg-gradient-to-t from-black/65 via-black/20 to-transparent pointer-events-none"
-                  />
+                  <ContinueCardOverlay item={item} movies={movies} />
 
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-0 bottom-[19px] flex items-center pl-2.5 sm:pl-3 pr-3 pointer-events-none z-10"
-                  >
-                    <Play className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0 text-white" fill="white" />
-                    {hasVisibleAudioLabel(item) && (
-                      <span
-                        lang={bcp47FromCode(item.audioLang)}
-                        className="ml-2 sm:ml-3 max-w-[55%] truncate font-semibold text-[15px] sm:text-lg md:text-xl leading-none tracking-normal normal-case text-white"
-                        style={THUMBNAIL_AUDIO_LABEL_STYLE}
-                      >
-                        {item.audioLabel}
-                      </span>
-                    )}
-                  </span>
-
-                  <span className="absolute inset-x-0 bottom-0 h-1 bg-white/25 z-10">
+                  <span className="absolute inset-x-0 bottom-0 h-1 bg-white/25 z-20">
                     <span
                       className="block h-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff]"
                       style={{ width: `${pct}%` }}
