@@ -61,7 +61,8 @@ const toVtt = (text) => {
 
 // Does an audio track match a preferred language (a name like "Hindi" or a code
 // like "hin"/"hi")? Compares codes and names loosely so profile prefs "just work".
-const NAME_TO_CODE = { hindi:"hin", tamil:"tam", telugu:"tel", kannada:"kan", malayalam:"mal", english:"eng", bengali:"ben", marathi:"mar", punjabi:"pan", gujarati:"guj", urdu:"urd" };
+const NAME_TO_CODE = { hindi:"hin", tamil:"tam", telugu:"tel", kannada:"kan", malayalam:"mal", english:"eng", bengali:"ben", marathi:"mar", punjabi:"pan", gujarati:"guj", urdu:"urd", odia:"ori", konkani:"kok", assamese:"asm", nepali:"nep" };
+const CODE_2_TO_3 = { hi:"hin", ta:"tam", te:"tel", kn:"kan", ml:"mal", en:"eng", bn:"ben", mr:"mar", pa:"pan", gu:"guj", ur:"urd", or:"ori", as:"asm", ne:"nep" };
 const audioMatchesLang = (track, pref) => {
   if (!track || !pref) return false;
   const p = String(pref).toLowerCase().trim();
@@ -101,7 +102,7 @@ const isHlsUrl = (u) => Boolean(u && (u.includes(".m3u8") || /\/api\/(?:hls-prox
 // The languages a source names its per-language streams by ("Bastion Tamil HD 720P").
 const SOURCE_LANG = /\b(English|Hindi|Tamil|Telugu|Malayalam|Kannada|Bengali|Marathi|Punjabi|Gujarati|Urdu|Odia)\b/i;
 
-const getLanguageName = (track) => {
+export const getLanguageName = (track) => {
   if (!track) return "Unknown Audio";
   // both 2- and 3-letter ISO codes (our HLS uses 3-letter: kan, hin, tam…)
 const langMap = {
@@ -136,6 +137,32 @@ const langMap = {
   if (!generic && isNaN(name)) return name;               // a genuine non-language label
   if (langCode && langCode !== "und") return langCode.toUpperCase();
   return `Track ${(track.id ?? 0) + 1}`;
+};
+
+const resolveAudioCodeAndLabel = (track) => {
+  if (!track) return null;
+  const rawLang = String(track.lang || "").toLowerCase().trim();
+  const rawName = String(track.name || "").trim();
+  const m = rawName.match(SOURCE_LANG);
+  const matchedWord = m ? m[1].toLowerCase() : "";
+  const nameWord = rawName.toLowerCase();
+
+  let code = "";
+  if (rawLang && rawLang !== "und" && rawLang !== "unknown") {
+    code = NAME_TO_CODE[rawLang] || CODE_2_TO_3[rawLang] || rawLang;
+  } else if (matchedWord) {
+    code = NAME_TO_CODE[matchedWord] || matchedWord;
+  } else if (NAME_TO_CODE[nameWord]) {
+    code = NAME_TO_CODE[nameWord];
+  }
+
+  if (!code) return null;
+  const label = getLanguageName({ ...track, lang: code, name: rawName });
+  if (!label || /^(unknown audio|track \d+|und)$/i.test(label.trim())) return null;
+  return {
+    audioLang: code.slice(0, 12),
+    audioLabel: label.trim().slice(0, 24),
+  };
 };
 
 // When a stream includes multiple audio tracks for the same language (e.g. 5.1 & Stereo),
@@ -317,6 +344,8 @@ const VideoPlayer = ({
   onProgress,         // optional (currentTime, duration) callback for resume/continue-watching
   startTime = 0,      // resume position (seconds) — seek here once the media loads
   preferredAudioLang = "",  // profile language (e.g. "Hindi") → auto-pick that audio track
+  resumeAudioLang = "",     // per-title saved audio code (e.g. "kan") → overrides global pref
+  onAudioInfo = null,       // optional ({ audioLang, audioLabel, multiLang }) when known/changed
   onRefreshSource,    // optional (atSeconds) → parent re-signs an expired stream URL
   sources = [],       // optional [{ name, url }] — other streams of the same title
   onSourceSelect,     // optional (source, atSeconds) → parent switches to it
@@ -343,6 +372,12 @@ const VideoPlayer = ({
   const shakaRef = useRef(null);      // Shaka player for DASH + ClearKey (Cricfy premium)
   const didSeekRef = useRef(false);   // seek to startTime only once per source
   const appliedAudioRef = useRef(false);   // auto-pick preferred audio once per source
+  const onAudioInfoRef = useRef(onAudioInfo);
+  onAudioInfoRef.current = onAudioInfo;
+  const resumeAudioLangRef = useRef(resumeAudioLang);
+  resumeAudioLangRef.current = resumeAudioLang;
+  const lastAudioReportKeyRef = useRef("");
+  const pendingAutoSwitchUrlRef = useRef("");
   const appliedSubRef = useRef(false);     // auto-enable default subtitle once per source
   const langBarShownRef = useRef(false);   // show the audio-language bar once per source
   const langBarTimer = useRef(null);
@@ -1682,6 +1717,10 @@ const VideoPlayer = ({
     setBufferedEnd(0);
     setPlayingLevel(-1);
     setCurrentLevel(-1);
+    setAudioTracks([]);
+    setCurrentAudioTrackId(-1);
+    setDuration(0);
+    lastAudioReportKeyRef.current = "";
     didSeekRef.current = false;        // new source → allow one resume-seek
     appliedAudioRef.current = false;   // new source → re-apply preferred audio
     appliedSubRef.current = false;     // new source → re-apply default subtitle
@@ -1859,10 +1898,13 @@ const VideoPlayer = ({
         if (!tracks.length) return;
         let saved = "";
         try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch {}
-        const pref = saved || preferredAudioLang;
-        if (pref) {
+        const prefs = [resumeAudioLangRef.current, saved, preferredAudioLang].filter(Boolean);
+        for (const pref of prefs) {
           const idx = tracks.findIndex((t) => audioMatchesLang(t, pref));
-          if (idx >= 0 && playingAudioIndex(h, tracks) !== idx) { pickAudio(h, tracks[idx]); setCurrentAudioTrackId(idx); }
+          if (idx >= 0) {
+            if (playingAudioIndex(h, tracks) !== idx) { pickAudio(h, tracks[idx]); setCurrentAudioTrackId(idx); }
+            break;
+          }
         }
         appliedAudioRef.current = true;
       };
@@ -2244,12 +2286,19 @@ const VideoPlayer = ({
   useEffect(() => {
     if (!streamLangKey || streamLangShownRef.current === streamLangKey) return;
     streamLangShownRef.current = streamLangKey;
-    let pref = "";
-    try { pref = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch {}
-    pref = pref || preferredAudioLang;
-    const want = pref && langOptions.find((v) => audioMatchesLang({ name: v.lang, lang: NAME_TO_CODE[v.lang.toLowerCase()] || "" }, pref));
+    let saved = "";
+    try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch {}
+    const prefs = [resumeAudioLangRef.current, saved, preferredAudioLang].filter(Boolean);
+    let want = null;
+    for (const pref of prefs) {
+      want = langOptions.find((v) => audioMatchesLang({ name: v.lang, lang: NAME_TO_CODE[v.lang.toLowerCase()] || "" }, pref));
+      if (want) break;
+    }
     // Never yank a playing stream mid-party when background sources populate; offer the language bar quietly instead.
-    if (!partyActiveRef.current && want && want.url !== src) switchVersion(want, false);
+    if (!partyActiveRef.current && want && want.url !== src) {
+      pendingAutoSwitchUrlRef.current = want.url;
+      switchVersion(want, false);
+    }
     langBarShownRef.current = true;
     setLangIntro(!partyActiveRef.current);
     setShowLangBar(true);
@@ -2259,6 +2308,65 @@ const VideoPlayer = ({
     }
     scheduleEndLangIntro(5000);
   }, [streamLangKey]);
+
+  // Report active audio language & multi-language availability to parent once known or changed.
+  const playingVersionLang = playingVersion?.lang || "";
+  useEffect(() => {
+    if (!src || !onAudioInfoRef.current) return;
+    if (pendingAutoSwitchUrlRef.current) {
+      const stillOffered = (sources || []).some((s) => s?.url === pendingAutoSwitchUrlRef.current);
+      if (src !== pendingAutoSwitchUrlRef.current && stillOffered) return;
+      pendingAutoSwitchUrlRef.current = "";
+    }
+
+    const multiLang = audioTracks.length > 1 || streamLangs || extraLangs.length > 0;
+
+    if (streamLangs && playingVersionLang) {
+      const code = NAME_TO_CODE[playingVersionLang.toLowerCase()] || playingVersionLang.toLowerCase().slice(0, 12);
+      const label = getLanguageName({ name: playingVersionLang, lang: code });
+      if (code && label) {
+        const info = { audioLang: code, audioLabel: String(label).slice(0, 24), multiLang: true };
+        const key = `${src}|1|${info.audioLang}|${info.audioLabel}`;
+        if (lastAudioReportKeyRef.current !== key) {
+          lastAudioReportKeyRef.current = key;
+          onAudioInfoRef.current(info);
+        }
+      }
+      return;
+    }
+
+    if (multiLang) {
+      const track = currentAudioTrackId >= 0 ? audioTracks[currentAudioTrackId] : null;
+      const resolved = resolveAudioCodeAndLabel(track);
+      const fallbackCode = playingVersionLang
+        ? (NAME_TO_CODE[playingVersionLang.toLowerCase()] || playingVersionLang.toLowerCase()).slice(0, 12)
+        : "";
+      const fallbackVer = !resolved && fallbackCode
+        ? {
+            audioLang: fallbackCode,
+            audioLabel: String(getLanguageName({ name: playingVersionLang, lang: fallbackCode })).slice(0, 24),
+          }
+        : null;
+      const chosen = resolved || fallbackVer;
+      if (!chosen) return;
+      const info = { audioLang: chosen.audioLang, audioLabel: chosen.audioLabel, multiLang: true };
+      const key = `${src}|1|${info.audioLang}|${info.audioLabel}`;
+      if (lastAudioReportKeyRef.current !== key) {
+        lastAudioReportKeyRef.current = key;
+        onAudioInfoRef.current(info);
+      }
+      return;
+    }
+
+    // Single-language stream: wait until stream metadata/tracks confirm single language
+    const singleReady = audioTracks.length === 1 || (!isHlsUrl(src) && duration > 0);
+    if (!singleReady) return;
+    const key = `${src}|0||`;
+    if (lastAudioReportKeyRef.current !== key) {
+      lastAudioReportKeyRef.current = key;
+      onAudioInfoRef.current({ multiLang: false });
+    }
+  }, [src, sources, audioTracks, currentAudioTrackId, streamLangs, playingVersionLang, extraLangs.length, duration]);
 
   // Clean up the hidden scrub-preview hls + timer on unmount.
   useEffect(() => () => {
