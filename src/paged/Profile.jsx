@@ -8,7 +8,7 @@ import { Avatar } from "../utils/avatars";
 import { readProfiles, saveProfiles, newProfileId, MAX_PROFILES } from "../utils/profiles";
 import { progressPercent, timeLeft } from "../utils/continueWatching";
 import { useContinueWatching } from "../hooks/useContinueWatching";
-import { bcp47FromCode, englishLangName, hasVisibleAudioLabel } from "../utils/audioLabels";
+import { bcp47FromCode, englishLangName, hasVisibleAudioLabel, THUMBNAIL_AUDIO_LABEL_STYLE } from "../utils/audioLabels";
 import ProfileEditor from "../components/ProfileEditor";
 import AdminToolsCard from "../components/AdminToolsCard";
 import { readWatchlist, removeFromWatchlist } from "../utils/watchlist";
@@ -51,21 +51,22 @@ function ContinueCard({ r, editing, onRemove }) {
       <span className="relative block aspect-video rounded-lg overflow-hidden bg-white/[0.05] ring-1 ring-white/[0.06] group-hover:ring-white/25 transition">
         {art ? <img src={art} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
              : <span className="absolute inset-0 flex items-center justify-center text-white/20 text-sm">{r.title}</span>}
-        <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+        <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[45%] bg-gradient-to-t from-black/65 via-black/20 to-transparent pointer-events-none" />
         {!editing && (
-          <span className="absolute inset-x-0 bottom-1 pt-4 pb-2 px-3 bg-gradient-to-t from-black/60 to-transparent flex items-center gap-2 pointer-events-none">
-            <Play className="w-5 h-5 shrink-0 fill-white text-white drop-shadow" aria-hidden="true" />
+          <span aria-hidden="true" className="absolute inset-x-0 bottom-[19px] flex items-center pl-2.5 sm:pl-3 pr-3 pointer-events-none z-10">
+            <Play className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0 fill-white text-white" aria-hidden="true" />
             {hasVisibleAudioLabel(r) && (
               <span
                 lang={bcp47FromCode(r.audioLang)}
-                className="max-w-[60%] truncate text-xs sm:text-sm font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+                className="ml-2 sm:ml-3 max-w-[55%] truncate font-semibold text-[15px] sm:text-lg md:text-xl leading-none tracking-normal normal-case text-white"
+                style={THUMBNAIL_AUDIO_LABEL_STYLE}
               >
                 {r.audioLabel}
               </span>
             )}
           </span>
         )}
-        <span className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
+        <span className="absolute inset-x-0 bottom-0 h-1 bg-white/20 z-10">
           <span className="block h-full bg-blue-500" style={{ width: `${pct}%` }} />
         </span>
         {editing && (

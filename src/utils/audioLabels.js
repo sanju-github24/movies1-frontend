@@ -51,3 +51,8 @@ export function englishLangName(code, fallbackLabel = "") {
   const lbl = String(fallbackLabel || "").trim();
   return CODE_TO_ENGLISH[k] || CODE_TO_ENGLISH[lbl] || lbl;
 }
+
+export const THUMBNAIL_AUDIO_LABEL_STYLE = {
+  textShadow: "0 1px 3px rgba(0,0,0,0.9), 0 0 8px rgba(0,0,0,0.6)",
+  fontFamily: '"Inter", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Kannada", "Noto Sans Malayalam", system-ui, -apple-system, sans-serif',
+};

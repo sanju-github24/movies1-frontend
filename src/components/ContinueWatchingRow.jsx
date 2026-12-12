@@ -5,7 +5,7 @@ import { toast } from "react-toastify";
 import ScrollRow from "./ScrollRow";
 import { useContinueWatching } from "../hooks/useContinueWatching";
 import { progressPercent, timeLeft } from "../utils/continueWatching";
-import { bcp47FromCode, englishLangName, hasVisibleAudioLabel } from "../utils/audioLabels";
+import { bcp47FromCode, englishLangName, hasVisibleAudioLabel, THUMBNAIL_AUDIO_LABEL_STYLE } from "../utils/audioLabels";
 
 function formatLeftShort(seconds) {
   const mins = Math.max(1, Math.round((Number(seconds) || 0) / 60));
@@ -204,40 +204,39 @@ export default function ContinueWatchingRow({ movies = [] }) {
                     </span>
                   )}
 
-                  <span className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent pointer-events-none" />
-
-                  {item.nextUp && (
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-blue-600/95 text-white text-[10px] font-bold uppercase tracking-wider shadow">
-                      Next up
-                    </span>
-                  )}
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-0 h-[45%] bg-gradient-to-t from-black/65 via-black/20 to-transparent pointer-events-none"
+                  />
 
                   <span
                     aria-hidden="true"
-                    className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-0 group-hover/cw:opacity-100 group-focus-within/cw:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-opacity duration-200"
+                    className="absolute inset-x-0 bottom-[19px] flex items-center pl-2.5 sm:pl-3 pr-3 pointer-events-none z-10"
                   >
-                    <span className="w-11 h-11 rounded-full bg-black/65 backdrop-blur-sm border border-white/25 flex items-center justify-center shadow-lg">
-                      <Play className="w-5 h-5 text-white translate-x-0.5" fill="white" />
-                    </span>
-                  </span>
-
-                  {hasVisibleAudioLabel(item) && (
-                    <span className="absolute inset-x-0 bottom-1 pt-5 pb-1.5 px-2.5 bg-gradient-to-t from-black/60 to-transparent pointer-events-none flex items-center">
+                    <Play className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0 text-white" fill="white" />
+                    {hasVisibleAudioLabel(item) && (
                       <span
                         lang={bcp47FromCode(item.audioLang)}
-                        className="max-w-[60%] truncate text-xs sm:text-sm font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+                        className="ml-2 sm:ml-3 max-w-[55%] truncate font-semibold text-[15px] sm:text-lg md:text-xl leading-none tracking-normal normal-case text-white"
+                        style={THUMBNAIL_AUDIO_LABEL_STYLE}
                       >
                         {item.audioLabel}
                       </span>
-                    </span>
-                  )}
+                    )}
+                  </span>
 
-                  <span className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
+                  <span className="absolute inset-x-0 bottom-0 h-1 bg-white/25 z-10">
                     <span
                       className="block h-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff]"
                       style={{ width: `${pct}%` }}
                     />
                   </span>
+
+                  {item.nextUp && (
+                    <span className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded-md bg-blue-600/95 text-white text-[10px] font-bold uppercase tracking-wider shadow pointer-events-none">
+                      Next up
+                    </span>
+                  )}
                 </span>
 
                 <span className="block mt-2 text-sm font-semibold text-white truncate px-0.5">
