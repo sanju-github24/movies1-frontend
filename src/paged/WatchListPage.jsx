@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
 import { progressPercent as cwPercent, timeLeft as cwTimeLeft, hasNextEpisode as cwHasNext } from "../utils/continueWatching";
 import { useContinueWatching } from "../hooks/useContinueWatching";
-import { bcp47FromCode, hasVisibleAudioLabel } from "../utils/audioLabels";
+import { bcp47FromCode, hasVisibleAudioLabel, THUMBNAIL_AUDIO_LABEL_STYLE } from "../utils/audioLabels";
 import { MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { Helmet } from "react-helmet";
 import { Loader2, Play, X, Clock3, TrendingUp, Volume2, VolumeX, UserCircle, CheckCircle2 } from "lucide-react";
@@ -1241,24 +1241,24 @@ const WatchListPage = () => {
                       <div key={r.slug} className="relative flex-none w-[260px] sm:w-[340px] cursor-pointer group/continue transition-all duration-300" onClick={goPlay}>
                         <div className="relative aspect-video rounded-xl overflow-hidden bg-gray-900 border border-white/10 shadow-2xl group-hover/continue:scale-105 transition-all">
                           <img src={r.backdrop || r.poster || "/default-cover.jpg"} className="w-full h-full object-cover transition-transform duration-700 group-hover/continue:scale-110" alt={r.title} onError={(e) => { e.currentTarget.src = "/default-cover.jpg"; }} />
-                          {r.logo && <img src={r.logo} alt={r.title} className="absolute left-3 bottom-4 h-6 sm:h-8 max-w-[55%] object-contain drop-shadow-lg pointer-events-none" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 group-hover/continue:opacity-100 transition-opacity">
+                          {r.logo && <img src={r.logo} alt={r.title} className={`absolute left-3 ${hasVisibleAudioLabel(r) ? "bottom-11" : "bottom-4"} h-6 sm:h-8 max-w-[55%] object-contain drop-shadow-lg pointer-events-none`} onError={(e) => { e.currentTarget.style.display = "none"; }} />}
+                          <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[45%] bg-gradient-to-t from-black/65 via-black/20 to-transparent pointer-events-none" />
+                          <div className={`absolute inset-x-0 ${!next ? "bottom-[19px]" : "bottom-4"} flex items-center pl-2.5 sm:pl-3 pr-3 pointer-events-none z-10`}>
                             {next
-                              ? <span className="flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-black uppercase tracking-wider shadow-lg"><Play className="w-4 h-4" fill="white" /> Next Episode</span>
-                              : <Play className="w-10 h-10 text-white" fill="white" />}
-                          </div>
-                          <button onClick={(e) => { e.stopPropagation(); removeContinueItem(r.slug); }} className="absolute top-2 right-2 p-1 rounded-full bg-black/60 text-white/70 hover:text-white z-10"><X className="w-3.5 h-3.5" /></button>
-                          {hasVisibleAudioLabel(r) && (
-                            <span className={`absolute inset-x-0 ${!next ? "bottom-1.5" : "bottom-0"} pt-4 pb-1 px-2.5 bg-gradient-to-t from-black/60 to-transparent pointer-events-none flex items-center ${r.logo ? "justify-end" : "justify-start"}`}>
+                              ? <span className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-black uppercase tracking-wider shadow-lg"><Play className="w-4 h-4" fill="white" /> Next Episode</span>
+                              : <Play className="w-[18px] h-[18px] sm:w-5 sm:h-5 shrink-0 text-white" fill="white" />}
+                            {hasVisibleAudioLabel(r) && (
                               <span
                                 lang={bcp47FromCode(r.audioLang)}
-                                className="max-w-[60%] truncate text-xs sm:text-sm font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+                                className="ml-2 sm:ml-3 max-w-[55%] truncate font-semibold text-[15px] sm:text-lg md:text-xl leading-none tracking-normal normal-case text-white"
+                                style={THUMBNAIL_AUDIO_LABEL_STYLE}
                               >
                                 {r.audioLabel}
                               </span>
-                            </span>
-                          )}
-                          {!next && <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-white/20"><div className="h-full bg-blue-600 shadow-[0_0_10px_#2563eb]" style={{ width: `${cwPercent(r)}%` }} /></div>}
+                            )}
+                          </div>
+                          <button onClick={(e) => { e.stopPropagation(); removeContinueItem(r.slug); }} className="absolute top-2 right-2 p-1 rounded-full bg-black/60 text-white/70 hover:text-white z-20"><X className="w-3.5 h-3.5" /></button>
+                          {!next && <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-white/20 z-10"><div className="h-full bg-blue-600 shadow-[0_0_10px_#2563eb]" style={{ width: `${cwPercent(r)}%` }} /></div>}
                         </div>
                         <div className="mt-3 px-1">
                           <h3 className="text-sm font-bold text-gray-200 truncate font-black">{r.title || r.slug}</h3>
