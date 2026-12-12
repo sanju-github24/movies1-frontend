@@ -10,6 +10,7 @@ import { supabase } from "../utils/supabaseClient";
 import { getResumeTime, readOne, progressPercent, timeLeft, hasNextEpisode, isFinished } from "../utils/continueWatching";
 import { useContinueWatching } from "../hooks/useContinueWatching";
 import { usePlayerAudioSync } from "../hooks/usePlayerAudioSync";
+import { bcp47FromCode, hasVisibleAudioLabel } from "../utils/audioLabels";
 import { inWatchlist, toggleWatchlist } from "../utils/watchlist";
 import { AppContext } from "../context/AppContext";
 import axios from "axios";
@@ -2865,6 +2866,16 @@ const WatchHtmlPage = () => {
                           {next ? <span className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-[10px] font-black uppercase"><Play size={12} fill="white" /> Next Episode</span> : <Play size={26} className="text-white" fill="white" />}
                         </div>
                         <button onClick={(e) => { e.stopPropagation(); removeContinueItem(r.slug); }} className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/60 text-white/70 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity"><X size={12} /></button>
+                        {hasVisibleAudioLabel(r) && (
+                          <span className={`absolute inset-x-0 ${!next ? "bottom-1" : "bottom-0"} pt-4 pb-1 px-2 bg-gradient-to-t from-black/60 to-transparent pointer-events-none flex items-center ${r.logo ? "justify-end" : "justify-start"}`}>
+                            <span
+                              lang={bcp47FromCode(r.audioLang)}
+                              className="max-w-[60%] truncate text-xs sm:text-sm font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+                            >
+                              {r.audioLabel}
+                            </span>
+                          </span>
+                        )}
                         {!next && <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div className="h-full bg-blue-500" style={{ width: `${progressPercent(r)}%` }} /></div>}
                       </div>
                       <p className="mt-2 text-xs font-bold text-white truncate">{r.title || r.slug}</p>

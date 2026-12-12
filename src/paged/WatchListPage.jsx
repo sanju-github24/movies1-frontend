@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useRef, useMemo, useContext } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
-import { readContinueList, removeProgress, progressPercent as cwPercent, timeLeft as cwTimeLeft, hasNextEpisode as cwHasNext } from "../utils/continueWatching";
+import { progressPercent as cwPercent, timeLeft as cwTimeLeft, hasNextEpisode as cwHasNext } from "../utils/continueWatching";
+import { useContinueWatching } from "../hooks/useContinueWatching";
+import { bcp47FromCode, hasVisibleAudioLabel } from "../utils/audioLabels";
 import { MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { Helmet } from "react-helmet";
 import { Loader2, Play, X, Clock3, TrendingUp, Volume2, VolumeX, UserCircle, CheckCircle2 } from "lucide-react";
@@ -430,7 +432,7 @@ const WatchListPage = () => {
   const [langTrending, setLangTrending] = useState({}); // { "Tamil": [top 5 movies], ... }
   const [selectedMovie, setSelectedMovie] = useState(null);
   const [scrolled, setScrolled] = useState(false);
-  const [resumeRefresh, setResumeRefresh] = useState(0);
+  const { items: continueList, remove: removeContinueItem } = useContinueWatching();
   const [isMuted, setIsMuted] = useState(true);
   const [heroTrailerActive, setHeroTrailerActive] = useState(false);
   // The 24/7 channel, playing over the page.
@@ -907,10 +909,6 @@ const WatchListPage = () => {
   // TMDB, plus language/type affinity) and blend in TMDB's own recommendations.
   const relatedMovies = useMemo(() => (selectedMovie ? allMovies : []), [selectedMovie, allMovies]);
 
-  // Standalone continue-watching — reads the store directly, so it works for every
-  // watched title (movies AND series, DB or TMDB), independent of the loaded list.
-  const continueList = useMemo(() => readContinueList(), [resumeRefresh]);
-
   /* ─── Genre rows ── */
   const groupedByBackendGenre = useMemo(() => {
     const query = search.toLowerCase().trim();
@@ -1236,7 +1234,7 @@ const WatchListPage = () => {
                     const next = cwHasNext(r);   // finished episode with a next one queued
                     const goPlay = () => {
                       const resume = next ? { ...r, season: r.next.season, episode: r.next.episode, time: 0 } : r;
-                      navigate(`/watch/${r.slug}`, { state: { movie: { ...r, source: r.source || "tmdb" }, resume } });
+                      navigate(`/watch/${r.slug}`, { state: { movie: { ...r, source: r.source || "tmdb" }, resume, resumeAudioLang: r.audioLang || "" } });
                     };
                     const minsLeft = Math.ceil(cwTimeLeft(r) / 60);
                     return (
@@ -1249,7 +1247,17 @@ const WatchListPage = () => {
                               ? <span className="flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-black uppercase tracking-wider shadow-lg"><Play className="w-4 h-4" fill="white" /> Next Episode</span>
                               : <Play className="w-10 h-10 text-white" fill="white" />}
                           </div>
-                          <button onClick={(e) => { e.stopPropagation(); removeProgress(r.slug); setResumeRefresh(x => x + 1); }} className="absolute top-2 right-2 p-1 rounded-full bg-black/60 text-white/70 hover:text-white z-10"><X className="w-3.5 h-3.5" /></button>
+                          <button onClick={(e) => { e.stopPropagation(); removeContinueItem(r.slug); }} className="absolute top-2 right-2 p-1 rounded-full bg-black/60 text-white/70 hover:text-white z-10"><X className="w-3.5 h-3.5" /></button>
+                          {hasVisibleAudioLabel(r) && (
+                            <span className={`absolute inset-x-0 ${!next ? "bottom-1.5" : "bottom-0"} pt-4 pb-1 px-2.5 bg-gradient-to-t from-black/60 to-transparent pointer-events-none flex items-center ${r.logo ? "justify-end" : "justify-start"}`}>
+                              <span
+                                lang={bcp47FromCode(r.audioLang)}
+                                className="max-w-[60%] truncate text-xs sm:text-sm font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+                              >
+                                {r.audioLabel}
+                              </span>
+                            </span>
+                          )}
                           {!next && <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-white/20"><div className="h-full bg-blue-600 shadow-[0_0_10px_#2563eb]" style={{ width: `${cwPercent(r)}%` }} /></div>}
                         </div>
                         <div className="mt-3 px-1">

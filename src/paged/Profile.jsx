@@ -6,7 +6,9 @@ import { supabase } from "../utils/supabaseClient";
 import { AppContext } from "../context/AppContext";
 import { Avatar } from "../utils/avatars";
 import { readProfiles, saveProfiles, newProfileId, MAX_PROFILES } from "../utils/profiles";
-import { readContinueList, removeProgress, progressPercent, timeLeft } from "../utils/continueWatching";
+import { progressPercent, timeLeft } from "../utils/continueWatching";
+import { useContinueWatching } from "../hooks/useContinueWatching";
+import { bcp47FromCode, englishLangName, hasVisibleAudioLabel } from "../utils/audioLabels";
 import ProfileEditor from "../components/ProfileEditor";
 import AdminToolsCard from "../components/AdminToolsCard";
 import { readWatchlist, removeFromWatchlist } from "../utils/watchlist";
@@ -50,7 +52,19 @@ function ContinueCard({ r, editing, onRemove }) {
         {art ? <img src={art} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
              : <span className="absolute inset-0 flex items-center justify-center text-white/20 text-sm">{r.title}</span>}
         <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-        {!editing && <Play className="absolute left-3 bottom-3 w-5 h-5 fill-white text-white drop-shadow" aria-hidden="true" />}
+        {!editing && (
+          <span className="absolute inset-x-0 bottom-1 pt-4 pb-2 px-3 bg-gradient-to-t from-black/60 to-transparent flex items-center gap-2 pointer-events-none">
+            <Play className="w-5 h-5 shrink-0 fill-white text-white drop-shadow" aria-hidden="true" />
+            {hasVisibleAudioLabel(r) && (
+              <span
+                lang={bcp47FromCode(r.audioLang)}
+                className="max-w-[60%] truncate text-xs sm:text-sm font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+              >
+                {r.audioLabel}
+              </span>
+            )}
+          </span>
+        )}
         <span className="absolute inset-x-0 bottom-0 h-1 bg-white/20">
           <span className="block h-full bg-blue-500" style={{ width: `${pct}%` }} />
         </span>
@@ -70,7 +84,8 @@ function ContinueCard({ r, editing, onRemove }) {
   return editing ? (
     <div className="group block w-[260px] sm:w-[330px] shrink-0">{body}</div>
   ) : (
-    <Link to={`/watch/${r.slug}`} state={{ movie: { ...r, source: r.source || "tmdb" }, resume: r }}
+    <Link to={`/watch/${r.slug}`} state={{ movie: { ...r, source: r.source || "tmdb" }, resume: r, resumeAudioLang: r.audioLang || "" }}
+      aria-label={`${r.title}${hasVisibleAudioLabel(r) ? `, ${englishLangName(r.audioLang, r.audioLabel)} audio` : ""}`}
       className="group block w-[260px] sm:w-[330px] shrink-0 focus:outline-none">{body}</Link>
   );
 }
@@ -84,7 +99,7 @@ export default function Profile() {
   const [editMode, setEditMode] = useState(false);
   const [editor, setEditor] = useState(null);         // { profile } or { profile: null } for new
   const [saving, setSaving] = useState(false);
-  const [continueList, setContinueList] = useState(() => readContinueList());
+  const { items: continueList, remove: removeContinueItem } = useContinueWatching();
   const [cwEdit, setCwEdit] = useState(false);
   /* The titles "+" added, newest first — kept per profile, so it is read
      again when the profile changes or another page edits the list. */
@@ -144,7 +159,7 @@ export default function Profile() {
     const list = profiles.filter((x) => x.id !== p.id);
     if (await persist(list, p.id === active ? list[0].id : active)) setEditor(null);
   };
-  const removeContinue = (r) => { removeProgress(r.slug); setContinueList(readContinueList()); };
+  const removeContinue = (r) => { removeContinueItem(r.slug); };
 
   if (!ready) return (
     <div className="min-h-dvh bg-black flex items-center justify-center">

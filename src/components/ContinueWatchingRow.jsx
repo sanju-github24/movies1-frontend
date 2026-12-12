@@ -5,6 +5,7 @@ import { toast } from "react-toastify";
 import ScrollRow from "./ScrollRow";
 import { useContinueWatching } from "../hooks/useContinueWatching";
 import { progressPercent, timeLeft } from "../utils/continueWatching";
+import { bcp47FromCode, englishLangName, hasVisibleAudioLabel } from "../utils/audioLabels";
 
 function formatLeftShort(seconds) {
   const mins = Math.max(1, Math.round((Number(seconds) || 0) / 60));
@@ -28,15 +29,18 @@ function formatLeftWords(seconds) {
 function buildAriaLabel(item) {
   const title = item.title || "title";
   const isTv = item.type === "tv" && item.episode;
+  const audioPart = hasVisibleAudioLabel(item)
+    ? `, ${englishLangName(item.audioLang, item.audioLabel)} audio`
+    : "";
   if (item.nextUp) {
     return isTv
-      ? `Play next episode of ${title}, season ${item.season || 1} episode ${item.episode}`
-      : `Play ${title}, next up`;
+      ? `Play next episode of ${title}, season ${item.season || 1} episode ${item.episode}${audioPart}`
+      : `Play ${title}, next up${audioPart}`;
   }
   const left = formatLeftWords(timeLeft(item));
   return isTv
-    ? `Resume ${title}, season ${item.season || 1} episode ${item.episode}, ${left}`
-    : `Resume ${title}, ${left}`;
+    ? `Resume ${title}, season ${item.season || 1} episode ${item.episode}${audioPart}, ${left}`
+    : `Resume ${title}${audioPart}, ${left}`;
 }
 
 export default function ContinueWatchingRow({ movies = [] }) {
@@ -82,6 +86,7 @@ export default function ContinueWatchingRow({ movies = [] }) {
             season: item.season,
             episode: item.episode,
             resumeTime: item.nextUp ? 0 : item.time,
+            resumeAudioLang: item.audioLang || "",
           },
         });
         return;
@@ -97,6 +102,7 @@ export default function ContinueWatchingRow({ movies = [] }) {
             tmdbId: item.tmdb_id,
             slug: item.slug,
             resumeTime: item.nextUp ? 0 : item.time,
+            resumeAudioLang: item.audioLang || "",
           },
         });
         return;
@@ -133,6 +139,7 @@ export default function ContinueWatchingRow({ movies = [] }) {
           autoPlayEpisode: isTv ? { season: item.season || 1, episode: item.episode } : undefined,
           preferEpisode: Boolean(isTv),
           resume: item,
+          resumeAudioLang: item.audioLang || "",
           fromContinue: true,
         },
       });
@@ -213,6 +220,17 @@ export default function ContinueWatchingRow({ movies = [] }) {
                       <Play className="w-5 h-5 text-white translate-x-0.5" fill="white" />
                     </span>
                   </span>
+
+                  {hasVisibleAudioLabel(item) && (
+                    <span className="absolute inset-x-0 bottom-1 pt-5 pb-1.5 px-2.5 bg-gradient-to-t from-black/60 to-transparent pointer-events-none flex items-center">
+                      <span
+                        lang={bcp47FromCode(item.audioLang)}
+                        className="max-w-[60%] truncate text-xs sm:text-sm font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+                      >
+                        {item.audioLabel}
+                      </span>
+                    </span>
+                  )}
 
                   <span className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
                     <span
