@@ -119,7 +119,7 @@ const VideoPlayerPage = () => {
               genres: movieMatch?.genres || watchData.genres || ["Action"],
               imdbRating: movieMatch?.imdb_rating || watchData.imdb_rating || "0.0",
               year: movieMatch?.year || watchData.year,
-              logoUrl: watchData.logo_url || movieMatch?.title_logo || null
+              logoUrl: watchData.title_logo || watchData.logo_url || movieMatch?.title_logo || null
             };
 
             if (mounted) setMovieRow(metadata);

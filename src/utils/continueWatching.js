@@ -2,6 +2,7 @@
 // Keyed locally by `video_last_time_v1:<slugOrId>` (one record per movie or per series).
 // Backwards-compatible with older { time, updatedAt } and { movie, time, dur } entries.
 import { backendUrl } from "./api";
+import { sanitizeHttpsLogo } from "./continueLogos";
 import { supabase } from "./supabaseClient";
 
 export const CONTINUE_PREFIX = "video_last_time_v1:";
@@ -75,7 +76,7 @@ export function normalizeContinueItem(raw, fallbackSlug = "") {
     poster: raw.poster ?? legacy.poster ?? "",
     backdrop: raw.backdrop ?? raw.cover_poster ?? legacy.cover_poster ?? "",
     still: raw.still ?? "",
-    logo: raw.logo ?? legacy.logo ?? "",
+    logo: sanitizeHttpsLogo(raw.logo ?? legacy.logo ?? ""),
     tmdb_id: raw.tmdb_id ?? legacy.tmdb_id ?? null,
     imdb_id: raw.imdb_id ?? legacy.imdb_id ?? null,
     source: raw.source ?? legacy.source ?? null,
@@ -253,7 +254,8 @@ export async function syncContinueFromServer({ force = false } = {}) {
 
         if (shouldAdopt) {
           try {
-            localStorage.setItem(keyFor(item.slug), JSON.stringify(item));
+            const mergedItem = (!item.logo && local?.logo) ? { ...item, logo: local.logo } : item;
+            localStorage.setItem(keyFor(item.slug), JSON.stringify(mergedItem));
             changed = true;
           } catch { /* ignore */ }
         }
@@ -296,6 +298,8 @@ export function saveProgress(rec) {
   const hasExplicitMulti = typeof rec.multiLang === "boolean";
   const incomingLang = typeof rec.audioLang === "string" ? rec.audioLang.trim().slice(0, 12) : "";
   const incomingLabel = typeof rec.audioLabel === "string" ? rec.audioLabel.trim().slice(0, 24) : "";
+  const incomingLogo = sanitizeHttpsLogo(rec.logo);
+  const resolvedLocalLogo = incomingLogo || sanitizeHttpsLogo(prev.logo) || "";
 
   let localLangFields;
   let serverLangFields = null; // null => omit from server payload so existing DB language is kept
@@ -324,7 +328,7 @@ export function saveProgress(rec) {
     poster: rec.poster ?? prev.poster ?? "",
     backdrop: rec.backdrop ?? rec.cover_poster ?? prev.backdrop ?? "",
     still: rec.still ?? (rec.episode === prev.episode && rec.season === prev.season ? prev.still : "") ?? "",
-    logo: rec.logo ?? prev.logo ?? "",
+    logo: resolvedLocalLogo,
     tmdb_id: rec.tmdb_id ?? prev.tmdb_id ?? null,
     imdb_id: rec.imdb_id ?? prev.imdb_id ?? null,
     source: rec.source ?? prev.source ?? null,
@@ -359,6 +363,9 @@ export function saveProgress(rec) {
       emitChange();
 
       const serverBody = { ...nextPayload };
+      if (!incomingLogo) {
+        delete serverBody.logo;
+      }
       if (!serverLangFields && !localLangFields.multiLang) {
         delete serverBody.multiLang;
         delete serverBody.audioLang;
@@ -407,6 +414,9 @@ export function saveProgress(rec) {
     updatedAt: payload.updatedAt,
     ...(serverLangFields || {}),
   };
+  if (!incomingLogo) {
+    delete serverPayload.logo;
+  }
   void postRemoteProgress(serverPayload);
   return payload;
 }

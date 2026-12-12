@@ -127,6 +127,7 @@ export default function MXWatch() {
         poster: detail.poster || seed.image || "",
         backdrop: detail.backdrop || detail.poster || seed.image || "",
         still: curEp?.poster || "",
+        logo: detail.logo || "",
         season: curEp?.season || (isShow ? 1 : null),
         episode: curEp?.number || null,
         episodeTitle: curEp?.title || null,

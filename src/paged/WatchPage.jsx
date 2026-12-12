@@ -348,7 +348,7 @@ const fetchLangs = async (slug, title) => {
    Match order: exact slug → exact tmdb_id → fuzzy title (+ year).
 =================================================================== */
 const localNorm = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-const LOCAL_COLS = "slug,title,tmdb_id,hls_url,video_url,html_code,episodes,download_links";
+const LOCAL_COLS = "slug,title,tmdb_id,title_logo,hls_url,video_url,html_code,episodes,download_links";
 /* Any of these makes a row worth attaching: our own HLS, a direct file, the
    uploaded embed (which is what "Multi Audio" plays), per-episode stream links —
    or downloads. An embed-only row used to be discarded here, which is why Multi
@@ -1342,7 +1342,7 @@ const WatchHtmlPage = () => {
         id: movieMeta.tmdb_id ? String(movieMeta.tmdb_id) : (movieMeta.slug || routeSlug),
         slug: movieMeta.slug || routeSlug,
         title: movieMeta.title,
-        logo: movieMeta.title_logo,
+        logo: movieMeta.title_logo || movieMeta.logo_url || tmdbMeta?.title_logo || "",
         poster: movieMeta.poster,
         backdrop: movieMeta.background || movieMeta.cover_poster,
         still: ep?.thumbnail || "",
@@ -1815,6 +1815,7 @@ const WatchHtmlPage = () => {
           if (localHls) {
             meta = {
               ...meta,
+              title_logo: localHls.title_logo || meta.title_logo || null,
               hls_url: meta.hls_url || localHls.hls_url || null,
               video_url: meta.video_url || localHls.video_url || null,
               html_code: meta.html_code || localHls.html_code || null,
@@ -1889,6 +1890,7 @@ const WatchHtmlPage = () => {
               collection: tData?.collection || null,
               imdbRating: (tData?.imdb_rating && tData.imdb_rating !== "0.0") ? String(tData.imdb_rating) : (watchData.imdb_rating || "0.0"),
               year: watchData.year || tData?.year || null,
+              title_logo: watchData.title_logo || movieData?.title_logo || tData?.title_logo || null,
               description: movieData?.description || tData?.overview || watchData?.description || "No description available.",
               genres: watchData.genres
                 || (tData?.genres || []).map(g => typeof g === "object" ? g.name : g) || [],
@@ -1914,6 +1916,7 @@ const WatchHtmlPage = () => {
               meta = {
                 ...meta,
                 content_type: "tv",
+                title_logo: meta.title_logo || tv.title_logo || null,
                 title: tv.title || tv.name || meta.title,
                 poster: safeURI(tv.poster_url || meta.poster),
                 background: safeURI(tv.cover_poster_url || meta.background),
