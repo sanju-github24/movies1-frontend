@@ -3,7 +3,8 @@ import { supabase } from "../utils/supabaseClient";
 import { Radio, Clock3, Play, ExternalLink, AlertCircle } from "lucide-react";
 import LiveViewer from "./LiveViewer";
 import { oneperMatch } from "../utils/langs";
-import { fetchTabFeed, parseTabUrl, tabItemUrl, posterFor, startLabel, fixtureKey, isIndiaFixture } from "../utils/liveTabs";
+import { fetchTabFeed, parseTabUrl, tabItemUrl, posterFor, startLabel, fixtureKey, isIndiaFixture, splitTeams } from "../utils/liveTabs";
+import { codeForTeam, teamCrest } from "../utils/teamCrest";
 import { warmPlayer } from "../utils/liveSources";
 import { LANDSCAPE_GRID } from "../utils/posterGrid";
 
@@ -14,11 +15,76 @@ import { LANDSCAPE_GRID } from "../utils/posterGrid";
  * and what is next. Nothing is stored about the fixtures themselves — they
  * change hourly, and a copy would be wrong by the time anyone looked. */
 
+const MatchPosterFallback = ({ item }) => {
+  const sides = splitTeams(item?.name);
+  const homeName = sides?.home || item?.name || "Live Match";
+  const awayName = sides?.away || "";
+  const homeCode = codeForTeam(homeName);
+  const awayCode = awayName ? codeForTeam(awayName) : "";
+  const homeCrest = homeCode ? teamCrest(homeCode) : null;
+  const awayCrest = awayCode ? teamCrest(awayCode) : null;
+  const initials = (name, code) =>
+    code || String(name || "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "TV";
+
+  return (
+    <div className="w-full h-full flex flex-col items-center justify-center px-4 bg-[radial-gradient(circle_at_top,_rgba(239,68,68,0.18),_rgba(15,23,42,0.95)_55%,_rgba(5,7,15,1))] select-none">
+      {sides ? (
+        <div className="flex items-center justify-center gap-3 sm:gap-4 mt-3">
+          <div className="flex flex-col items-center gap-1 min-w-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/[0.08] ring-1 ring-white/15 overflow-hidden flex items-center justify-center">
+              {homeCrest ? (
+                <img src={homeCrest} alt={homeName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="text-xs font-black tracking-wider text-white/90">{initials(homeName, homeCode)}</span>
+              )}
+            </div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-300 max-w-[76px] truncate">
+              {homeCode || homeName}
+            </span>
+          </div>
+
+          <span className="px-2 py-0.5 rounded-full bg-white/[0.07] border border-white/15 text-[10px] font-black tracking-widest text-red-400">
+            VS
+          </span>
+
+          <div className="flex flex-col items-center gap-1 min-w-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/[0.08] ring-1 ring-white/15 overflow-hidden flex items-center justify-center">
+              {awayCrest ? (
+                <img src={awayCrest} alt={awayName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="text-xs font-black tracking-wider text-white/90">{initials(awayName, awayCode)}</span>
+              )}
+            </div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-300 max-w-[76px] truncate">
+              {awayCode || awayName}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-1.5 mt-3">
+          <div className="w-12 h-12 rounded-full bg-white/[0.08] ring-1 ring-white/15 overflow-hidden flex items-center justify-center">
+            {homeCrest ? (
+              <img src={homeCrest} alt={homeName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+            ) : (
+              <Radio className="w-5 h-5 text-red-400" aria-hidden="true" />
+            )}
+          </div>
+          <span className="text-[11px] font-bold text-gray-300 line-clamp-1 max-w-[200px] text-center">
+            {item?.event || item?.category || homeName}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const Card = ({ item, href, live, fallbackPoster, badge, onPlay, allowExternal = true }) => {
   // Willow fixtures remain in the app even when no stream is available.
   const external = allowExternal && !href && item.link ? item.link : null;
   const poster = posterFor(item, fallbackPoster);
   const when = startLabel(item);
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => { setImgFailed(false); }, [poster]);
 
   /* Upcoming rows have no URL because they are not signed yet. Rendering them
      as playable would promise something that can only fail, so they are plain.
@@ -38,16 +104,19 @@ const Card = ({ item, href, live, fallbackPoster, badge, onPlay, allowExternal =
       className={`group relative block w-full text-left overflow-hidden rounded-xl bg-white/[0.03] ring-1 ring-white/[0.06]
                   ${href || external ? "hover:ring-white/20 transition-shadow cursor-pointer" : "cursor-default"}`}
     >
-      <div className="relative aspect-video bg-black/40">
-        {poster ? (
+      <div className="relative aspect-video bg-[#0b0e17] overflow-hidden">
+        {poster && !imgFailed ? (
           <img
             src={poster}
             alt={item.name}
             loading="lazy"
+            referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
-            onError={(e) => { e.currentTarget.style.display = "none"; }}
+            onError={() => setImgFailed(true)}
           />
-        ) : null}
+        ) : (
+          <MatchPosterFallback item={item} />
+        )}
 
         <span
           className={`absolute top-2 left-2 inline-flex items-center gap-1 rounded-md px-2 py-0.5
@@ -209,7 +278,10 @@ const LiveTabsSection = ({ rows, heading }) => {
         : (f.live || []);
       oneperMatch(playableLive).forEach((m) => {
         const k = fixtureKey(m);
-        const at = liveBy.get(k) || { item: m, poster: posterFor(m, r.thumbnail), sources: [] };
+        const candPoster = posterFor(m, r.thumbnail);
+        const at = liveBy.get(k) || { item: m, poster: candPoster, sources: [] };
+        if (!at.poster && candPoster) at.poster = candPoster;
+        if (!at.item?.poster && m.poster) at.item = { ...at.item, poster: m.poster };
         if (p.key === "cricket" && Array.isArray(m.servers) && m.servers.length > 0) {
           m.servers.forEach((srv, si) => {
             const sk = `${p.key}-${si}`;

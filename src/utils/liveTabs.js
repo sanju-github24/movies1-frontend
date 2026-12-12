@@ -108,7 +108,22 @@ export async function fetchTabFeed(key) {
  * nothing at all, so the bundle's own thumbnail is the last resort — better a
  * generic picture for the competition than an empty frame. */
 export function posterFor(item, fallback) {
-  return item.poster || item.logo || item.src || fallback || null;
+  const candidates = [
+    item?.poster,
+    item?.thumbnail,
+    item?.thumb,
+    item?.image,
+    item?.banner,
+    item?.logo,
+    item?.src,
+    fallback,
+  ];
+  for (const c of candidates) {
+    const s = String(c || "").trim();
+    if (!s || /\.(m3u8|mpd)(\?|$)/i.test(s)) continue;
+    return s;
+  }
+  return null;
 }
 
 /* "06:30:00 PM 13-09-2026" and "13 Sep 2026" both appear; neither parses with
