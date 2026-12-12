@@ -20,7 +20,8 @@ import {
 import VideoPlayer from "./VideoPlayer";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
 import { useContinueWatching } from "../hooks/useContinueWatching";
-import { getResumeTime } from "../utils/continueWatching";
+import { usePlayerAudioSync } from "../hooks/usePlayerAudioSync";
+import { getResumeTime, readOne } from "../utils/continueWatching";
 
 const VideoPlayerPage = () => {
   const { slug } = useParams();
@@ -48,24 +49,38 @@ const VideoPlayerPage = () => {
   const passedMovieMeta = passedState.movieMeta || null;
   const { save } = useContinueWatching();
   const cwSlug = movieRow?.slug || passedMovieMeta?.slug || slug || "";
+  const savedItem = useMemo(() => (cwSlug ? readOne(cwSlug) : null), [cwSlug]);
+  const [sessionAudioLang, setSessionAudioLang] = useState("");
+  const resumeAudioLang = sessionAudioLang || (savedItem?.multiLang ? savedItem?.audioLang : "") || passedState.resumeAudioLang || passedState.resume?.audioLang || "";
   const resumeStartTime = typeof passedState.resumeTime === "number"
     ? passedState.resumeTime
     : (cwSlug ? getResumeTime(cwSlug) : 0);
-  const handlePlayerProgress = useCallback((time, duration, opts = {}) => {
-    if (!cwSlug || !(duration > 0) || !(time >= 5)) return;
-    const meta = movieRow || passedMovieMeta || {};
-    save({
-      id: meta.tmdb_id ? String(meta.tmdb_id) : cwSlug,
-      slug: cwSlug,
-      type: meta.content_type === "tv" ? "tv" : "movie",
-      title: videoTitle || meta.title || cwSlug,
-      poster: meta.poster || "",
-      backdrop: meta.cover_poster || meta.background || meta.poster || "",
-      logo: meta.logoUrl || meta.title_logo || "",
-      time,
-      duration,
-    }, { immediate: Boolean(opts?.immediate) });
-  }, [cwSlug, movieRow, passedMovieMeta, videoTitle, save]);
+
+  const { handleAudioInfo, handleProgressWithAudio } = usePlayerAudioSync({
+    initialAudioLang: resumeAudioLang,
+    initialMultiLang: Boolean(savedItem?.multiLang),
+    canSave: (time, duration) => Boolean(cwSlug && duration > 0 && time >= 5),
+    buildItem: (time, duration) => {
+      const meta = movieRow || passedMovieMeta || {};
+      return {
+        id: meta.tmdb_id ? String(meta.tmdb_id) : cwSlug,
+        slug: cwSlug,
+        type: meta.content_type === "tv" ? "tv" : "movie",
+        title: videoTitle || meta.title || cwSlug,
+        poster: meta.poster || "",
+        backdrop: meta.cover_poster || meta.background || meta.poster || "",
+        logo: meta.logoUrl || meta.title_logo || "",
+        time,
+        duration,
+      };
+    },
+    save,
+  });
+
+  const handlePlayerAudioInfo = useCallback((info) => {
+    if (info?.multiLang && info?.audioLang) setSessionAudioLang(info.audioLang);
+    handleAudioInfo(info);
+  }, [handleAudioInfo]);
 
   const availableServers = useMemo(() => [
     { id: 'server1', name: "Server Omega", label: "Neural-Optimized", icon: <Cpu size={14}/> },
@@ -292,7 +307,9 @@ const VideoPlayerPage = () => {
               currentEpisodeIndex={passedState?.currentEpisodeIndex}
               onEpisodeClick={passedState?.onEpisodeClick}
               startTime={resumeStartTime}
-              onProgress={handlePlayerProgress}
+              resumeAudioLang={resumeAudioLang}
+              onAudioInfo={handlePlayerAudioInfo}
+              onProgress={handleProgressWithAudio}
             />
           )}
         </div>

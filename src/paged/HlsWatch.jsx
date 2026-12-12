@@ -8,7 +8,8 @@ import { Helmet } from "react-helmet-async";
 import { Loader2, Film } from "lucide-react";
 import { AppContext } from "../context/AppContext";
 import { useContinueWatching } from "../hooks/useContinueWatching";
-import { getResumeTime } from "../utils/continueWatching";
+import { usePlayerAudioSync } from "../hooks/usePlayerAudioSync";
+import { getResumeTime, readOne } from "../utils/continueWatching";
 import VideoPlayer from "./VideoPlayer";
 import axios from "axios";
 
@@ -45,10 +46,16 @@ export default function HlsWatch() {
   // continue-watching via shared store
   const { save } = useContinueWatching();
   const itemKey = seed.slug || (seed.tmdbId ? `hls-${seed.tmdbId}` : `hls-${path}`);
+  const savedItem = useMemo(() => (itemKey ? readOne(itemKey) : null), [itemKey]);
+  const [sessionAudioLang, setSessionAudioLang] = useState("");
+  const resumeAudioLang = sessionAudioLang || (savedItem?.multiLang ? savedItem?.audioLang : "") || seed.resumeAudioLang || "";
   const startTime = typeof seed.resumeTime === "number" ? seed.resumeTime : getResumeTime(itemKey);
-  const handleProgress = useCallback((time, duration, opts = {}) => {
-    if (!itemKey || !(duration > 0) || !(time >= 5)) return;
-    save({
+
+  const { handleAudioInfo, handleProgressWithAudio } = usePlayerAudioSync({
+    initialAudioLang: resumeAudioLang,
+    initialMultiLang: Boolean(savedItem?.multiLang),
+    canSave: (time, duration) => Boolean(itemKey && duration > 0 && time >= 5),
+    buildItem: (time, duration) => ({
       id: seed.tmdbId ? String(seed.tmdbId) : itemKey,
       slug: itemKey,
       type: "movie",
@@ -61,8 +68,14 @@ export default function HlsWatch() {
       path,
       time,
       duration,
-    }, { immediate: Boolean(opts?.immediate) });
-  }, [seed, path, itemKey, save]);
+    }),
+    save,
+  });
+
+  const handlePlayerAudioInfo = useCallback((info) => {
+    if (info?.multiLang && info?.audioLang) setSessionAudioLang(info.audioLang);
+    handleAudioInfo(info);
+  }, [handleAudioInfo]);
 
   if (loading) {
     return (
@@ -96,7 +109,9 @@ export default function HlsWatch() {
         backdrop={seed.backdrop}
         description={seed.description}
         startTime={startTime}
-        onProgress={handleProgress}
+        resumeAudioLang={resumeAudioLang}
+        onAudioInfo={handlePlayerAudioInfo}
+        onProgress={handleProgressWithAudio}
       />
     </>
   );

@@ -8,6 +8,7 @@ import { Helmet } from "react-helmet-async";
 import { Loader2, Film } from "lucide-react";
 import { AppContext } from "../context/AppContext";
 import { useContinueWatching } from "../hooks/useContinueWatching";
+import { usePlayerAudioSync } from "../hooks/usePlayerAudioSync";
 import { readOne } from "../utils/continueWatching";
 import VideoPlayer from "./VideoPlayer";
 import axios from "axios";
@@ -106,35 +107,50 @@ export default function MXWatch() {
     return saved.time || 0;
   }, [mxSlug, seed.resumeTime, isShow, episodes, activeEp]);
 
-  const handleProgress = useCallback((time, dur, opts = {}) => {
-    if (!detail || !(dur > 0) || !(time >= 5)) return;
-    const curEp = isShow ? episodes[activeEp] : null;
-    const nextEp = isShow && episodes[activeEp + 1] ? episodes[activeEp + 1] : null;
-    save({
-      id: mxSlug,
-      slug: mxSlug,
-      type: isShow ? "tv" : "movie",
-      title: detail.title,
-      poster: detail.poster || seed.image || "",
-      backdrop: detail.backdrop || detail.poster || seed.image || "",
-      still: curEp?.poster || "",
-      season: curEp?.season || (isShow ? 1 : null),
-      episode: curEp?.number || null,
-      episodeTitle: curEp?.title || null,
-      next: nextEp ? {
-        season: nextEp.season || 1,
-        episode: nextEp.number,
-        epTitle: nextEp.title || null,
-        still: nextEp.poster || "",
-      } : null,
-      source: "mxplayer",
-      mxWebUrl: webUrl,
-      mxId,
-      mxType,
-      time,
-      duration: dur,
-    }, { immediate: Boolean(opts?.immediate) });
-  }, [detail, isShow, episodes, activeEp, mxSlug, mxId, mxType, webUrl, seed.image, save]);
+  const savedItem = useMemo(() => readOne(mxSlug), [mxSlug]);
+  const [sessionAudioLang, setSessionAudioLang] = useState("");
+  const resumeAudioLang = sessionAudioLang || (savedItem?.multiLang ? savedItem?.audioLang : "") || seed.resumeAudioLang || "";
+
+  const { handleAudioInfo, handleProgressWithAudio } = usePlayerAudioSync({
+    initialAudioLang: resumeAudioLang,
+    initialMultiLang: Boolean(savedItem?.multiLang),
+    canSave: (time, dur) => Boolean(detail && dur > 0 && time >= 5),
+    buildItem: (time, dur) => {
+      if (!detail) return null;
+      const curEp = isShow ? episodes[activeEp] : null;
+      const nextEp = isShow && episodes[activeEp + 1] ? episodes[activeEp + 1] : null;
+      return {
+        id: mxSlug,
+        slug: mxSlug,
+        type: isShow ? "tv" : "movie",
+        title: detail.title,
+        poster: detail.poster || seed.image || "",
+        backdrop: detail.backdrop || detail.poster || seed.image || "",
+        still: curEp?.poster || "",
+        season: curEp?.season || (isShow ? 1 : null),
+        episode: curEp?.number || null,
+        episodeTitle: curEp?.title || null,
+        next: nextEp ? {
+          season: nextEp.season || 1,
+          episode: nextEp.number,
+          epTitle: nextEp.title || null,
+          still: nextEp.poster || "",
+        } : null,
+        source: "mxplayer",
+        mxWebUrl: webUrl,
+        mxId,
+        mxType,
+        time,
+        duration: dur,
+      };
+    },
+    save,
+  });
+
+  const handlePlayerAudioInfo = useCallback((info) => {
+    if (info?.multiLang && info?.audioLang) setSessionAudioLang(info.audioLang);
+    handleAudioInfo(info);
+  }, [handleAudioInfo]);
 
   if (loading) {
     return (
@@ -170,7 +186,9 @@ export default function MXWatch() {
         poster={detail.poster || seed.image || ""}
         backdrop={detail.backdrop || detail.poster || seed.image || ""}
         startTime={startTime}
-        onProgress={handleProgress}
+        resumeAudioLang={resumeAudioLang}
+        onAudioInfo={handlePlayerAudioInfo}
+        onProgress={handleProgressWithAudio}
       />
     </>
   );

@@ -1,6 +1,8 @@
-// Single source of truth for Continue Watching progress in localStorage.
-// Keyed by `video_last_time_v1:<slugOrId>` (one record per movie or per series).
+// Single source of truth for Continue Watching progress (localStorage + MongoDB sync for logged-in users).
+// Keyed locally by `video_last_time_v1:<slugOrId>` (one record per movie or per series).
 // Backwards-compatible with older { time, updatedAt } and { movie, time, dur } entries.
+import { backendUrl } from "./api";
+import { supabase } from "./supabaseClient";
 
 export const CONTINUE_PREFIX = "video_last_time_v1:";
 export const CONTINUE_EVENT = "continue-watching-change";
@@ -8,6 +10,7 @@ const MIN_RESUME_SEC = 5;
 const MIN_RATIO = 0.03;
 const DONE_RATIO = 0.95;
 const MAX_ITEMS = 15;
+const SERVER_SYNC_COOLDOWN_MS = 15000;
 
 const keyFor = (idOrSlug) => CONTINUE_PREFIX + String(idOrSlug);
 
@@ -18,6 +21,32 @@ const emitChange = () => {
     }
   } catch { /* ignore */ }
 };
+
+async function getAuthHeader() {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const tok = data?.session?.access_token;
+    if (tok) return `Bearer ${tok}`;
+  } catch { /* ignore */ }
+  try {
+    const tok = localStorage.getItem("token");
+    const loggedIn = localStorage.getItem("isLoggedIn") === "true";
+    if (tok && loggedIn) return `Bearer ${tok}`;
+  } catch { /* ignore */ }
+  return "";
+}
+
+function normalizeLangFields(raw) {
+  if (!raw || typeof raw !== "object") return { multiLang: false };
+  const multiLang = Boolean(raw.multiLang);
+  const audioLang = typeof raw.audioLang === "string" ? raw.audioLang.trim().slice(0, 12) : "";
+  const audioLabel = typeof raw.audioLabel === "string" ? raw.audioLabel.trim().slice(0, 24) : "";
+  if (!multiLang) return { multiLang: false };
+  const out = { multiLang: true };
+  if (audioLang) out.audioLang = audioLang;
+  if (audioLabel) out.audioLabel = audioLabel;
+  return out;
+}
 
 /** Normalize any stored entry into the unified Continue Watching shape. */
 export function normalizeContinueItem(raw, fallbackSlug = "") {
@@ -35,6 +64,7 @@ export function normalizeContinueItem(raw, fallbackSlug = "") {
   const episodeTitle = raw.episodeTitle ?? raw.epTitle ?? null;
   const next = raw.next ?? null;
   const nextUp = Boolean(raw.nextUp);
+  const langFields = normalizeLangFields(raw);
 
   return {
     id,
@@ -62,6 +92,7 @@ export function normalizeContinueItem(raw, fallbackSlug = "") {
     time,
     duration,
     updatedAt: Number(raw.updatedAt) || 0,
+    ...langFields,
   };
 }
 
@@ -109,6 +140,34 @@ export function readOne(slugOrId) {
   }
 }
 
+async function deleteRemoteProgress(slugOrId) {
+  try {
+    const auth = await getAuthHeader();
+    if (!auth) return;
+    await fetch(`${backendUrl}/api/continue-watching/${encodeURIComponent(String(slugOrId))}`, {
+      method: "DELETE",
+      headers: { Authorization: auth },
+      keepalive: true,
+    });
+  } catch { /* ignore offline/network errors */ }
+}
+
+async function postRemoteProgress(payload) {
+  try {
+    const auth = await getAuthHeader();
+    if (!auth) return;
+    await fetch(`${backendUrl}/api/continue-watching`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: auth,
+      },
+      body: JSON.stringify(payload),
+      keepalive: true,
+    });
+  } catch { /* ignore offline/network errors */ }
+}
+
 /** Remove an entry from Continue Watching by slug or id. */
 export function removeProgress(slugOrId) {
   if (!slugOrId) return;
@@ -128,6 +187,7 @@ export function removeProgress(slugOrId) {
     }
   } catch { /* ignore */ }
   emitChange();
+  void deleteRemoteProgress(target);
 }
 
 /** Mark an item as watched (removes it from Continue Watching). */
@@ -154,10 +214,71 @@ function pruneStoredEntries() {
   } catch { /* ignore */ }
 }
 
+let inFlightSync = null;
+let lastSyncAt = 0;
+
+/**
+ * Pull Continue Watching entries from MongoDB for logged-in users and merge into localStorage.
+ * No-op for guests. Returns true if local cache changed.
+ */
+export async function syncContinueFromServer({ force = false } = {}) {
+  if (typeof window === "undefined") return false;
+  if (!force && Date.now() - lastSyncAt < SERVER_SYNC_COOLDOWN_MS) return false;
+  if (inFlightSync) return inFlightSync;
+
+  inFlightSync = (async () => {
+    try {
+      const auth = await getAuthHeader();
+      if (!auth) return false;
+
+      lastSyncAt = Date.now();
+      const res = await fetch(`${backendUrl}/api/continue-watching`, {
+        headers: { Authorization: auth },
+      });
+      if (!res.ok) return false;
+      const json = await res.json();
+      const remoteItems = Array.isArray(json?.items) ? json.items : [];
+      let changed = false;
+
+      for (const rawItem of remoteItems) {
+        const item = normalizeContinueItem(rawItem, rawItem?.slug);
+        if (!item) continue;
+        const local = readOne(item.slug);
+        const shouldAdopt =
+          !local ||
+          (item.updatedAt || 0) > (local.updatedAt || 0) ||
+          ((item.updatedAt || 0) === (local.updatedAt || 0) &&
+            Boolean(item.multiLang) &&
+            (!local.multiLang || item.audioLang !== local.audioLang));
+
+        if (shouldAdopt) {
+          try {
+            localStorage.setItem(keyFor(item.slug), JSON.stringify(item));
+            changed = true;
+          } catch { /* ignore */ }
+        }
+      }
+
+      if (changed) {
+        pruneStoredEntries();
+        emitChange();
+      }
+      return changed;
+    } catch {
+      return false;
+    } finally {
+      inFlightSync = null;
+    }
+  })();
+
+  return inFlightSync;
+}
+
 /**
  * Save or update progress for a movie or series.
  * - Ignores unknown duration or < 5s watched (unless explicitly nextUp: true).
  * - Over 95% watched: removes movies and final episodes; advances series to next episode with nextUp: true at 0:00.
+ * - Preserves previous language if called before the player knows the language (omits fields from server POST).
  */
 export function saveProgress(rec) {
   if (!rec) return null;
@@ -171,6 +292,28 @@ export function saveProgress(rec) {
 
   if (!(duration > 0) && !rec.nextUp) return null;
   if (!rec.nextUp && time < MIN_RESUME_SEC) return null;
+
+  const hasExplicitMulti = typeof rec.multiLang === "boolean";
+  const incomingLang = typeof rec.audioLang === "string" ? rec.audioLang.trim().slice(0, 12) : "";
+  const incomingLabel = typeof rec.audioLabel === "string" ? rec.audioLabel.trim().slice(0, 24) : "";
+
+  let localLangFields;
+  let serverLangFields = null; // null => omit from server payload so existing DB language is kept
+
+  if (hasExplicitMulti && rec.multiLang === false) {
+    localLangFields = { multiLang: false };
+    serverLangFields = { multiLang: false };
+  } else if ((rec.multiLang === true || hasExplicitMulti) && incomingLang) {
+    localLangFields = {
+      multiLang: true,
+      audioLang: incomingLang,
+      ...(incomingLabel ? { audioLabel: incomingLabel } : {}),
+    };
+    serverLangFields = { ...localLangFields };
+  } else {
+    // Language not known yet -> preserve prior local language (and omit from server request)
+    localLangFields = normalizeLangFields(prev);
+  }
 
   const base = {
     id: String(rec.id ?? rec.tmdb_id ?? prev.id ?? keySlug),
@@ -207,12 +350,21 @@ export function saveProgress(rec) {
         time: 0,
         duration,
         updatedAt: Date.now(),
+        ...localLangFields,
       };
       try {
         localStorage.setItem(keyFor(keySlug), JSON.stringify(nextPayload));
         pruneStoredEntries();
       } catch { /* ignore */ }
       emitChange();
+
+      const serverBody = { ...nextPayload };
+      if (!serverLangFields && !localLangFields.multiLang) {
+        delete serverBody.multiLang;
+        delete serverBody.audioLang;
+        delete serverBody.audioLabel;
+      }
+      void postRemoteProgress(serverBody);
       return nextPayload;
     }
     removeProgress(keySlug);
@@ -233,6 +385,7 @@ export function saveProgress(rec) {
     time,
     duration,
     updatedAt: Date.now(),
+    ...localLangFields,
   };
 
   try {
@@ -240,6 +393,21 @@ export function saveProgress(rec) {
     pruneStoredEntries();
   } catch { /* ignore */ }
   emitChange();
+
+  const serverPayload = {
+    ...base,
+    season: payload.season,
+    episode: payload.episode,
+    episodeTitle: payload.episodeTitle,
+    epTitle: payload.epTitle,
+    next: payload.next,
+    nextUp: payload.nextUp,
+    time: payload.time,
+    duration: payload.duration,
+    updatedAt: payload.updatedAt,
+    ...(serverLangFields || {}),
+  };
+  void postRemoteProgress(serverPayload);
   return payload;
 }
 

@@ -7,7 +7,9 @@ import { buildLoginReturnUrl } from "../utils/partyAuth";
 import { useParams, useNavigate, Link, useLocation } from "react-router-dom";
 import { personLink } from "../utils/person";
 import { supabase } from "../utils/supabaseClient";
-import { saveProgress, getResumeTime, readOne, readContinueList, removeProgress, progressPercent, timeLeft, hasNextEpisode, isFinished } from "../utils/continueWatching";
+import { getResumeTime, readOne, progressPercent, timeLeft, hasNextEpisode, isFinished } from "../utils/continueWatching";
+import { useContinueWatching } from "../hooks/useContinueWatching";
+import { usePlayerAudioSync } from "../hooks/usePlayerAudioSync";
 import { inWatchlist, toggleWatchlist } from "../utils/watchlist";
 import { AppContext } from "../context/AppContext";
 import axios from "axios";
@@ -651,8 +653,8 @@ const WatchHtmlPage = () => {
   const [videoTitle, setVideoTitle] = useState(routeSlug);
   const [currentOverlayEp, setCurrentOverlayEp] = useState(null);
   const [resumeStart, setResumeStart] = useState(0);   // seconds to resume our-HLS playback
-  const [continueList, setContinueList] = useState([]);  // continue-watching row
-  const lastSaveRef = useRef(0);
+  const { items: continueList, save: saveContinueItem, remove: removeContinueItem, refresh: loadContinue } = useContinueWatching();
+  const [sessionAudioLang, setSessionAudioLang] = useState("");
   const resumedRef = useRef(false);
   const autoPlayedRef = useRef(false);   // state.autoPlay → open the player once
   const loadedSlugRef = useRef("");
@@ -714,6 +716,15 @@ const WatchHtmlPage = () => {
     try { const l = JSON.parse(localStorage.getItem("profile_langs") || "[]"); return Array.isArray(l) && l.length ? l[0] : ""; }
     catch { return ""; }
   }, []);
+  const savedContinueItem = useMemo(
+    () => continueList.find((x) => x.slug === progressSlug) || (progressSlug ? readOne(progressSlug) : null),
+    [continueList, progressSlug]
+  );
+  const resumeAudioLang = sessionAudioLang
+    || (savedContinueItem?.multiLang ? savedContinueItem?.audioLang : "")
+    || location.state?.resumeAudioLang
+    || location.state?.resume?.audioLang
+    || "";
 
   /* Lock body scroll behind the overlay player on mobile so the iframe
      is the only scrollable/interactive surface and nothing shifts under touch */
@@ -937,12 +948,17 @@ const WatchHtmlPage = () => {
     if (!isMkvLink(url) || !canPlayMkv()) return null;
     const langs = await mkvLanguages(url, "AnchorHD", "", { original: tmdbMeta?.original_language || movieMeta?.original_language || "" }).catch(() => null);
     if (!langs) return null;
-    const want = String(preferredAudioLang || "").toLowerCase();
-    const at = Math.max(0, langs.findIndex((l) => want && l.lang.toLowerCase().startsWith(want.slice(0, 3))));
+    const prefs = [resumeAudioLang, preferredAudioLang].map((x) => String(x || "").toLowerCase()).filter(Boolean);
+    let at = -1;
+    for (const want of prefs) {
+      at = langs.findIndex((l) => l.lang.toLowerCase().startsWith(want.slice(0, 3)));
+      if (at >= 0) break;
+    }
+    if (at < 0) at = 0;
     tmdbIterRef.current = { key: `mkv:${url}`, items: langs, at };
     setTmdbSources(langs);
     return langs[at].url;
-  }, [preferredAudioLang, tmdbMeta?.original_language, movieMeta?.original_language]);
+  }, [resumeAudioLang, preferredAudioLang, tmdbMeta?.original_language, movieMeta?.original_language]);
 
   const playOurHls = useCallback(async (preferLink = null) => {
     const link = preferLink || movieMeta?.hls_url || movieMeta?.video_url;
@@ -1279,11 +1295,12 @@ const WatchHtmlPage = () => {
     setFinalSource(maybeProxy(url));
   }, [currentOverlayEp, movieMeta, resolveStreamLink, maybeProxy, nextTmdbStream]);
 
-  /* ── Continue Watching: throttled progress save (10s) + immediate on pause/unmount/hide ── */
-  const handleProgress = useCallback((time, duration, opts = {}) => {
-    if (!movieMeta || !(duration > 0) || !(time >= 5)) return;
-    // Watch time for Admin → Analytics: every report, before the save throttle below.
-    {
+  /* ── Continue Watching: throttled progress save (10s) + immediate on pause/unmount/hide/language change ── */
+  const { handleAudioInfo, handleProgressWithAudio: handleProgress } = usePlayerAudioSync({
+    initialAudioLang: resumeAudioLang,
+    initialMultiLang: Boolean(savedContinueItem?.multiLang),
+    onProgressTick: (time, duration) => {
+      if (!movieMeta || !(duration > 0) || !(time >= 5)) return;
       const wep = currentOverlayEp;
       watchTick({
         slug: movieMeta.slug || routeSlug, title: movieMeta.title,
@@ -1294,53 +1311,60 @@ const WatchHtmlPage = () => {
         tmdbId: movieMeta.tmdb_id ? String(movieMeta.tmdb_id) : "",
         poster: movieMeta.poster || "", source: activeServer?.name || "AnchorHD",
       }, time, duration);
-    }
-    const nearEnd = duration > 0 && time / duration >= 0.95;
-    const now = Date.now();
-    if (!opts?.immediate && !nearEnd && now - lastSaveRef.current < 10000) return;   // throttle to 10s
-    lastSaveRef.current = now;
-    const ep = currentOverlayEp;
-    // Protect a guest's own local Continue Watching progress if they are far ahead of the party.
-    if (party.active && !party.isHost) {
-      const existing = readOne(movieMeta.slug || routeSlug);
-      const sameEp = existing && (ep
-        ? (String(existing.season || 1) === String(ep.season || 1) && String(existing.episode) === String(ep.episodeNumberInSeason || ep.episode))
-        : true);
-      if (sameEp && existing?.time && time + 15 < Number(existing.time)) return;
-    }
-    // Next episode (for the "Next up" card once this one finishes).
-    let next = null;
-    if (ep && numberedEpisodes.length) {
-      const ci = ep.globalIndex != null && numberedEpisodes[ep.globalIndex] ? ep.globalIndex
-        : numberedEpisodes.findIndex(e => String(e.season || 1) === String(ep.season || 1) &&
-          String(e.episodeNumberInSeason || e.episode) === String(ep.episodeNumberInSeason || ep.episode));
-      const ne = ci >= 0 && ci < numberedEpisodes.length - 1 ? numberedEpisodes[ci + 1] : null;
-      if (ne) next = { season: ne.season || 1, episode: ne.episodeNumberInSeason || ne.episode, epTitle: ne.title || ne.name || null, still: ne.thumbnail || "" };
-    }
-    saveProgress({
-      id: movieMeta.tmdb_id ? String(movieMeta.tmdb_id) : (movieMeta.slug || routeSlug),
-      slug: movieMeta.slug || routeSlug,
-      title: movieMeta.title,
-      logo: movieMeta.title_logo,
-      poster: movieMeta.poster,
-      backdrop: movieMeta.background || movieMeta.cover_poster,
-      still: ep?.thumbnail || "",
-      type: movieMeta.content_type === "tv" ? "tv" : "movie",
-      content_type: movieMeta.content_type,
-      tmdb_id: movieMeta.tmdb_id,
-      imdb_id: movieMeta.imdb_id,
-      source: "tmdb",
-      season: ep?.season || (movieMeta.content_type === "tv" ? 1 : null),
-      episode: ep?.episodeNumberInSeason || ep?.episode || null,
-      episodeTitle: ep?.title || ep?.name || null,
-      epTitle: ep?.title || ep?.name || null,
-      next,
-      time, duration,
-    });
-  }, [movieMeta, routeSlug, currentOverlayEp, numberedEpisodes, activeServer, party.active, party.isHost]);
+    },
+    canSave: (time, duration) => {
+      if (!movieMeta || !(duration > 0) || !(time >= 5)) return false;
+      // Protect a guest's own local Continue Watching progress if they are far ahead of the party.
+      if (party.active && !party.isHost) {
+        const ep = currentOverlayEp;
+        const existing = readOne(movieMeta.slug || routeSlug);
+        const sameEp = existing && (ep
+          ? (String(existing.season || 1) === String(ep.season || 1) && String(existing.episode) === String(ep.episodeNumberInSeason || ep.episode))
+          : true);
+        if (sameEp && existing?.time && time + 15 < Number(existing.time)) return false;
+      }
+      return true;
+    },
+    buildItem: (time, duration) => {
+      if (!movieMeta) return null;
+      const ep = currentOverlayEp;
+      // Next episode (for the "Next up" card once this one finishes).
+      let next = null;
+      if (ep && numberedEpisodes.length) {
+        const ci = ep.globalIndex != null && numberedEpisodes[ep.globalIndex] ? ep.globalIndex
+          : numberedEpisodes.findIndex(e => String(e.season || 1) === String(ep.season || 1) &&
+            String(e.episodeNumberInSeason || e.episode) === String(ep.episodeNumberInSeason || ep.episode));
+        const ne = ci >= 0 && ci < numberedEpisodes.length - 1 ? numberedEpisodes[ci + 1] : null;
+        if (ne) next = { season: ne.season || 1, episode: ne.episodeNumberInSeason || ne.episode, epTitle: ne.title || ne.name || null, still: ne.thumbnail || "" };
+      }
+      return {
+        id: movieMeta.tmdb_id ? String(movieMeta.tmdb_id) : (movieMeta.slug || routeSlug),
+        slug: movieMeta.slug || routeSlug,
+        title: movieMeta.title,
+        logo: movieMeta.title_logo,
+        poster: movieMeta.poster,
+        backdrop: movieMeta.background || movieMeta.cover_poster,
+        still: ep?.thumbnail || "",
+        type: movieMeta.content_type === "tv" ? "tv" : "movie",
+        content_type: movieMeta.content_type,
+        tmdb_id: movieMeta.tmdb_id,
+        imdb_id: movieMeta.imdb_id,
+        source: "tmdb",
+        season: ep?.season || (movieMeta.content_type === "tv" ? 1 : null),
+        episode: ep?.episodeNumberInSeason || ep?.episode || null,
+        episodeTitle: ep?.title || ep?.name || null,
+        epTitle: ep?.title || ep?.name || null,
+        next,
+        time, duration,
+      };
+    },
+    save: saveContinueItem,
+  });
 
-  const loadContinue = useCallback(() => setContinueList(readContinueList()), []);
-  useEffect(() => { loadContinue(); }, [loadContinue]);
+  const handlePlayerAudioInfo = useCallback((info) => {
+    if (info?.multiLang && info?.audioLang) setSessionAudioLang(info.audioLang);
+    handleAudioInfo(info);
+  }, [handleAudioInfo]);
 
   // Resume a continue-watching card: rebuild a movie payload and play it.
   const resumeItem = useCallback(async (r) => {
@@ -1359,7 +1383,7 @@ const WatchHtmlPage = () => {
         handlePlayActionRef.current?.(null, "ourhls");
       }
     } else {
-      navigate(`/watch/${r.slug}`, { state: { movie: { ...r, source: r.source || "tmdb" }, autoPlay: true, autoPlayEpisode: r.episode ? { season: r.season || 1, episode: r.episode } : undefined, resume: r, fromContinue: true } });
+      navigate(`/watch/${r.slug}`, { state: { movie: { ...r, source: r.source || "tmdb" }, autoPlay: true, autoPlayEpisode: r.episode ? { season: r.season || 1, episode: r.episode } : undefined, resume: r, resumeAudioLang: r.audioLang || "", fromContinue: true } });
     }
   }, [movieMeta, routeSlug, episodes, playEpisodeStream, playOurHls, navigate]);
 
@@ -1512,6 +1536,7 @@ const WatchHtmlPage = () => {
     resumedRef.current = false;
     joinedPartyRef.current = "";
     startedNewPartyRef.current = false;
+    setSessionAudioLang("");
     setShowOverlay(false);
     setFinalSource("");
     setShowWatchTogether(false);
@@ -2261,6 +2286,8 @@ const WatchHtmlPage = () => {
                   startTime={resumeStart}
                   onProgress={handleProgress}
                   preferredAudioLang={preferredAudioLang}
+                  resumeAudioLang={resumeAudioLang}
+                  onAudioInfo={handlePlayerAudioInfo}
                   onRefreshSource={refreshSource}
                   sources={tmdbSources}
                   onSourceSelect={selectTmdbSource}
@@ -2837,7 +2864,7 @@ const WatchHtmlPage = () => {
                         <div className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity">
                           {next ? <span className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-[10px] font-black uppercase"><Play size={12} fill="white" /> Next Episode</span> : <Play size={26} className="text-white" fill="white" />}
                         </div>
-                        <button onClick={(e) => { e.stopPropagation(); removeProgress(r.slug); loadContinue(); }} className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/60 text-white/70 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity"><X size={12} /></button>
+                        <button onClick={(e) => { e.stopPropagation(); removeContinueItem(r.slug); }} className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/60 text-white/70 hover:text-white opacity-0 group-hover:opacity-100 transition-opacity"><X size={12} /></button>
                         {!next && <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15"><div className="h-full bg-blue-500" style={{ width: `${progressPercent(r)}%` }} /></div>}
                       </div>
                       <p className="mt-2 text-xs font-bold text-white truncate">{r.title || r.slug}</p>

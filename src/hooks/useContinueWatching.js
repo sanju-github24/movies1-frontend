@@ -6,12 +6,15 @@ import {
   readContinueList,
   removeProgress,
   saveProgress,
+  syncContinueFromServer,
 } from "../utils/continueWatching";
+import { supabase } from "../utils/supabaseClient";
 
 const THROTTLE_MS = 10000;
 
 /**
- * Reactive Continue Watching store backed by localStorage (`video_last_time_v1:*`).
+ * Reactive Continue Watching store backed by localStorage (`video_last_time_v1:*`)
+ * and synced with MongoDB for signed-in accounts.
  * Throttles frequent playback progress writes to 10s (unless `immediate: true` or >=95% complete)
  * and stays synchronized across components, tabs (`storage` event), and visibility changes.
  */
@@ -25,17 +28,29 @@ export function useContinueWatching() {
 
   useEffect(() => {
     refresh();
+    void syncContinueFromServer();
+
     const onStorage = (e) => {
       if (!e.key || e.key.startsWith(CONTINUE_PREFIX)) refresh();
     };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") refresh();
+      if (document.visibilityState === "visible") {
+        refresh();
+        void syncContinueFromServer();
+      }
     };
+    const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+        void syncContinueFromServer({ force: true });
+      }
+    });
+
     window.addEventListener("storage", onStorage);
     window.addEventListener(CONTINUE_EVENT, refresh);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      authSub?.subscription?.unsubscribe?.();
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(CONTINUE_EVENT, refresh);
       window.removeEventListener("focus", refresh);
