@@ -33,6 +33,7 @@ import XhVideoCard, { formatXhCount } from "./XhVideoCard";
 import XhProfileView from "./XhProfileView";
 import PhExploreView from "./PhExploreView";
 import PhReelsView from "./PhReelsView";
+import DropmmsView from "./DropmmsView";
 import FastPosterImg, { fastPosterUrl, prefetchPosterBatch } from "./FastPoster";
 
 const WORKER = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
@@ -46,6 +47,7 @@ const PAGE_SIZE = 48;
 const TOP_TABS = [
   { key: "all", label: "All Feeds" },
   { key: "embed", label: "Desi MMS" },
+  { key: "dropmms", label: "DropMMS" },
   { key: "reels", label: "Reels" },
   { key: "xh", label: "xHamster" },
   { key: "ph", label: "Pornhub" },
@@ -926,6 +928,7 @@ export default function AdultCategoryView() {
                   : "bg-white/[0.06] text-gray-300 ring-1 ring-white/10 hover:bg-white/10"
               }`}
             >
+              {tabItem.key === "dropmms" && <Video className="w-3.5 h-3.5 text-rose-400" />}
               {tabItem.key === "reels" && <Film className="w-3.5 h-3.5 text-amber-400" />}
               {tabItem.key === "xh" && <Flame className="w-3.5 h-3.5 text-rose-500" />}
               {tabItem.key === "ph" && <Play className="w-3.5 h-3.5 text-amber-500 fill-current" />}
@@ -1286,6 +1289,9 @@ export default function AdultCategoryView() {
           )}
         </div>
       )}
+
+      {/* ==================== TAB 2B: DROPMMS ==================== */}
+      {filter === "dropmms" && <DropmmsView />}
 
       {/* ==================== TAB 3A: REELS (PORNHUB SHORTIES) ==================== */}
       {filter === "reels" && <PhReelsView onWatchFull={openPhItem} />}

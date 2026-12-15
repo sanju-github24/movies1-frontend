@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 
 const CF_IMG_PROXY = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
-const PROXY_HOST_RE = /(?:^|\.)(?:phncdn\.com|xhmediacdn\.com|pornhao\.com|downloaddirect\.xyz|pornhub\.com|pornhub\.org|xhamster\.com)$/i;
+const PROXY_HOST_RE = /(?:^|\.)(?:phncdn\.com|xhmediacdn\.com|pornhao\.com|downloaddirect\.xyz|pornhub\.com|pornhub\.org|xhamster\.com|dropmms\.com|dropmms\.net|imagehaha\.com|imagetwist\.com)$/i;
 
 const prefetchedUrls = new Set();
 
