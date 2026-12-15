@@ -27,6 +27,7 @@ import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
 import LiveViewer from "./LiveViewer";
 import StoriesViewer, { storyFromFresh, storyFromManual } from "./StoriesViewer";
+import { useSiteSettings } from "../utils/siteSettings";
 import { backendUrl } from "../utils/api";
 // ─── MATCH HASH ENCODER ───────────────────────────────────────────────────────
 function encodeMatchHash(payload) {
@@ -1446,6 +1447,7 @@ const STORY_WINDOW = 48 * 3600e3;
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 const Header = () => {
   const { movies = [] } = useContext(AppContext);
+  const { showStories, loaded: settingsLoaded } = useSiteSettings();
   const [copied, setCopied] = useState(false);
 
   const [stories, setStories] = useState([]);
@@ -1792,11 +1794,16 @@ const Header = () => {
   };
 
   useEffect(() => {
+    if (settingsLoaded && !showStories) {
+      setStoriesLoading(false);
+      setStoryViewer(null);
+      return;
+    }
     supabase.from("stories").select("*")
       .order("created_at", { ascending: false }).limit(20)
       .then(({ data, error }) => { if (!error) setStories(data || []); })
       .then(() => setStoriesLoading(false), () => setStoriesLoading(false));
-  }, []);
+  }, [settingsLoaded, showStories]);
 
   // One read per render pass, not one per card.
   const viewedStories = useMemo(() => readViewedStories(), [stories, seenTick]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -2048,7 +2055,7 @@ const Header = () => {
           the same thing twice. */}
 
       {/* ── STORIES ─────────────────────────────────────────────────────── */}
-      {(storiesLoading || railStories.length > 0) && (
+      {showStories && settingsLoaded && (storiesLoading || railStories.length > 0) && (
         <div className="w-full max-w-[1800px] mt-6">
           <div className="bg-white/[0.03] backdrop-blur-md rounded-2xl p-5 border border-white/[0.06]">
             <h2 className="text-xs font-black text-gray-300 mb-4 flex items-center gap-2 uppercase tracking-[0.2em]">
@@ -2080,7 +2087,7 @@ const Header = () => {
           </div>
         </div>
       )}
-      {storyViewer && (
+      {showStories && storyViewer && (
         <StoriesViewer stories={storyViewer.list} startIndex={storyViewer.at}
           onClose={() => setStoryViewer(null)} onSeen={markStorySeen} />
       )}

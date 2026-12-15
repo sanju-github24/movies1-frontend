@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from "react";
 import { toast } from "react-toastify";
 import { supabase } from "../utils/supabaseClient";
 import AdminLayout from "../components/AdminLayout";
+import StoriesVisibilityToggle from "../components/StoriesVisibilityToggle";
 import { AppContext } from "../context/AppContext";
 
 const AdminStories = () => {
@@ -114,9 +115,11 @@ const AdminStories = () => {
   return (
     <AdminLayout>
       <div className="max-w-3xl mx-auto text-white">
-        <h1 className="text-2xl font-bold mb-6">
+        <h1 className="text-2xl font-bold mb-4">
           📸 {editingId ? "Edit Story" : "Upload Story (with Metadata)"}
         </h1>
+
+        <StoriesVisibilityToggle />
 
         <form onSubmit={handleSubmit} className="space-y-4 bg-gray-900 p-6 rounded shadow border border-gray-800">
           <input type="text" placeholder="🎬 Title" className="w-full p-3 bg-gray-800 rounded" value={title} onChange={(e) => setTitle(e.target.value)} />
