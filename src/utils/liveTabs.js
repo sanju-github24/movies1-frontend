@@ -49,6 +49,29 @@ export function tabItemUrl(base, key, id, solo = false) {
     + (solo ? "&solo=1" : "");
 }
 
+/** Builds normalized LiveViewer source descriptors for one feed item across tabs. */
+export function sourcesForItem(m, key, base = PLAYER_BASE, label = TAB_DEFS[key]?.label || key) {
+  if (key === "sportlink" && Array.isArray(m?.sources) && m.sources.length > 0) {
+    return m.sources
+      .filter((srv) => srv?.src)
+      .map((srv, si) => ({
+        key: `sportlink-${m.id}-${si}`,
+        label: srv.label || `SportLink ${si + 1}`,
+        src: srv.src,
+        ...(srv.kind ? { kind: srv.kind } : {}),
+        ...(srv.drm ? { drm: srv.drm } : {}),
+      }));
+  }
+  if (key === "cricket" && Array.isArray(m?.servers) && m.servers.length > 0) {
+    return m.servers.map((srv, si) => ({
+      key: `${key}-${si}`,
+      label: srv.name || `${label} ${si + 1}`,
+      src: `${tabItemUrl(base, key, m.id, true)}&srv=${si}`,
+    }));
+  }
+  return [{ key, label, src: tabItemUrl(base, key, m.id, true) }];
+}
+
 /* Live and upcoming for one tab.
  *
  * Tabs with feeds (SonyLiv, FanCode, Willow, Prime, Live TV, Hotstar) read
@@ -194,30 +217,54 @@ export function splitTeams(name) {
    A failing feed is not allowed to take the other down with it: one source
    being unreachable should cost that source's fixtures, nothing more. */
 export async function fetchHeroFixtures({ upcomingPerSource = 2 } = {}) {
-  const keys = ["cricket", "fc", "sony"];
+  const keys = ["cricket", "sportlink", "willow", "fc", "sony"];
   const settled = await Promise.allSettled(keys.map((k) => fetchTabFeed(k)));
 
-  const live = [];
+  const liveBy = new Map();
   const upcoming = [];
 
   settled.forEach((r, i) => {
     if (r.status !== "fulfilled") return;
     const key = keys[i];
     const tag = (m) => ({ ...m, tabKey: key, source: TAB_DEFS[key].label });
+    const rawLive = (key === "willow" || key === "cricket" || key === "sportlink")
+      ? (r.value.live || []).filter((m) => typeof m.url === "string" && /^https?:\/\//i.test(m.url.trim()))
+      : (r.value.live || []);
 
-    /* One slide per match. Every commentary is its own stream, so without
-       this a match in five languages took all of the hero's slides. */
-    live.push(...oneperMatch(r.value.live || []).map(tag));
+    /* One slide per match, merging sources across publishers so the hero
+       opens the exact same multi-source player as the live sports grid. */
+    oneperMatch(rawLive).forEach((raw) => {
+      const m = tag(raw);
+      const fk = fixtureKey(m);
+      const srcs = sourcesForItem(m, key, PLAYER_BASE, TAB_DEFS[key].label);
+      const prev = liveBy.get(fk);
+      if (!prev) {
+        liveBy.set(fk, { ...m, sources: [...srcs] });
+        return;
+      }
+      const nextSources = [...prev.sources];
+      for (const s of srcs) {
+        if (!nextSources.some((x) => x.src === s.src || x.key === s.key)) nextSources.push(s);
+      }
+      liveBy.set(fk, {
+        ...prev,
+        sources: nextSources,
+        coverPoster: m.coverPoster || prev.coverPoster,
+        mobilePoster: m.mobilePoster || prev.mobilePoster,
+        cardPoster: m.cardPoster || prev.cardPoster,
+        titleLogo: m.titleLogo || prev.titleLogo,
+        poster: m.cardPoster || m.coverPoster || prev.poster || m.poster,
+      });
+    });
 
-    /* India first, then the feed's own order — which is roughly by start time.
-       Two per source rather than two overall, so one busy publisher cannot
-       crowd the other out of the hero entirely. */
-    const soon = oneperMatch(r.value.upcoming || []).map(tag);
-    soon.sort((a, b) => Number(isIndiaFixture(b)) - Number(isIndiaFixture(a)));
-    upcoming.push(...soon.slice(0, upcomingPerSource));
+    if (upcomingPerSource > 0) {
+      const soon = oneperMatch(r.value.upcoming || []).map(tag);
+      soon.sort((a, b) => Number(isIndiaFixture(b)) - Number(isIndiaFixture(a)));
+      upcoming.push(...soon.slice(0, upcomingPerSource));
+    }
   });
 
-  live.sort((a, b) => Number(isIndiaFixture(b)) - Number(isIndiaFixture(a)));
+  const live = [...liveBy.values()].sort((a, b) => Number(isIndiaFixture(b)) - Number(isIndiaFixture(a)));
   return { live, upcoming };
 }
 

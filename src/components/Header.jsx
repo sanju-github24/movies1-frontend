@@ -22,7 +22,7 @@ import { enrichMovies, buildShelves, mxRowName } from "../utils/homeShelves";
 import { STUDIOS } from "../utils/studios";
 import { CATEGORY_STUDIOS, hsImg } from "../utils/categories";
 import { readContinueList } from "../utils/continueWatching";
-import { fetchHeroFixtures, splitTeams, heroPlayUrl, BIGG_BOSS_KANNADA, withBiggBossArt } from "../utils/liveTabs";
+import { fetchHeroFixtures, splitTeams, heroPlayUrl, fixtureKey, BIGG_BOSS_KANNADA, withBiggBossArt } from "../utils/liveTabs";
 import { fetchHotstarSportsPosters, matchHotstarPoster } from "../utils/hotstarSports";
 import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
@@ -127,7 +127,7 @@ function useLiveSports() {
     try {
       const { live: playable } = await fetchHeroFixtures({ upcomingPerSource: 0 });
       feedFixtures = playable;
-      playable.slice(0, 2).forEach((m) => {
+      playable.slice(0, 6).forEach((m) => {
         const sides = splitTeams(m.name);
         /* The feeds name their sides and nothing else, so the code every flag
            lookup here needs has to come from the name. Without it the cover
@@ -159,8 +159,9 @@ function useLiveSports() {
           title_logo: m.titleLogo || undefined,
           // Which commentaries it has, the one it opens in first.
           languages: m.langs || [],
-          // Not a scorecard link: this one plays.
-          playSrc: heroPlayUrl(m),
+          // Direct JSON match streams (all merged servers/tabs for LiveViewer).
+          sources: m.sources || [],
+          playSrc: m.sources?.[0]?.src || heroPlayUrl(m),
           playTitle: m.name,
         });
       });
@@ -231,30 +232,68 @@ function useLiveSports() {
       }
     } catch {}
 
-    /* Enrich live hero fixtures/scorecards with Hotstar cover + mobile posters first,
-       then borrow FanCode/SonyLiv posters for anything remaining. */
+    /* Enrich every home hero match with its matching JSON feed streams (so clicking
+       plays the actual JSON match in LiveViewer instead of opening Match Centre),
+       deduplicate matching fixtures, and attach Hotstar cover + mobile posters. */
     const hsItems = await fetchHotstarSportsPosters().catch(() => []);
     const words = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    const posterFor = (m) => {
+    const isWomen = (s) => /\b(women'?s?|woman|w)\b/i.test(String(s || ""));
+    const matchFixtureFor = (m) => {
       const a = words(m.homeName || m.homeCode), b = words(m.awayName || m.awayCode);
       if (!a || !b) return null;
-      const hit = feedFixtures.find((f) => { const n = words(f.name); return n.includes(a) && n.includes(b); });
-      return hit ? (hit.poster || hit.logo || null) : null;
+      const mKey = fixtureKey({ name: `${m.homeName || m.homeCode} vs ${m.awayName || m.awayCode}` });
+      const mW = isWomen(`${m.homeName} ${m.awayName} ${m.series}`);
+      return feedFixtures.find((f) => {
+        if (mW !== isWomen(`${f.name} ${f.event}`)) return false;
+        if (fixtureKey(f) === mKey) return true;
+        const n = words(f.name);
+        return n.includes(a) && n.includes(b);
+      }) || null;
     };
+
+    const deduped = [];
+    const seenFixtures = new Set();
+    let fixtureAdded = 0;
     for (const m of out) {
+      const mTitle = m.playTitle || `${m.homeName || m.homeCode} vs ${m.awayName || m.awayCode}`;
+      const fk = m.sport === "cricket" ? `${fixtureKey({ name: mTitle })}|${isWomen(mTitle) ? "w" : "m"}` : m.id;
+
+      const hit = matchFixtureFor(m);
+      if (hit) {
+        if (!m.playSrc) {
+          m.playSrc = hit.sources?.[0]?.src || heroPlayUrl(hit);
+          m.playTitle = hit.name;
+        }
+        if ((!m.sources || !m.sources.length) && Array.isArray(hit.sources) && hit.sources.length) {
+          m.sources = hit.sources;
+        }
+        if (!m.poster && (hit.mobilePoster || hit.poster || hit.cardPoster || hit.logo)) {
+          m.poster = hit.mobilePoster || hit.poster || hit.cardPoster || hit.logo;
+        }
+        if (!m.cover_poster && (hit.coverPoster || hit.cardPoster || hit.poster || hit.logo)) {
+          m.cover_poster = hit.coverPoster || hit.cardPoster || hit.poster || hit.logo;
+        }
+      }
+
       const hs = matchHotstarPoster(m, hsItems);
       if (hs) {
         m.poster = hs.mobilePoster || hs.cardPoster || hs.coverPoster || m.poster;
         m.cover_poster = hs.coverPoster || hs.cardPoster || m.cover_poster;
         if (hs.titleLogo && !m.title_logo) m.title_logo = hs.titleLogo;
-        continue;
       }
-      if (m.poster || m.cover_poster) continue;
-      const p = posterFor(m);
-      if (p) { m.poster = p; m.cover_poster = p; }
+
+      if (m.sport === "cricket") {
+        if (seenFixtures.has(fk)) continue;
+        if (m.type === "fixture") {
+          if (fixtureAdded >= 2) continue;
+          fixtureAdded += 1;
+        }
+        seenFixtures.add(fk);
+      }
+      deduped.push(m);
     }
 
-    setMatches(out);
+    setMatches(deduped);
     setLoading(false);
   }, []);
 
@@ -1292,9 +1331,8 @@ function HeroSpotlight({ movies = [], onOpen }) {
                     <Play className="w-4 h-4 fill-current" aria-hidden="true" /> Watch live
                   </button>
                 ) : isCricketSlide ? (
-                  /* A match has no file to download and nothing to open in the
-                     detail sheet — it has a scorecard. */
-                  <Link to={`/match-center/${movie.match.hash}`} tabIndex={active ? 0 : -1}
+                  /* No direct match stream attached — send to live sports fixtures rather than Match Centre. */
+                  <Link to="/sports" tabIndex={active ? 0 : -1}
                     className="inline-flex items-center gap-2 bg-white text-black px-6 sm:px-7 py-3 sm:py-3.5 rounded-xl font-black text-sm
                                hover:bg-gray-200 active:scale-[0.97] transition-all duration-200
                                focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
@@ -1720,13 +1758,18 @@ const Header = () => {
        address on the match, a channel carries it on the slide itself. */
     const playSrc = movie?.playSrc || movie?.match?.playSrc;
     if (playSrc) {
-      setHeroPlaying({ src: playSrc, title: movie.playTitle || movie.match?.playTitle || movie.title, sources: movie.sources || movie.match?.sources });
+      setHeroPlaying({
+        src: playSrc,
+        title: movie.playTitle || movie.match?.playTitle || movie.title,
+        sources: movie.sources || movie.match?.sources,
+        poster: movie.cover_poster || movie.poster || movie.match?.cover_poster || movie.match?.poster,
+      });
       return;
     }
 
     if (movie?.liveKind === LIVE_CRICKET) {
-      // A fixture with no stream has a scorecard and nothing else.
-      navigate(`/match-center/${movie.match.hash}`);
+      // Never route from the Home hero to Match Centre; fall back to /sports if unstreamed.
+      navigate("/sports");
       return;
     }
     setSheetMovie(movie);   // show immediately with what we already have

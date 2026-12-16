@@ -15,8 +15,21 @@ import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSource
  * `sources` is how one fixture reaches us from more than one publisher. When
  * one stalls the other usually does not, so the viewer offers the swap rather
  * than sending anyone back to hunt for the other card. */
+const WILLOW_ALT_RE = /\bwillow\s*[-–]?\s*alt\b/i;
+
+function prioritizeWillowAlt(items) {
+  if (!Array.isArray(items) || items.length < 2) return items || [];
+  const preferred = [];
+  const rest = [];
+  for (const s of items) {
+    if (WILLOW_ALT_RE.test(String(s?.label || ""))) preferred.push(s);
+    else rest.push(s);
+  }
+  return preferred.length ? [...preferred, ...rest] : items;
+}
+
 const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
-  const list = (sources && sources.length ? sources : (src ? [{ label: "Live", src }] : []));
+  const list = prioritizeWillowAlt(sources && sources.length ? sources : (src ? [{ label: "Live", src }] : []));
   const [idx, setIdx] = useState(0);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
