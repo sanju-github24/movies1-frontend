@@ -2,14 +2,14 @@ import { backendUrl } from "./api.js";
 import { codeForTeam } from "./teamCrest.js";
 
 const CACHE_TTL_MS = 3 * 60_000;
-const FAIL_COOLDOWN_MS = 30_000;
+const FAIL_COOLDOWN_MS = 10_000;
 let _cache = { at: 0, items: null };
 let _inflight = null;
 
 /** Fetches live Hotstar sports posters (cover + mobile + card + titleLogo) cached in memory. */
 export async function fetchHotstarSportsPosters() {
   const now = Date.now();
-  if (_cache.items && now - _cache.at < ( _cache.items.length ? CACHE_TTL_MS : FAIL_COOLDOWN_MS )) {
+  if (_cache.items && now - _cache.at < (_cache.items.length ? CACHE_TTL_MS : FAIL_COOLDOWN_MS)) {
     return _cache.items;
   }
   if (_inflight) return _inflight;
@@ -17,7 +17,7 @@ export async function fetchHotstarSportsPosters() {
   _inflight = (async () => {
     try {
       const res = await fetch(`${backendUrl}/api/hotstar-sports`, {
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(12_000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = await res.json();

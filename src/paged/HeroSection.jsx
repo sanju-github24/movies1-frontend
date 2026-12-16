@@ -106,7 +106,7 @@ function countdownLabel(dateStr) {
 // every change a publisher made had to be absorbed twice. The worker settles
 // on one shape and one answer; this reshapes it to what the hero already reads.
 async function fetchFancodeMatches() {
-  const k = "hero_fancode_v2";
+  const k = "hero_fancode_v3";
   const cached = getCached(k);
   if (cached !== null && cached !== undefined) return cached;
   try {
@@ -570,7 +570,7 @@ function ThumbnailStrip({slides,activeIdx,onSelect}){
         const hCrest=home?.logo, aCrest=away?.logo;
         const hFlag=isCricket?(ICC_FLAGS[home?.code]||"🏏"):"⚽";
         const aFlag=isCricket?(ICC_FLAGS[away?.code]||"🏏"):"🌍";
-        const stripBg=resolveThumbnail(slide);
+        const stripBg=slide.fancodeThumb || slide.coverPoster || resolveThumbnail(slide);
         return(
           <button key={slide.id} onClick={()=>onSelect(i)}
             className="relative rounded-xl overflow-hidden border transition-all duration-200 shrink-0 group"
@@ -617,9 +617,32 @@ export default function HeroSection(){
   const timerRef=useRef(null);
 
   const buildSlides=useCallback(async()=>{
-    const ck="hero_slides_v11";   // v11: carries watchable fixtures; v10 caches have none
+    const ck="hero_slides_v12";   // v12: Hotstar cover + mobile posters
+    const enrichSlides = (list, hsItems) => list.map((s) => {
+      const hit = matchHotstarPoster(s, hsItems);
+      if (!hit) return s;
+      return {
+        ...s,
+        coverPoster: hit.coverPoster || s.coverPoster || "",
+        mobilePoster: hit.mobilePoster || s.mobilePoster || "",
+        heroImage: hit.coverPoster || s.heroImage,
+        fancodeThumb: hit.cardPoster || hit.coverPoster || s.fancodeThumb || null,
+      };
+    });
     const cached=getCached(ck);
-    if(cached){setSlides(cached);setLoading(false);return;}
+    if(cached){
+      setSlides(cached);setLoading(false);
+      if (!cached.some((s) => s?.coverPoster)) {
+        fetchHotstarSportsPosters().then((hs) => {
+          if (hs.length) {
+            const next = enrichSlides(cached, hs);
+            setCache(ck, next);
+            setSlides(next);
+          }
+        }).catch(() => {});
+      }
+      return;
+    }
 
     const liveC=[],finC=[],upC=[];
 
@@ -913,17 +936,7 @@ export default function HeroSection(){
        the cricket in priority order — the old version needed four branches to
        decide whose turn it was. */
     const hsItems = await fetchHotstarSportsPosters().catch(() => []);
-    const final=[...playC, ...liveC, ...finC, ...upC, ...playUpC].filter(Boolean).slice(0,4).map((s) => {
-      const hit = matchHotstarPoster(s, hsItems);
-      if (!hit) return s;
-      return {
-        ...s,
-        coverPoster: hit.coverPoster || s.coverPoster || "",
-        mobilePoster: hit.mobilePoster || s.mobilePoster || "",
-        heroImage: hit.coverPoster || s.heroImage,
-        fancodeThumb: s.fancodeThumb || hit.cardPoster || hit.coverPoster || null,
-      };
-    });
+    const final=enrichSlides([...playC, ...liveC, ...finC, ...upC, ...playUpC].filter(Boolean).slice(0,4), hsItems);
     if(final.length>0){setCache(ck,final);setSlides(final);}
     setLoading(false);
   },[]);
