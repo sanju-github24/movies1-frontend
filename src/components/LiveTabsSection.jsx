@@ -80,11 +80,28 @@ const MatchPosterFallback = ({ item }) => {
   );
 };
 
-const Card = ({ item, href, live, fallbackPoster, badge, onPlay, allowExternal = true }) => {
+function formatCountdown(startMs) {
+  if (!Number.isFinite(startMs)) return "";
+  const diff = startMs - Date.now();
+  if (diff <= 0) return "";
+  const mins = Math.max(1, Math.round(diff / 60_000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h >= 24) {
+    const d = Math.floor(h / 24);
+    const rh = h % 24;
+    return rh > 0 ? `in ${d}d ${rh}h` : `in ${d}d`;
+  }
+  if (h > 0) return m > 0 ? `in ${h}h ${m}m` : `in ${h}h`;
+  return `in ${m}m`;
+}
+
+const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPlay, allowExternal = true }) => {
   // Willow fixtures remain in the app even when no stream is available.
   const external = allowExternal && !href && item.link ? item.link : null;
   const poster = posterFor(item, fallbackPoster);
   const when = startLabel(item);
+  const countdown = !live ? formatCountdown(item?.startMs) : "";
   const [imgFailed, setImgFailed] = useState(false);
   useEffect(() => { setImgFailed(false); }, [poster]);
 
@@ -123,20 +140,27 @@ const Card = ({ item, href, live, fallbackPoster, badge, onPlay, allowExternal =
         <span
           className={`absolute top-2 left-2 inline-flex items-center gap-1 rounded-md px-2 py-0.5
                       text-[10px] font-black uppercase tracking-widest
-                      ${live ? "bg-red-600 text-white" : "bg-black/70 text-gray-200 ring-1 ring-white/15"}`}
+                      ${live
+                        ? "bg-red-600 text-white"
+                        : countdown
+                          ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/35"
+                          : "bg-black/70 text-gray-200 ring-1 ring-white/15"}`}
         >
           {live ? <Radio className="w-3 h-3" aria-hidden="true" />
             : <Clock3 className="w-3 h-3" aria-hidden="true" />}
-          {live ? "Live" : "Upcoming"}
+          {live ? "Live" : (countdown || "Scheduled")}
         </span>
 
-        {/* Which publisher this came from — with everything merged into one
-            row, the card is the only place left that can say. */}
-        {badge && (
-          <span className="absolute top-2 right-2 rounded-md bg-black/70 px-2 py-0.5
-                           text-[10px] font-black uppercase tracking-widest text-gray-200
-                           ring-1 ring-white/15">
-            {badge}
+        {/* Which publisher / stream state this carries. */}
+        {(noStreams || badge) && (
+          <span
+            className={`absolute top-2 right-2 rounded-md px-2 py-0.5 text-[10px] font-black uppercase tracking-widest ${
+              noStreams
+                ? "bg-black/70 text-gray-400 ring-1 ring-white/10"
+                : "bg-black/70 text-gray-200 ring-1 ring-white/15"
+            }`}
+          >
+            {noStreams ? "No streams" : badge}
           </span>
         )}
 
@@ -152,7 +176,12 @@ const Card = ({ item, href, live, fallbackPoster, badge, onPlay, allowExternal =
       <div className="p-3">
         <p className="text-sm font-bold leading-snug line-clamp-2">{item.name}</p>
         <p className="mt-1 text-[11px] text-gray-500 line-clamp-1">
-          {[item.event, item.category, item.lang, !live && when].filter(Boolean).join(" · ")}
+          {[
+            item.event && item.event !== item.name ? item.event : "",
+            item.category,
+            item.lang,
+            !live && (item.start || when),
+          ].filter(Boolean).join(" · ")}
         </p>
       </div>
     </Tag>
@@ -168,7 +197,7 @@ const Card = ({ item, href, live, fallbackPoster, badge, onPlay, allowExternal =
  * So: everything live, merged and deduplicated, first — that is what someone
  * opening a sports page wants. Then what is coming up, a few at a time, with
  * the rest behind a button. */
-const UPCOMING_SHOWN = 6;
+const UPCOMING_SHOWN = 12;
 
 /* Hotstar's headings: one plain bold line, a red dot only where something is
    live, and the count as a quiet chip on the right. */
@@ -360,12 +389,17 @@ const LiveTabsSection = ({ rows, heading }) => {
       });
     });
 
-    /* India first in both, then as the feeds ordered them — roughly by start
-       time, which is the only ordering they agree on. */
+    /* India first in live; chronological kickoff time first in upcoming (India ties first). */
     const byIndia = (a, b) => Number(isIndiaFixture(b.item)) - Number(isIndiaFixture(a.item));
+    const bySoon = (a, b) => {
+      const sa = Number.isFinite(a.item?.startMs) ? a.item.startMs : Number.MAX_SAFE_INTEGER;
+      const sb = Number.isFinite(b.item?.startMs) ? b.item.startMs : Number.MAX_SAFE_INTEGER;
+      if (sa !== sb) return sa - sb;
+      return byIndia(a, b);
+    };
     return {
       live: [...liveBy.values()].sort(byIndia),
-      soon: [...soonBy.entries()].filter(([key]) => !liveBy.has(key)).map(([, entry]) => entry).sort(byIndia),
+      soon: [...soonBy.entries()].filter(([key]) => !liveBy.has(key)).map(([, entry]) => entry).sort(bySoon),
       loading: pending,
     };
   }, [feeds, tabRows]);
@@ -432,26 +466,30 @@ const LiveTabsSection = ({ rows, heading }) => {
       )}
 
       {!loading && soon.length > 0 && (
-        <Group title="Coming up" icon={Clock3} tone="text-gray-300" count={soon.length}>
+        <Group title="Scheduled & Coming up" icon={Clock3} tone="text-gray-300" count={soon.length}>
           <div className={LANDSCAPE_GRID}>
-            {shownSoon.map((e, i) => (
-              <Card key={`u-${e.item.id || i}`} item={e.item} live={false}
-                href={e.sources?.[0]?.src || null}
-                fallbackPoster={e.poster}
-                badge={e.sources?.length > 1 ? `${e.label} · ${e.sources.length} sources` : e.label}
-                onPlay={e.sources?.length ? (item) => setPlaying({
-                  title: item.name,
-                  sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
-                    label,
-                    src,
-                    ...(kind ? { kind } : {}),
-                    ...(drm ? { drm } : {}),
-                    ...(proxy ? { proxy } : {}),
-                  })),
-                  poster: e.poster,
-                }) : undefined}
-                allowExternal={e.key !== "willow" && e.key !== "prime" && e.key !== "cricket" && e.key !== "sportlink"} />
-            ))}
+            {shownSoon.map((e, i) => {
+              const streamCount = e.sources?.length || 0;
+              return (
+                <Card key={`u-${e.item.id || i}`} item={e.item} live={false}
+                  href={streamCount > 0 ? e.sources[0].src : null}
+                  fallbackPoster={e.poster}
+                  noStreams={e.key === "sportlink" && streamCount === 0}
+                  badge={streamCount > 1 ? `${streamCount} streams` : streamCount === 1 ? (e.sources[0].label || e.label) : e.label}
+                  onPlay={streamCount > 0 ? (item) => setPlaying({
+                    title: item.name,
+                    sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
+                      label,
+                      src,
+                      ...(kind ? { kind } : {}),
+                      ...(drm ? { drm } : {}),
+                      ...(proxy ? { proxy } : {}),
+                    })),
+                    poster: e.poster,
+                  }) : undefined}
+                  allowExternal={e.key !== "willow" && e.key !== "prime" && e.key !== "cricket" && e.key !== "sportlink"} />
+              );
+            })}
           </div>
 
           {/* The feeds together run to dozens of fixtures, most of them days

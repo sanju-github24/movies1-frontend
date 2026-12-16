@@ -73,7 +73,18 @@ function parseClearKey(rawKey) {
 function formatStartLabel(ms) {
   if (!Number.isFinite(ms)) return "";
   try {
-    return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const time = new Date(ms).toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }).toUpperCase();
+    const date = new Date(ms).toLocaleDateString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "numeric",
+      month: "short",
+    });
+    return `${time} · ${date} · IST`;
   } catch {
     return "";
   }
@@ -146,13 +157,14 @@ export function normalizeSportlinkEvents(rawJson, nowMs = Date.now()) {
       name,
       event: String(info.type || item.title || "").trim(),
       category: String(info.category || info.name || item.cat || "Cricket").trim(),
-      poster: !twoTeams && info.logo ? String(info.logo).trim() : "",
-      teamA,
-      teamB,
-      teamAFlag: info.teamAFlag || info.homeFlag || "",
-      teamBFlag: info.teamBFlag || info.awayFlag || "",
+      poster: "",
+      teamA: teamA || name,
+      teamB: twoTeams ? teamB : "",
+      teamAFlag: info.teamAFlag || info.homeFlag || info.logo || "",
+      teamBFlag: twoTeams ? (info.teamBFlag || info.awayFlag || "") : "",
       start: formatStartLabel(st),
       startMs: st,
+      endMs: en,
       url: sources[0]?.src || "",
       sources,
     };
