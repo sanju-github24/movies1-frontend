@@ -1,6 +1,7 @@
 import { supabase } from "./supabaseClient";
 import { oneperMatch } from "./langs";
 import { fetchSportlinkCricket, SPORTLINK_CRICKET_URL } from "./sportlink";
+import { fetchHotstarSportsPosters, applyHotstarPoster } from "./hotstarSports";
 
 /* The player's tabs, as the site sees them.
  *
@@ -53,14 +54,26 @@ export function tabItemUrl(base, key, id, solo = false) {
  * Tabs with feeds (SonyLiv, FanCode, Willow, Prime, Live TV, Hotstar) read
  * live channels and fixtures from the worker. */
 export async function fetchTabFeed(key) {
+  const hsPromise = key !== "live" && key !== "bb"
+    ? fetchHotstarSportsPosters().catch(() => [])
+    : Promise.resolve([]);
+  const enrich = (feed, hs) => {
+    if (!hs || !hs.length) return feed;
+    return {
+      live: (feed.live || []).map((m) => applyHotstarPoster(m, hs)),
+      upcoming: (feed.upcoming || []).map((m) => applyHotstarPoster(m, hs)),
+    };
+  };
+
   if (key === "sportlink") {
-    return fetchSportlinkCricket();
+    const [feed, hs] = await Promise.all([fetchSportlinkCricket(), hsPromise]);
+    return enrich(feed, hs);
   }
   const def = TAB_DEFS[key];
   if (!def || !def.feed) return { live: [], upcoming: [] };
 
   const url = `${def.feed}${def.feed.includes("?") ? "&" : "?"}_=${Date.now()}`;
-  const res = await fetch(url);
+  const [res, hs] = await Promise.all([fetch(url), hsPromise]);
   if (!res.ok) throw new Error(`${def.label} feed: ${res.status}`);
 
   const body = await res.json();
@@ -103,8 +116,8 @@ export async function fetchTabFeed(key) {
   }
 
   // Default feeds (fancode, sonyliv, willow, prime, cricket)
-  if (Array.isArray(body)) return { live: body, upcoming: [] };
-  return { live: body.live || [], upcoming: body.upcoming || [] };
+  if (Array.isArray(body)) return enrich({ live: body, upcoming: [] }, hs);
+  return enrich({ live: body.live || [], upcoming: body.upcoming || [] }, hs);
 }
 
 /* The picture for a card.
@@ -114,6 +127,8 @@ export async function fetchTabFeed(key) {
  * generic picture for the competition than an empty frame. */
 export function posterFor(item, fallback) {
   const candidates = [
+    item?.cardPoster,
+    item?.coverPoster,
     item?.poster,
     item?.thumbnail,
     item?.thumb,

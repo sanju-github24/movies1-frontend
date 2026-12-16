@@ -23,6 +23,7 @@ import { STUDIOS } from "../utils/studios";
 import { CATEGORY_STUDIOS, hsImg } from "../utils/categories";
 import { readContinueList } from "../utils/continueWatching";
 import { fetchHeroFixtures, splitTeams, heroPlayUrl, BIGG_BOSS_KANNADA, withBiggBossArt } from "../utils/liveTabs";
+import { fetchHotstarSportsPosters, matchHotstarPoster } from "../utils/hotstarSports";
 import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
 import LiveViewer from "./LiveViewer";
@@ -153,8 +154,9 @@ function useLiveSports() {
           venue: "", matchOrder: "",
           /* Both, because the hero reaches for a cover first and a poster
              second — a fixture that set only one showed a blank backdrop. */
-          poster: m.poster || m.logo || null,
-          cover_poster: m.poster || m.logo || null,
+          poster: m.mobilePoster || m.poster || m.cardPoster || m.logo || null,
+          cover_poster: m.coverPoster || m.cardPoster || m.poster || m.logo || null,
+          title_logo: m.titleLogo || undefined,
           // Which commentaries it has, the one it opens in first.
           languages: m.langs || [],
           // Not a scorecard link: this one plays.
@@ -229,10 +231,9 @@ function useLiveSports() {
       }
     } catch {}
 
-    /* Pictures for the matches the score feeds bring, which come with none
-       and showed only the two sides' names. FanCode and SonyLiv publish a
-       poster for each fixture they carry: the same two teams there lend
-       theirs. */
+    /* Enrich live hero fixtures/scorecards with Hotstar cover + mobile posters first,
+       then borrow FanCode/SonyLiv posters for anything remaining. */
+    const hsItems = await fetchHotstarSportsPosters().catch(() => []);
     const words = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const posterFor = (m) => {
       const a = words(m.homeName || m.homeCode), b = words(m.awayName || m.awayCode);
@@ -241,6 +242,13 @@ function useLiveSports() {
       return hit ? (hit.poster || hit.logo || null) : null;
     };
     for (const m of out) {
+      const hs = matchHotstarPoster(m, hsItems);
+      if (hs) {
+        m.poster = hs.mobilePoster || hs.cardPoster || hs.coverPoster || m.poster;
+        m.cover_poster = hs.coverPoster || hs.cardPoster || m.cover_poster;
+        if (hs.titleLogo && !m.title_logo) m.title_logo = hs.titleLogo;
+        continue;
+      }
       if (m.poster || m.cover_poster) continue;
       const p = posterFor(m);
       if (p) { m.poster = p; m.cover_poster = p; }
@@ -931,9 +939,10 @@ function HeroSpotlight({ movies = [], onOpen }) {
           m.year,
         ].filter(Boolean).join(" "),
         language: [],
-        // The fixture's poster from FanCode or SonyLiv, when there is one.
+        // The fixture's poster from Hotstar, FanCode or SonyLiv, when there is one.
         poster: m.poster || null,
         cover_poster: m.cover_poster || m.poster || null,
+        ...(m.title_logo ? { title_logo: m.title_logo } : {}),
       });
     }
 

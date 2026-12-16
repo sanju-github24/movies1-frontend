@@ -100,10 +100,11 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
   // Willow fixtures remain in the app even when no stream is available.
   const external = allowExternal && !href && item.link ? item.link : null;
   const poster = posterFor(item, fallbackPoster);
+  const mobilePoster = String(item?.mobilePoster || "").trim() || null;
   const when = startLabel(item);
   const countdown = !live ? formatCountdown(item?.startMs) : "";
   const [imgFailed, setImgFailed] = useState(false);
-  useEffect(() => { setImgFailed(false); }, [poster]);
+  useEffect(() => { setImgFailed(false); }, [poster, mobilePoster]);
 
   /* Upcoming rows have no URL because they are not signed yet. Rendering them
      as playable would promise something that can only fail, so they are plain.
@@ -125,14 +126,17 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
     >
       <div className="relative aspect-video bg-[#0b0e17] overflow-hidden">
         {poster && !imgFailed ? (
-          <img
-            src={poster}
-            alt={item.name}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
-            onError={() => setImgFailed(true)}
-          />
+          <picture>
+            {mobilePoster && <source media="(max-width: 639px)" srcSet={mobilePoster} />}
+            <img
+              src={poster}
+              alt={item.name}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+              onError={() => setImgFailed(true)}
+            />
+          </picture>
         ) : (
           <MatchPosterFallback item={item} />
         )}
@@ -320,7 +324,17 @@ const LiveTabsSection = ({ rows, heading }) => {
         const k = fixtureKey(m);
         const candPoster = posterFor(m, r.thumbnail);
         const at = liveBy.get(k) || { item: m, poster: candPoster, sources: [] };
-        if (!at.poster && candPoster) at.poster = candPoster;
+        if (m.cardPoster || m.coverPoster) {
+          at.poster = m.cardPoster || m.coverPoster;
+          at.item = {
+            ...at.item,
+            ...(m.coverPoster ? { coverPoster: m.coverPoster } : {}),
+            ...(m.mobilePoster ? { mobilePoster: m.mobilePoster } : {}),
+            ...(m.cardPoster ? { cardPoster: m.cardPoster } : {}),
+          };
+        } else if (!at.poster && candPoster) {
+          at.poster = candPoster;
+        }
         if (m.poster && !at.item?.poster) at.item = { ...at.item, poster: m.poster };
         if (m.teamAFlag && !at.item?.teamAFlag) at.item = { ...at.item, teamAFlag: m.teamAFlag, teamA: at.item?.teamA || m.teamA };
         if (m.teamBFlag && !at.item?.teamBFlag) at.item = { ...at.item, teamBFlag: m.teamBFlag, teamB: at.item?.teamB || m.teamB };
@@ -371,7 +385,17 @@ const LiveTabsSection = ({ rows, heading }) => {
           });
         } else {
           const candPoster = posterFor(m, r.thumbnail);
-          if (!existing.poster && candPoster) existing.poster = candPoster;
+          if (m.cardPoster || m.coverPoster) {
+            existing.poster = m.cardPoster || m.coverPoster;
+            existing.item = {
+              ...existing.item,
+              ...(m.coverPoster ? { coverPoster: m.coverPoster } : {}),
+              ...(m.mobilePoster ? { mobilePoster: m.mobilePoster } : {}),
+              ...(m.cardPoster ? { cardPoster: m.cardPoster } : {}),
+            };
+          } else if (!existing.poster && candPoster) {
+            existing.poster = candPoster;
+          }
           if (m.teamAFlag && !existing.item?.teamAFlag) {
             existing.item = { ...existing.item, teamAFlag: m.teamAFlag, teamA: existing.item?.teamA || m.teamA };
           }

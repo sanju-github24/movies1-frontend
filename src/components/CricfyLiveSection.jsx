@@ -26,9 +26,28 @@ function Crest({ u, name, cls }) {
   );
 }
 
-// A poster built from the two team logos: crest — VS — crest, over a soft
-// gradient. Falls back to the single event logo for non-team events.
+// A poster built from matched Hotstar live artwork first, then two team crests,
+// falling back to the single event logo for non-team events.
 export function TeamsPoster({ ev, size = "card" }) {
+  const hsCover = https(ev.coverPoster || ev.cardPoster || "");
+  const hsMob = https(ev.mobilePoster || "");
+  if (hsCover || hsMob) {
+    return (
+      <div className="absolute inset-0">
+        <picture>
+          {hsMob && <source media="(max-width: 639px)" srcSet={hsMob} />}
+          <img
+            src={hsCover || hsMob}
+            alt=""
+            {...IMG}
+            className="w-full h-full object-cover opacity-90 transition-transform duration-500 group-hover:scale-105"
+            onError={(e) => { e.currentTarget.style.display = "none"; }}
+          />
+        </picture>
+        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/40" />
+      </div>
+    );
+  }
   const twoTeams = ev.logoA && ev.logoB && ev.teamA && ev.teamB && ev.teamA !== ev.teamB;
   const crest = size === "hero" ? "w-20 h-20 sm:w-28 sm:h-28" : "w-12 h-12 sm:w-14 sm:h-14";
   const vs = size === "hero" ? "text-2xl sm:text-3xl" : "text-sm";

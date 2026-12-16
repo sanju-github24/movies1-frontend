@@ -5,6 +5,7 @@ import { isIndiaMensMatch } from "../utils/indiaMatch";
 import { encodeMatchHash } from "../utils/matchHash";
 import { teamCrest, flagImg } from "../utils/teamCrest";
 import { fetchTabFeed, fetchHeroFixtures, splitTeams, heroPlayUrl } from "../utils/liveTabs";
+import { fetchHotstarSportsPosters, matchHotstarPoster } from "../utils/hotstarSports";
 import LiveViewer from "../components/LiveViewer";
 import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
@@ -317,9 +318,14 @@ function CricketSlide({slide, onPlay}){
   //  2. highlight thumbnail for finished matches,
   //  3. static fallback by teams.
   const fallbackBg=resolveThumbnail(slide);
-  const bgImg=slide.fancodeThumb
+  const bgImg=slide.coverPoster
+    ? slide.coverPoster
+    : slide.fancodeThumb
     ? slide.fancodeThumb
     : (isFinished&&bestClip?.thumbnail)?bestClip.thumbnail:fallbackBg;
+  const mobBg=slide.mobilePoster || bgImg;
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  useEffect(() => { setHeroImgFailed(false); }, [slide.id, bgImg, mobBg]);
   const isIndiaAfg=fallbackBg.includes("india-vs-afg");
   const base=isIndiaAfg?"#0a0008":"#0a0015";
   const btm=isIndiaAfg?"#06000a":"#030007";
@@ -360,9 +366,17 @@ function CricketSlide({slide, onPlay}){
       )}
 
       <div className="absolute inset-0">
-        <img src={bgImg} alt="" className="w-full h-full object-cover animate-fade-in"
-          style={{objectPosition:"center 22%"}}
-          onError={(e)=>{ if(e.currentTarget.src!==fallbackBg){ e.currentTarget.onerror=null; e.currentTarget.src=fallbackBg; } }}/>
+        {heroImgFailed ? (
+          <img src={fallbackBg} alt="" className="w-full h-full object-cover animate-fade-in"
+            style={{objectPosition:"center 22%"}}/>
+        ) : (
+          <picture>
+            {mobBg && mobBg !== bgImg && <source media="(max-width: 639px)" srcSet={mobBg}/>}
+            <img src={bgImg} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover animate-fade-in"
+              style={{objectPosition:"center 22%"}}
+              onError={()=>{ if(bgImg!==fallbackBg) setHeroImgFailed(true); }}/>
+          </picture>
+        )}
         {/* The picture has to survive this.
             Five layers were darkening it — these three, a vignette, and the
             textured background painted over the top — and deepening two of
@@ -873,8 +887,10 @@ export default function HeroSection(){
           // Plays in place — see playSrc below; no link to follow off the page.
           link:null, playSrc: heroPlayUrl(m), playTitle: m.name,
           home, away,
-          heroImage: m.poster || m.logo || null,
-          fancodeThumb: m.poster || m.logo || null,   // what the slide reads for its backdrop
+          heroImage: m.coverPoster || m.poster || m.logo || null,
+          coverPoster: m.coverPoster || "",
+          mobilePoster: m.mobilePoster || "",
+          fancodeThumb: m.cardPoster || m.coverPoster || m.poster || m.logo || null,   // what the slide reads for its backdrop
           tournament: m.event || m.source,
           matchFmt: m.category || "",
           venue:"",
@@ -896,7 +912,18 @@ export default function HeroSection(){
        then what is coming up. Without football to interleave, this is simply
        the cricket in priority order — the old version needed four branches to
        decide whose turn it was. */
-    const final=[...playC, ...liveC, ...finC, ...upC, ...playUpC].filter(Boolean).slice(0,4);
+    const hsItems = await fetchHotstarSportsPosters().catch(() => []);
+    const final=[...playC, ...liveC, ...finC, ...upC, ...playUpC].filter(Boolean).slice(0,4).map((s) => {
+      const hit = matchHotstarPoster(s, hsItems);
+      if (!hit) return s;
+      return {
+        ...s,
+        coverPoster: hit.coverPoster || s.coverPoster || "",
+        mobilePoster: hit.mobilePoster || s.mobilePoster || "",
+        heroImage: hit.coverPoster || s.heroImage,
+        fancodeThumb: s.fancodeThumb || hit.cardPoster || hit.coverPoster || null,
+      };
+    });
     if(final.length>0){setCache(ck,final);setSlides(final);}
     setLoading(false);
   },[]);
