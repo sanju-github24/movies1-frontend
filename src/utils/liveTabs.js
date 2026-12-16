@@ -1,5 +1,6 @@
 import { supabase } from "./supabaseClient";
 import { oneperMatch } from "./langs";
+import { fetchSportlinkCricket, SPORTLINK_CRICKET_URL } from "./sportlink";
 
 /* The player's tabs, as the site sees them.
  *
@@ -18,9 +19,10 @@ const WORKER = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
 export const TAB_DEFS = {
   sony:   { key: "sony",   label: "SonyLiv",       feed: `${WORKER}?feed=sonyliv` },
   fc:     { key: "fc",     label: "FanCode",       feed: `${WORKER}?feed=fancode` },
-  willow: { key: "willow", label: "Willow Cricket", feed: `${WORKER}?feed=willow` },
-  prime:   { key: "prime",   label: "Prime Video",    feed: `${WORKER}?feed=prime` },
-  cricket: { key: "cricket", label: "Cricket Live",   feed: `${WORKER}?feed=cricket` },
+  willow:    { key: "willow",    label: "Willow Cricket", feed: `${WORKER}?feed=willow` },
+  prime:     { key: "prime",     label: "Prime Video",    feed: `${WORKER}?feed=prime` },
+  cricket:   { key: "cricket",   label: "Cricket Live",   feed: `${WORKER}?feed=cricket` },
+  sportlink: { key: "sportlink", label: "SportLink",      feed: SPORTLINK_CRICKET_URL },
   live:    { key: "live",    label: "Live TV",        feed: WORKER },
   bb:     { key: "bb",     label: "Hotstar",       feed: `${WORKER}?feed=hotstar` },
 };
@@ -51,6 +53,9 @@ export function tabItemUrl(base, key, id, solo = false) {
  * Tabs with feeds (SonyLiv, FanCode, Willow, Prime, Live TV, Hotstar) read
  * live channels and fixtures from the worker. */
 export async function fetchTabFeed(key) {
+  if (key === "sportlink") {
+    return fetchSportlinkCricket();
+  }
   const def = TAB_DEFS[key];
   if (!def || !def.feed) return { live: [], upcoming: [] };
 
@@ -277,12 +282,18 @@ export async function withBiggBossArt() {
  * fixture at all falls back to itself, which simply means it matches nothing
  * but itself. */
 export function fixtureKey(item) {
-  const raw = String(item?.name || "")
+  let raw = String(item?.name || "")
     .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\([^)]*\)/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
+  // Strip leading match prefix like "1st t20i: " when followed by a "teamA vs teamB" pair
+  const colonIdx = raw.indexOf(":");
+  if (colonIdx > 0 && /\svs\.?\s/.test(raw.slice(colonIdx + 1))) {
+    raw = raw.slice(colonIdx + 1).trim();
+  }
   const sides = raw.split(/\s+vs\.?\s+/);
-  if (sides.length !== 2) return raw;
-  return sides.map((x) => x.replace(/[^a-z0-9 ]/g, "").trim()).sort().join(" v ");
+  if (sides.length !== 2) return raw.replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+  return sides.map((x) => x.replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim()).sort().join(" v ");
 }

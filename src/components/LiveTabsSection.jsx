@@ -17,12 +17,14 @@ import { LANDSCAPE_GRID } from "../utils/posterGrid";
 
 const MatchPosterFallback = ({ item }) => {
   const sides = splitTeams(item?.name);
-  const homeName = sides?.home || item?.name || "Live Match";
-  const awayName = sides?.away || "";
+  const homeName = sides?.home || item?.teamA || item?.name || "Live Match";
+  const awayName = sides?.away || (item?.teamB && item.teamB !== item?.teamA ? item.teamB : "");
   const homeCode = codeForTeam(homeName);
   const awayCode = awayName ? codeForTeam(awayName) : "";
-  const homeCrest = homeCode ? teamCrest(homeCode) : null;
-  const awayCrest = awayCode ? teamCrest(awayCode) : null;
+  const homeCrest = (homeCode ? teamCrest(homeCode) : null) || item?.teamAFlag || null;
+  const awayCrest = (awayCode ? teamCrest(awayCode) : null) || item?.teamBFlag || null;
+  const [homeBroken, setHomeBroken] = useState(false);
+  const [awayBroken, setAwayBroken] = useState(false);
   const initials = (name, code) =>
     code || String(name || "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "TV";
 
@@ -32,8 +34,8 @@ const MatchPosterFallback = ({ item }) => {
         <div className="flex items-center justify-center gap-3 sm:gap-4 mt-3">
           <div className="flex flex-col items-center gap-1 min-w-0">
             <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/[0.08] ring-1 ring-white/15 overflow-hidden flex items-center justify-center">
-              {homeCrest ? (
-                <img src={homeCrest} alt={homeName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              {homeCrest && !homeBroken ? (
+                <img src={homeCrest} alt={homeName} className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={() => setHomeBroken(true)} />
               ) : (
                 <span className="text-xs font-black tracking-wider text-white/90">{initials(homeName, homeCode)}</span>
               )}
@@ -49,8 +51,8 @@ const MatchPosterFallback = ({ item }) => {
 
           <div className="flex flex-col items-center gap-1 min-w-0">
             <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/[0.08] ring-1 ring-white/15 overflow-hidden flex items-center justify-center">
-              {awayCrest ? (
-                <img src={awayCrest} alt={awayName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              {awayCrest && !awayBroken ? (
+                <img src={awayCrest} alt={awayName} className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={() => setAwayBroken(true)} />
               ) : (
                 <span className="text-xs font-black tracking-wider text-white/90">{initials(awayName, awayCode)}</span>
               )}
@@ -63,8 +65,8 @@ const MatchPosterFallback = ({ item }) => {
       ) : (
         <div className="flex flex-col items-center gap-1.5 mt-3">
           <div className="w-12 h-12 rounded-full bg-white/[0.08] ring-1 ring-white/15 overflow-hidden flex items-center justify-center">
-            {homeCrest ? (
-              <img src={homeCrest} alt={homeName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+            {homeCrest && !homeBroken ? (
+              <img src={homeCrest} alt={homeName} className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={() => setHomeBroken(true)} />
             ) : (
               <Radio className="w-5 h-5 text-red-400" aria-hidden="true" />
             )}
@@ -211,15 +213,24 @@ const LiveTabsSection = ({ rows, heading }) => {
   }, [given]);
 
   /* Rows come from the caller when it has them, and are fetched here when it
-     does not. Always include the built-in Cricket Live feed unless the caller
-     passed explicit rows or an admin bundle already configures it. */
+     does not. Always include the built-in Willow, Cricket Live, and SportLink
+     cricket feeds unless an admin bundle already configures them, so Willow and
+     SportLink fixtures always share the same layout and merge matching sources. */
   const source = useMemo(() => {
     const base = given ? rows : fetched;
     if (given || base === null) return base;
-    const hasCricket = base.some((r) => parseTabUrl(r?.bundle_url)?.key === "cricket");
-    return hasCricket
-      ? base
-      : [...base, { id: "builtin-cricket", bundle_url: "https://m3u8-player-orcin.vercel.app/?tab=cricket", title: "Cricket Live" }];
+    const extra = [...base];
+    const hasKey = (key) => extra.some((r) => parseTabUrl(r?.bundle_url)?.key === key);
+    if (!hasKey("willow")) {
+      extra.push({ id: "builtin-willow", bundle_url: "https://m3u8-player-orcin.vercel.app/?tab=willow", title: "Willow Cricket" });
+    }
+    if (!hasKey("cricket")) {
+      extra.push({ id: "builtin-cricket", bundle_url: "https://m3u8-player-orcin.vercel.app/?tab=cricket", title: "Cricket Live" });
+    }
+    if (!hasKey("sportlink")) {
+      extra.push({ id: "builtin-sportlink", bundle_url: "https://m3u8-player-orcin.vercel.app/?tab=sportlink", title: "SportLink" });
+    }
+    return extra;
   }, [given, rows, fetched]);
 
   const tabRows = useMemo(
@@ -273,7 +284,7 @@ const LiveTabsSection = ({ rows, heading }) => {
          language where the match has it; the player offers the others. */
       // The Willow/Prime/Cricket worker returns live fixtures only when a stream is available.
       // A match page URL is not a media stream.
-      const playableLive = (p.key === "willow" || p.key === "prime" || p.key === "cricket")
+      const playableLive = (p.key === "willow" || p.key === "prime" || p.key === "cricket" || p.key === "sportlink")
         ? (f.live || []).filter((m) => typeof m.url === "string" && /^https?:\/\//i.test(m.url.trim()))
         : (f.live || []);
       oneperMatch(playableLive).forEach((m) => {
@@ -281,8 +292,25 @@ const LiveTabsSection = ({ rows, heading }) => {
         const candPoster = posterFor(m, r.thumbnail);
         const at = liveBy.get(k) || { item: m, poster: candPoster, sources: [] };
         if (!at.poster && candPoster) at.poster = candPoster;
-        if (!at.item?.poster && m.poster) at.item = { ...at.item, poster: m.poster };
-        if (p.key === "cricket" && Array.isArray(m.servers) && m.servers.length > 0) {
+        if (m.poster && !at.item?.poster) at.item = { ...at.item, poster: m.poster };
+        if (m.teamAFlag && !at.item?.teamAFlag) at.item = { ...at.item, teamAFlag: m.teamAFlag, teamA: at.item?.teamA || m.teamA };
+        if (m.teamBFlag && !at.item?.teamBFlag) at.item = { ...at.item, teamBFlag: m.teamBFlag, teamB: at.item?.teamB || m.teamB };
+
+        if (p.key === "sportlink" && Array.isArray(m.sources) && m.sources.length > 0) {
+          m.sources.forEach((srv, si) => {
+            if (!srv?.src) return;
+            const sk = `sportlink-${m.id}-${si}`;
+            if (!at.sources.some((x) => x.src === srv.src || x.key === sk)) {
+              at.sources.push({
+                key: sk,
+                label: srv.label || `SportLink ${si + 1}`,
+                src: srv.src,
+                kind: srv.kind,
+                ...(srv.drm ? { drm: srv.drm } : {}),
+              });
+            }
+          });
+        } else if (p.key === "cricket" && Array.isArray(m.servers) && m.servers.length > 0) {
           m.servers.forEach((srv, si) => {
             const sk = `${p.key}-${si}`;
             if (!at.sources.some((x) => x.key === sk)) {
@@ -302,8 +330,32 @@ const LiveTabsSection = ({ rows, heading }) => {
       oneperMatch(f.upcoming || []).forEach((m) => {
         const k = fixtureKey(m);
         if (liveBy.has(k)) return;           // already on: not "coming up"
-        if (!soonBy.has(k)) {
-          soonBy.set(k, { item: m, poster: posterFor(m, r.thumbnail), label: p.def.label, key: p.key });
+        const existing = soonBy.get(k);
+        if (!existing) {
+          const initialSources = (p.key === "sportlink" && Array.isArray(m.sources)) ? [...m.sources] : [];
+          soonBy.set(k, {
+            item: m,
+            poster: posterFor(m, r.thumbnail),
+            label: p.def.label,
+            key: p.key,
+            sources: initialSources,
+          });
+        } else {
+          const candPoster = posterFor(m, r.thumbnail);
+          if (!existing.poster && candPoster) existing.poster = candPoster;
+          if (m.teamAFlag && !existing.item?.teamAFlag) {
+            existing.item = { ...existing.item, teamAFlag: m.teamAFlag, teamA: existing.item?.teamA || m.teamA };
+          }
+          if (m.teamBFlag && !existing.item?.teamBFlag) {
+            existing.item = { ...existing.item, teamBFlag: m.teamBFlag, teamB: existing.item?.teamB || m.teamB };
+          }
+          if (p.key === "sportlink" && Array.isArray(m.sources) && m.sources.length > 0) {
+            m.sources.forEach((srv) => {
+              if (srv?.src && !existing.sources.some((x) => x.src === srv.src)) {
+                existing.sources.push(srv);
+              }
+            });
+          }
         }
       });
     });
@@ -364,7 +416,13 @@ const LiveTabsSection = ({ rows, heading }) => {
                     : e.sources[0].label}
                 onPlay={(item) => setPlaying({
                   title: item.name,
-                  sources: e.sources.map(({ label, src }) => ({ label, src })),
+                  sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
+                    label,
+                    src,
+                    ...(kind ? { kind } : {}),
+                    ...(drm ? { drm } : {}),
+                    ...(proxy ? { proxy } : {}),
+                  })),
                   poster: e.poster,
                 })}
               />
@@ -378,8 +436,21 @@ const LiveTabsSection = ({ rows, heading }) => {
           <div className={LANDSCAPE_GRID}>
             {shownSoon.map((e, i) => (
               <Card key={`u-${e.item.id || i}`} item={e.item} live={false}
-                href={null} fallbackPoster={e.poster} badge={e.label}
-                allowExternal={e.key !== "willow" && e.key !== "prime" && e.key !== "cricket"} />
+                href={e.sources?.[0]?.src || null}
+                fallbackPoster={e.poster}
+                badge={e.sources?.length > 1 ? `${e.label} · ${e.sources.length} sources` : e.label}
+                onPlay={e.sources?.length ? (item) => setPlaying({
+                  title: item.name,
+                  sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
+                    label,
+                    src,
+                    ...(kind ? { kind } : {}),
+                    ...(drm ? { drm } : {}),
+                    ...(proxy ? { proxy } : {}),
+                  })),
+                  poster: e.poster,
+                }) : undefined}
+                allowExternal={e.key !== "willow" && e.key !== "prime" && e.key !== "cricket" && e.key !== "sportlink"} />
             ))}
           </div>
 

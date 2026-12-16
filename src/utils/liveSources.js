@@ -16,6 +16,7 @@
 
 import { langCode, baseId, langName } from "./langs";
 import { fetchTgTvStream } from "./tgTv";
+import { fetchSportlinkCricket } from "./sportlink";
 
 const WORKER = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
 const ALLROUNDER_SPORTS_URL =
@@ -470,6 +471,20 @@ export async function resolveSource({ tabKey, id, srv, name, noproxy = false, it
         return languages.length > 1 ? { ...src, lang: langCode(fx.id), languages } : src;
       }
       return fixtureSource(tabKey, fx, srv);
+    }
+    case "sportlink": {
+      const { live } = await fetchSportlinkCricket();
+      const fx = item?.url ? item : live.find((m) => String(m.id) === String(id));
+      if (!fx) throw new Error("That match is not live any more");
+      const chosen = (srv != null && fx.sources?.[Number(srv)]) || fx.sources?.[0];
+      if (!chosen?.src) throw new Error("No stream available for this match");
+      return {
+        kind: chosen.kind === "dash" ? "dash" : "hls",
+        url: chosen.src,
+        ...(chosen.drm ? { drm: chosen.drm } : {}),
+        title: fx.name,
+        poster: fx.poster || fx.teamAFlag || "",
+      };
     }
     case "bb":
       return hotstarSource(id || item?.id);
