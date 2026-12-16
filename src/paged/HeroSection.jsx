@@ -373,7 +373,7 @@ function CricketSlide({slide, onPlay}){
           <picture>
             {mobBg && mobBg !== bgImg && <source media="(max-width: 639px)" srcSet={mobBg}/>}
             <img src={bgImg} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover animate-fade-in"
-              style={{objectPosition:"center 22%"}}
+              style={{objectPosition: slide.coverPoster || slide.mobilePoster ? "center top" : "center 22%"}}
               onError={()=>{ if(bgImg!==fallbackBg) setHeroImgFailed(true); }}/>
           </picture>
         )}

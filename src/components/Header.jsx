@@ -741,8 +741,9 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
           return (
             <article key={movie.id || movie.slug}
               aria-hidden={d !== 0 || undefined} inert={d !== 0 ? "" : undefined}
-              className="absolute top-0 left-0 w-full rounded-2xl overflow-hidden bg-gray-900 ring-1 ring-white/10
-                         shadow-[0_18px_40px_rgba(0,0,0,0.55)] will-change-transform"
+              className={`absolute top-0 left-0 w-full rounded-2xl overflow-hidden ring-1 ring-white/10
+                         shadow-[0_18px_40px_rgba(0,0,0,0.55)] will-change-transform
+                         ${isCricketSlide ? "bg-[#050814]" : "bg-gray-900"}`}
               style={place(d)}>
               <button type="button" onClick={() => onOpen(movie)}
                 aria-label={`${movie.title} — open details`}
@@ -756,17 +757,28 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
                       <CricketCover match={movie.match} compact />
                     </span>
                   ) : src && isCricketSlide ? (
-                    /* A match poster is landscape (FanCode's are 4:3): in a
-                       portrait card it would lose both sides. Shown whole across
-                       the card's width, on a blurred wash of itself. */
-                    <>
-                      <img src={src} alt="" aria-hidden="true" loading="lazy" decoding="async"
-                        className="absolute inset-0 w-full h-full object-cover blur-2xl scale-125 opacity-60 saturate-150" />
+                    src.includes("hotstar.com") ? (
+                      /* Hotstar mobile (-b) artwork: flush at the top edge and faded cleanly into black like JioHotstar. */
                       <img src={src} alt="" aria-hidden="true"
                         fetchPriority={i === 0 ? "high" : "auto"}
                         loading={i === 0 ? "eager" : "lazy"} decoding="async"
-                        className="absolute inset-x-0 top-12 w-full h-auto object-contain shadow-2xl shadow-black/60" />
-                    </>
+                        referrerPolicy="no-referrer"
+                        className="absolute inset-x-0 top-0 w-full h-[74%] object-cover object-top"
+                        style={{
+                          WebkitMaskImage: "linear-gradient(to bottom, #000 60%, transparent 100%)",
+                          maskImage: "linear-gradient(to bottom, #000 60%, transparent 100%)",
+                        }} />
+                    ) : (
+                      /* FanCode/other landscape match poster: shown whole across the card on a blurred wash. */
+                      <>
+                        <img src={src} alt="" aria-hidden="true" loading="lazy" decoding="async"
+                          className="absolute inset-0 w-full h-full object-cover blur-2xl scale-125 opacity-60 saturate-150" />
+                        <img src={src} alt="" aria-hidden="true"
+                          fetchPriority={i === 0 ? "high" : "auto"}
+                          loading={i === 0 ? "eager" : "lazy"} decoding="async"
+                          className="absolute inset-x-0 top-12 w-full h-auto object-contain shadow-2xl shadow-black/60" />
+                      </>
+                    )
                   ) : src ? (
                     <img src={src} alt="" aria-hidden="true"
                       fetchPriority={i === 0 ? "high" : "auto"}
@@ -781,7 +793,7 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
                   )}
                   {/* Deep enough to carry a title logo and a metadata line, and
                       kept clear of the artwork's top two thirds. */}
-                  <span className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black via-black/70 to-transparent" />
+                  <span className={`absolute inset-x-0 bottom-0 ${isCricketSlide ? "h-[58%] bg-gradient-to-t from-black via-black/80 to-transparent" : "h-1/2 bg-gradient-to-t from-black via-black/70 to-transparent"}`} />
 
                   <span className="absolute inset-x-0 bottom-0 px-5 pb-5 pr-24 flex flex-col items-start gap-2">
                     {logo
@@ -1346,7 +1358,7 @@ function HeroSpotlight({ movies = [], onOpen }) {
                   <img src={desktopSrc} alt="" aria-hidden="true"
                     fetchPriority={n === 0 ? "high" : "auto"} decoding="async"
                     loading={n === 0 ? "eager" : "lazy"}
-                    className={`absolute inset-0 w-full h-full object-cover object-center
+                    className={`absolute inset-0 w-full h-full object-cover ${isCricketSlide && deskWide ? "object-top" : "object-center"}
                                 ${deskWide ? "" : "blur-3xl scale-125 opacity-70 saturate-150"}`} />
                 )}
                 {useCover ? null : deskWide ? scrims : (

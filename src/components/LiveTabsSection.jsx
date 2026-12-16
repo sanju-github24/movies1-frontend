@@ -100,11 +100,10 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
   // Willow fixtures remain in the app even when no stream is available.
   const external = allowExternal && !href && item.link ? item.link : null;
   const poster = posterFor(item, fallbackPoster);
-  const mobilePoster = String(item?.mobilePoster || "").trim() || null;
   const when = startLabel(item);
   const countdown = !live ? formatCountdown(item?.startMs) : "";
   const [imgFailed, setImgFailed] = useState(false);
-  useEffect(() => { setImgFailed(false); }, [poster, mobilePoster]);
+  useEffect(() => { setImgFailed(false); }, [poster]);
 
   /* Upcoming rows have no URL because they are not signed yet. Rendering them
      as playable would promise something that can only fail, so they are plain.
@@ -126,17 +125,14 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
     >
       <div className="relative aspect-video bg-[#0b0e17] overflow-hidden">
         {poster && !imgFailed ? (
-          <picture>
-            {mobilePoster && <source media="(max-width: 639px)" srcSet={mobilePoster} />}
-            <img
-              src={poster}
-              alt={item.name}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-              onError={() => setImgFailed(true)}
-            />
-          </picture>
+          <img
+            src={poster}
+            alt={item.name}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-top"
+            onError={() => setImgFailed(true)}
+          />
         ) : (
           <MatchPosterFallback item={item} />
         )}
