@@ -2,6 +2,7 @@ import React, { useEffect, useState, useContext, useMemo, useCallback } from "re
 import { supabase } from "../utils/supabaseClient";
 import AdminLayout from "../components/AdminLayout";
 import StoriesVisibilityToggle from "../components/StoriesVisibilityToggle";
+import HotstarPostersPanel from "../components/HotstarPostersPanel";
 import { Bar, Pie } from "react-chartjs-2";
 import { Link } from "react-router-dom";
 import { AppContext } from "../context/AppContext";
@@ -439,6 +440,7 @@ const AdminDashboard = () => {
               </div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <HotstarPostersPanel compact />
               <StoriesVisibilityToggle compact />
               <Link to="/" className="db-back-btn">
                 <ArrowLeft style={{ width: 14, height: 14 }} /> Back to Site

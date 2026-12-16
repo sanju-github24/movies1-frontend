@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { Radio, Trash2, Plus, Loader2, Tv } from "lucide-react";
 import AdminLayout from "../components/AdminLayout";
+import HotstarPostersPanel from "../components/HotstarPostersPanel";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
 import { loadLiveNow, useLiveNow } from "../utils/liveConfig";
@@ -120,6 +121,8 @@ export default function AdminLiveNow() {
     <AdminLayout>
       <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-8 text-white">
         <h1 className="text-2xl font-black flex items-center gap-2"><Radio className="w-6 h-6 text-red-500" /> Live now</h1>
+
+        <HotstarPostersPanel />
 
         {/* Running */}
         <section className="space-y-3">
