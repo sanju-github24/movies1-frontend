@@ -2700,18 +2700,18 @@ const WatchHtmlPage = () => {
                 ? new Date(latestEp.air_date).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
               const primaryLabel = isLive ? live.cta : resume ? resume.label : "Watch Now";
               return (
-                <div className="flex flex-col gap-3 pt-2 items-center lg:items-start">
-                  <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 sm:gap-4">
+                <div className="w-full flex flex-col gap-[10px] sm:gap-3 pt-2 items-stretch sm:items-center lg:items-start">
+                  <div className="w-full sm:w-auto flex flex-wrap sm:flex-nowrap touch-land:flex-nowrap items-center sm:justify-center lg:justify-start gap-[10px] sm:gap-4 touch-land:gap-2.5">
                     <button
                       onClick={() => playFrom(resume ? resume.ep : (isTVShow && episodes.length > 0 ? episodes[0] : null))}
-                      className={`group relative overflow-hidden flex items-center rounded-full py-1 pl-1 pr-5 sm:py-1.5 sm:pl-1.5 sm:pr-7 gap-3 sm:gap-4 transition active:scale-[0.98] touch-manipulation
+                      className={`group relative overflow-hidden flex-1 min-w-0 sm:flex-none touch-land:flex-1 h-14 sm:h-auto touch-land:h-11 flex items-center rounded-full pl-1.5 pr-4 py-1 sm:py-1.5 sm:pl-1.5 sm:pr-7 touch-land:pl-1.5 touch-land:pr-4 gap-3 sm:gap-4 touch-land:gap-2.5 transition active:scale-[0.98] touch-manipulation
                         ${isLive ? "bg-red-600 text-white hover:bg-red-500" : "bg-white text-black hover:bg-gray-200"}`}>
-                      <span className={`flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full ${isLive ? "bg-black/30" : "bg-black"}`}>
+                      <span className={`flex h-11 w-11 sm:h-12 sm:w-12 touch-land:h-8 touch-land:w-8 shrink-0 items-center justify-center rounded-full ${isLive ? "bg-black/30" : "bg-black"}`}>
                         <Play size={16} fill="currentColor" className="ml-0.5 text-white" />
                       </span>
-                      <span className="text-left leading-tight">
-                        <span className="block text-[13px] sm:text-sm font-black tracking-tight">{primaryLabel}</span>
-                        <span className={`block text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.18em] ${isLive ? "text-white/70" : "text-gray-600"}`}>
+                      <span className="text-left leading-tight min-w-0">
+                        <span className="block text-[13px] sm:text-sm font-black tracking-tight whitespace-nowrap truncate">{primaryLabel}</span>
+                        <span className={`block text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.18em] whitespace-nowrap truncate ${isLive ? "text-white/70" : "text-gray-600"}`}>
                           {resume && rec?.duration ? `${Math.max(1, Math.round(timeLeft(rec) / 60))} min left` : isTVShow ? "Series" : "Movie"}
                         </span>
                       </span>
@@ -2733,13 +2733,13 @@ const WatchHtmlPage = () => {
                           setListed(added);
                           toast.success(added ? "Added to your watchlist" : "Removed from your watchlist");
                         }}
-                        className={`flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-full border backdrop-blur-xl transition active:scale-95
+                        className={`shrink-0 flex h-14 w-14 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-11 items-center justify-center rounded-full border backdrop-blur-xl transition active:scale-95 touch-manipulation
                           ${listed ? "border-white bg-white text-black" : "border-white/20 bg-white/10 text-white hover:bg-white/20"}`}>
                         {listed ? <Check size={20} /> : <Plus size={20} />}
                       </button>
                     ) : hasDownloads && (
-                      <button onClick={() => { setDownloadEp(null); setShowDownloads(true); }} title="Download links"
-                        className="flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95">
+                      <button onClick={() => { setDownloadEp(null); setShowDownloads(true); }} title="Download links" aria-label="Download links"
+                        className="shrink-0 flex h-14 w-14 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-11 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation">
                         <Download size={19} />
                       </button>
                     )}
@@ -2748,9 +2748,9 @@ const WatchHtmlPage = () => {
                       type="button"
                       onClick={() => setShowWatchTogether(true)}
                       title="Watch together with friends"
-                      className="flex h-12 sm:h-14 items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 sm:px-5 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation"
+                      className="basis-full w-full h-12 sm:basis-auto sm:w-auto sm:h-14 touch-land:basis-auto touch-land:w-auto touch-land:h-11 flex items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 sm:px-5 touch-land:px-4 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation"
                     >
-                      <Users size={18} />
+                      <Users size={18} className="shrink-0" />
                       <span className="text-xs sm:text-[13px] font-bold tracking-tight whitespace-nowrap">Watch together</span>
                     </button>
                   </div>
@@ -2758,7 +2758,7 @@ const WatchHtmlPage = () => {
                   {/* A series half-watched gets a second way in: the newest episode. */}
                   {showLatest && (
                     <button type="button" onClick={() => playFrom(latestEp)}
-                      className="flex items-center gap-2.5 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-5 py-2.5 text-white text-[13px] sm:text-sm font-bold transition active:scale-[0.98]">
+                      className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2.5 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-5 py-2.5 text-white text-[13px] sm:text-sm font-bold transition active:scale-[0.98] touch-manipulation">
                       <Play size={14} fill="currentColor" />
                       Watch Latest Episode
                       {latestDate && <span className="font-medium text-white/60">{latestDate}</span>}
