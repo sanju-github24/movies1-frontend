@@ -2914,7 +2914,7 @@ const WatchHtmlPage = () => {
               </div>
 
               {/* Description: max 2 lines on phones, 3 on desktop */}
-              <p className="mx-auto lg:mx-0 max-w-xl text-left text-[13px] sm:text-sm leading-relaxed text-gray-100/95 line-clamp-2 sm:line-clamp-3">
+              <p className="mx-auto lg:mx-0 max-w-xl text-left text-[13px] sm:text-sm leading-relaxed text-gray-100/95 line-clamp-2 sm:line-clamp-3 touch-land:line-clamp-2">
                 {movieMeta.description}
               </p>
             </div>
