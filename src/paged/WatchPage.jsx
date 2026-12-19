@@ -2796,7 +2796,7 @@ const WatchHtmlPage = () => {
               onCanPlay={() => setHeroTrailerReady(true)}
               onPlaying={() => setHeroTrailerReady(true)}
               onError={() => { setHeroTrailerFailed(true); setHeroTrailerReady(false); }}
-              className={`absolute inset-0 w-full h-full object-cover scale-[1.12] sm:scale-[1.2] origin-center transition-opacity duration-700 ${heroPlaying ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+              className={`absolute inset-0 w-full h-full object-cover scale-[1.16] sm:scale-[1.35] origin-center transition-opacity duration-700 ${heroPlaying ? "opacity-100" : "opacity-0 pointer-events-none"}`}
             />
           )}
           {/* Three directional readability gradients (right/top stay clear):
