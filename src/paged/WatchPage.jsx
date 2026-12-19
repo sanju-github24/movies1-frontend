@@ -512,13 +512,11 @@ const WatchHtmlPage = () => {
   const [heroTrailerOn, setHeroTrailerOn] = useState(true);
   const [heroTrailerReady, setHeroTrailerReady] = useState(false);
   const [heroHover, setHeroHover] = useState(false);
-  /* The top bar is see-through over the hero and solid once the page moves.
-     A phone's hero is short and its title sits right under the bar, so it
-     turns solid as soon as the page scrolls; a wider screen waits until the
-     hero is half gone. */
+  /* The top bar stays transparent over the full-bleed hero with only a soft top
+     gradient, and fades in a dark surface once the page scrolls past 40px. */
   const [headerSolid, setHeaderSolid] = useState(false);
   useEffect(() => {
-    const onScroll = () => setHeaderSolid(window.scrollY > (window.innerWidth < 640 ? 24 : window.innerHeight * 0.5));
+    const onScroll = () => setHeaderSolid(window.scrollY > 40);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -2490,23 +2488,28 @@ const WatchHtmlPage = () => {
 
       {/* ── NAVBAR ── */}
       {/* Clear of the site's rail on desktop, which carries the logo there.
-          Nothing but the back button over the trailer, so the picture runs to
-          the very top; given its own ground once the page scrolls past it. */}
+          Transparent over top:0 hero with a soft 120px top gradient at rest,
+          and fades in a dark backdrop once scrolled past 40px. */}
       <header className="fixed top-0 left-0 right-0 sm:left-[72px] z-[110] flex items-center px-4"
         style={{ paddingTop: "env(safe-area-inset-top, 0px)", height: "calc(4rem + env(safe-area-inset-top, 0px))" }}>
-        {/* Faded in, so the bar never jumps into place as the page moves. */}
-        <div className={`absolute inset-0 bg-[#070709]/90 backdrop-blur-xl border-b border-white/[0.06] shadow-[0_8px_24px_rgba(0,0,0,0.35)]
-          transition-opacity duration-300 ease-out ${headerSolid ? "opacity-100" : "opacity-0"}`} />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-0 inset-x-0 h-[120px] bg-gradient-to-b from-black/60 to-transparent transition-opacity duration-300 ease-out ${headerSolid ? "opacity-0" : "opacity-100"}`}
+        />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 bg-[#070709]/95 border-b border-white/[0.06] shadow-[0_8px_24px_rgba(0,0,0,0.35)] transition-opacity duration-300 ease-out ${headerSolid ? "opacity-100" : "opacity-0"}`}
+        />
         <div className="relative max-w-[1800px] mx-auto w-full flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button onClick={() => navigate(-1)}
               aria-label="Go back"
-              className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-black/30 backdrop-blur-md hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-white/20 transition-all group touch-manipulation">
-              <ArrowLeft size={18} className="text-gray-200 group-hover:text-white transition-colors" />
+              className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-black/35 hover:bg-black/55 active:bg-black/65 border border-white/20 transition-[transform,opacity] group touch-manipulation">
+              <ArrowLeft size={18} className="text-gray-100 group-hover:text-white" />
             </button>
             {/* Fixed size and place, so the mark does not shift as it loads. */}
             <Link to="/" aria-label="Home" className="sm:hidden flex items-center h-11 shrink-0">
-              <img src="/logo_39.png" width="112" height="28" className="h-7 w-auto object-contain" alt="AnchorMovies" />
+              <img src="/logo_39.png" width="112" height="28" className="h-7 w-auto object-contain drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" alt="AnchorMovies" />
             </Link>
           </div>
         </div>
