@@ -515,6 +515,20 @@ const WatchHtmlPage = () => {
   const [heroHover, setHeroHover] = useState(false);
   const heroRef = useRef(null);
   const heroVideoRef = useRef(null);
+  const isTvUa = typeof navigator !== "undefined" && /TV|Tizen|Web0S|WebOS|SmartTV|BRAVIA|AFT|CrKey|Roku/i.test(navigator.userAgent || "");
+  const blurFineClass = isTvUa ? "" : "pointer-fine:backdrop-blur-sm";
+  const [isPhoneServerLayout, setIsPhoneServerLayout] = useState(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return true;
+    return window.matchMedia("(max-width: 639px), (pointer: coarse) and (max-height: 500px)").matches;
+  });
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 639px), (pointer: coarse) and (max-height: 500px)");
+    const sync = () => setIsPhoneServerLayout(mq.matches);
+    sync();
+    mq.addEventListener?.("change", sync);
+    return () => mq.removeEventListener?.("change", sync);
+  }, []);
   /* The top bar stays transparent over the full-bleed hero with only a soft top
      gradient, and fades in a dark surface once the page scrolls past 40px. */
   const [headerSolid, setHeaderSolid] = useState(false);
@@ -2155,6 +2169,161 @@ const WatchHtmlPage = () => {
     + (overview ? ` ${overview}` : "")).slice(0, 300);
   const canonical = absUrl(`/watch/${movieMeta.slug || routeSlug}`);
 
+  /* Quick server select — admin only, never rendered for viewers.
+     On phones it sits as a compact card inside the hero stack; on desktop
+     and tablet it renders directly below the hero over #070709 with only a
+     subtle border (no solid card over the video). */
+  const adminServersSection = (isAdmin && availableServers.length > 0) ? (
+    <div
+      className="w-full mt-1 sm:mt-0 sm:max-w-3xl scroll-mt-24 rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:rounded-xl sm:border sm:border-white/[0.08] sm:bg-transparent sm:p-4 touch-land:max-w-none touch-land:rounded-2xl touch-land:border touch-land:border-white/10 touch-land:bg-white/[0.03] touch-land:p-3"
+      id="servers-section"
+    >
+      <div className="flex items-center justify-between sm:justify-start touch-land:justify-between gap-2 sm:gap-3 touch-land:gap-2 mb-2.5 sm:mb-2 touch-land:mb-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <p className="text-[10px] sm:text-[9px] touch-land:text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] truncate">
+            Available Servers
+          </p>
+          <span className="sm:hidden touch-land:inline-block shrink-0 rounded-md border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+            Admin
+          </span>
+        </div>
+        {isAdmin && !arranging && (
+          <button
+            onClick={() => setArranging(orderedServers.map((x) => x.id))}
+            className="ml-auto sm:ml-0 touch-land:ml-auto shrink-0 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 touch-land:min-h-11 touch-land:min-w-11 inline-flex items-center justify-center text-[11px] sm:text-[9px] touch-land:text-[11px] font-black uppercase tracking-wider text-amber-400/90 hover:text-amber-300 border border-amber-400/30 rounded-lg sm:rounded-md touch-land:rounded-lg px-3 sm:px-2 touch-land:px-3 py-2 sm:py-1 touch-land:py-2 touch-manipulation"
+          >
+            ⇅ Arrange{serverOrder.length ? " · saved" : ""}
+          </button>
+        )}
+        {orderNote && <span className="hidden sm:inline touch-land:hidden text-[10px] text-amber-300/90">{orderNote}</span>}
+      </div>
+      {orderNote && <p className="sm:hidden touch-land:block text-[11px] text-amber-300/90 mb-2 text-left">{orderNote}</p>}
+      {isAdmin && arranging ? (
+        <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.04] p-3">
+          <p className="text-[11px] text-amber-200/80 mb-2">
+            <span className="sm:hidden touch-land:inline">Drag by the handle or use the arrows to reorder — the first plays on Watch Now.</span>
+            <span className="hidden sm:inline touch-land:hidden">Drag the servers into the order to try them for this title — the first one plays on Watch Now. (On a phone, use ◀ ▶.)</span>
+          </p>
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
+            {arranging.map((id, i) => {
+              const sv = availableServers.find((x) => x.id === id);
+              if (!sv) return null;
+              return (
+                <div
+                  key={id}
+                  data-arrange-id={id}
+                  data-arrange-idx={i}
+                  draggable
+                  onDragStart={() => { dragIdRef.current = id; }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => { e.preventDefault(); if (dragIdRef.current) moveServer(dragIdRef.current, i); dragIdRef.current = null; }}
+                  className={`flex items-center justify-between sm:justify-start touch-land:justify-between gap-1 sm:pl-1 sm:pr-2 sm:py-1.5 touch-land:px-1.5 touch-land:py-1 px-1.5 py-1 rounded-xl sm:rounded-lg touch-land:rounded-xl border cursor-grab active:cursor-grabbing select-none transition-colors ${
+                    touchDragId === id ? "border-amber-400/70 bg-amber-400/15" : "border-white/15 bg-white/[0.06]"
+                  }`}
+                >
+                  <div className="flex items-center gap-1 min-w-0">
+                    <button
+                      type="button"
+                      aria-label={`Drag ${sv.name} to reorder`}
+                      onPointerDown={(e) => {
+                        if (e.pointerType === "mouse") return;
+                        e.preventDefault();
+                        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer capture optional */ }
+                        dragIdRef.current = id;
+                        setTouchDragId(id);
+                      }}
+                      onPointerMove={(e) => {
+                        if (dragIdRef.current !== id || e.pointerType === "mouse") return;
+                        const target = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-arrange-idx]");
+                        if (!target) return;
+                        const toIdx = Number(target.getAttribute("data-arrange-idx"));
+                        if (Number.isFinite(toIdx) && toIdx !== i) moveServer(id, toIdx);
+                      }}
+                      onPointerUp={() => { dragIdRef.current = null; setTouchDragId(null); }}
+                      onPointerCancel={() => { dragIdRef.current = null; setTouchDragId(null); }}
+                      className="sm:hidden touch-land:flex min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-400 active:text-amber-300 touch-none shrink-0"
+                    >
+                      <GripVertical size={18} />
+                    </button>
+                    <button
+                      onClick={() => moveServer(id, i - 1)}
+                      disabled={i === 0}
+                      aria-label={`Move ${sv.name} earlier`}
+                      className="hidden sm:inline-flex touch-land:hidden px-1 text-gray-400 hover:text-white disabled:opacity-20"
+                    >◀</button>
+                    <span className="text-xs sm:text-[10px] touch-land:text-xs font-black text-amber-300 w-5 sm:w-4 touch-land:w-5 text-center shrink-0">{i + 1}</span>
+                    <span className="text-xs sm:text-[10px] touch-land:text-xs font-black uppercase tracking-wider text-white truncate">{sv.name}</span>
+                    <button
+                      onClick={() => moveServer(id, i + 1)}
+                      disabled={i === arranging.length - 1}
+                      aria-label={`Move ${sv.name} later`}
+                      className="hidden sm:inline-flex touch-land:hidden px-1 text-gray-400 hover:text-white disabled:opacity-20"
+                    >▶</button>
+                  </div>
+                  <div className="flex items-center sm:hidden touch-land:flex shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => moveServer(id, i - 1)}
+                      disabled={i === 0}
+                      aria-label={`Move ${sv.name} up`}
+                      className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-300 hover:text-white active:bg-white/10 disabled:opacity-20 touch-manipulation"
+                    >
+                      <ChevronUp size={18} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveServer(id, i + 1)}
+                      disabled={i === arranging.length - 1}
+                      aria-label={`Move ${sv.name} down`}
+                      className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-300 hover:text-white active:bg-white/10 disabled:opacity-20 touch-manipulation"
+                    >
+                      <ChevronDown size={18} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <button
+              onClick={() => saveServerOrder(false)}
+              className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg bg-amber-400 text-black text-xs sm:text-[11px] touch-land:text-xs font-black uppercase tracking-wider touch-manipulation"
+            >
+              <span className="sm:hidden touch-land:inline">Done</span>
+              <span className="hidden sm:inline touch-land:hidden">Save order</span>
+            </button>
+            <button
+              onClick={() => { dragIdRef.current = null; setTouchDragId(null); setArranging(null); }}
+              className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg border border-white/15 text-gray-300 text-xs sm:text-[11px] touch-land:text-xs font-bold uppercase tracking-wider touch-manipulation"
+            >
+              Cancel
+            </button>
+            {serverOrder.length > 0 && (
+              <button
+                onClick={() => saveServerOrder(true)}
+                className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg border border-white/15 text-gray-400 text-xs sm:text-[11px] touch-land:text-xs font-bold uppercase tracking-wider touch-manipulation"
+              >
+                Reset to default
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2 justify-start">
+          {orderedServers.map(sv => (
+            <button key={sv.id}
+              onClick={() => { pickedServerRef.current = true; setActiveServer(sv); handlePlayAction(currentOverlayEp, sv.id); }}
+              className={`shrink-0 flex items-center gap-1.5 px-4 py-2 min-h-11 sm:px-3.5 sm:py-2.5 sm:min-h-[40px] touch-land:px-4 touch-land:py-2 touch-land:min-h-11 rounded-lg text-xs sm:text-[9px] touch-land:text-xs font-black uppercase tracking-wider border transition-[transform,opacity,background-color] active:scale-95 touch-manipulation
+              ${activeServer?.id === sv.id ? (SRV_COLOR[sv.id] || "text-blue-400 bg-blue-500/10 border-blue-500/30") : "text-gray-400 sm:text-gray-500 bg-white/[0.02] border-white/10 hover:text-gray-200 hover:border-white/20"}`}>
+              <span className={`w-1.5 h-1.5 sm:w-1 sm:h-1 touch-land:w-1.5 touch-land:h-1.5 rounded-full ${activeServer?.id === sv.id ? "bg-current" : "bg-gray-600"}`} />
+              {sv.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
+
   /* ══════════════════════════════════════════════════════════════════ */
   // overflow-x is CLIP, not hidden: `hidden` would turn this into a scroll
   // container, which changes how fixed children behave; `clip` trims the same
@@ -2612,73 +2781,68 @@ const WatchHtmlPage = () => {
                   onError={(e) => { e.currentTarget.style.display = "none"; }}
                 />
               ) : (
-                <h1 className="text-[28px] leading-[1.05] sm:text-4xl lg:text-5xl xl:text-6xl font-black uppercase tracking-tighter italic text-white drop-shadow-2xl">
+                <h1
+                  style={{ textShadow: "0 1px 4px rgba(0,0,0,0.7)" }}
+                  className="text-[28px] leading-[1.05] sm:text-4xl lg:text-5xl xl:text-6xl font-black uppercase tracking-tighter italic text-white"
+                >
                   {movieMeta.title || movieMeta.slug}
                 </h1>
               )}
             </div>
 
-            {/* The facts and the description, as one thing. While the trailer
-                runs this collapses to nothing rather than merely going
-                invisible — the column is anchored to the bottom of the frame,
-                so as it shrinks the title travels down into the space it
-                leaves, which is the movement that makes it read as the film
-                taking over. */}
-            <div className={`grid transition-all duration-700 ease-out
-              ${heroQuiet ? "grid-rows-[0fr] opacity-0 pointer-events-none" : "grid-rows-[1fr] opacity-100"}`}>
-              <div className="min-h-0 overflow-hidden space-y-4 sm:space-y-5">
-                {/* One line, not a wall of pills: the things a person checks before
-                pressing play, in the order they check them. */}
-                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-3 gap-y-2 text-sm text-gray-300">
-                  {movieMeta.imdbRating && movieMeta.imdbRating !== "0.0" && (
-                    <span className="flex items-center gap-1.5 font-bold text-white">
-                      <Star size={14} className="text-white" fill="currentColor" />{movieMeta.imdbRating}
-                    </span>
-                  )}
-                  {movieMeta.year && <><span className="text-gray-600">•</span><span>{movieMeta.year}</span></>}
-                  {movieMeta.certification && (
-                    <><span className="text-gray-600">•</span>
-                      <span className="rounded border border-white/25 px-1.5 py-0.5 text-xs">{movieMeta.certification}</span></>
-                  )}
-                  {(movieMeta.runtime || tmdbMeta?.runtime) && (
-                    <><span className="text-gray-600">•</span>
-                      <span>{(() => {
-                        const m = movieMeta.runtime || tmdbMeta.runtime;
-                        return `${Math.floor(m / 60) ? `${Math.floor(m / 60)}h ` : ""}${m % 60}m`;
-                      })()}</span></>
-                  )}
-                  {live && (
-                    <span className={`ml-1 flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[9px] font-black uppercase tracking-wider
-                  ${live.live ? "border-red-500 bg-red-600 text-white" : "border-red-500/30 bg-red-500/10 text-red-300"}`}>
-                      <span className={`h-1.5 w-1.5 rounded-full bg-current ${live.live ? "animate-pulse" : ""}`} />
-                      {live.badge}
-                    </span>
-                  )}
-                </div>
-
-                {/* Genres, and the audio languages as links — the only path a
-                crawler has from this page back into the catalogue, since the
-                site chrome and footer are hidden here. */}
-                <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-3 gap-y-2 text-sm text-gray-400">
-                  {movieMeta.genres.slice(0, 3).map((g, i) => (
-                    <React.Fragment key={i}>
-                      {i > 0 && <span className="text-gray-700">|</span>}
-                      <span>{typeof g === "object" ? g.name : g}</span>
-                    </React.Fragment>
-                  ))}
-                  {dlLangs.slice(0, 4).map((lang) => (
-                    <Link key={lang} to={`/category/${encodeURIComponent(lang)}`}
-                      className="text-xs text-blue-300/80 transition hover:text-white">{lang}</Link>
-                  ))}
-                </div>
-
-
-                {/* Description */}
-                <p className="mx-auto lg:mx-0 max-w-xl text-left text-[13px] sm:text-sm leading-relaxed text-gray-300/90 line-clamp-3 sm:line-clamp-4">
-                  {movieMeta.description}
-                </p>
-
+            {/* Facts, genres/languages, and description sit directly over the
+                video with text-shadow readability and no card behind them. */}
+            <div
+              style={{ textShadow: "0 1px 4px rgba(0,0,0,0.7)" }}
+              className={`space-y-4 sm:space-y-5 transition-[opacity,transform] duration-500 ease-out
+              ${heroQuiet ? "opacity-0 translate-y-2 pointer-events-none" : "opacity-100 translate-y-0"}`}>
+              {/* One line, not a wall of pills: the things a person checks before
+              pressing play, in the order they check them. */}
+              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-3 gap-y-2 text-sm text-gray-200">
+                {movieMeta.imdbRating && movieMeta.imdbRating !== "0.0" && (
+                  <span className="flex items-center gap-1.5 font-bold text-white">
+                    <Star size={14} className="text-white" fill="currentColor" />{movieMeta.imdbRating}
+                  </span>
+                )}
+                {movieMeta.year && <><span className="text-white/50">•</span><span>{movieMeta.year}</span></>}
+                {movieMeta.certification && (
+                  <><span className="text-white/50">•</span>
+                    <span className="rounded border border-white/25 px-1.5 py-0.5 text-xs">{movieMeta.certification}</span></>
+                )}
+                {(movieMeta.runtime || tmdbMeta?.runtime) && (
+                  <><span className="text-white/50">•</span>
+                    <span>{(() => {
+                      const m = movieMeta.runtime || tmdbMeta.runtime;
+                      return `${Math.floor(m / 60) ? `${Math.floor(m / 60)}h ` : ""}${m % 60}m`;
+                    })()}</span></>
+                )}
+                {live && (
+                  <span className={`ml-1 flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[9px] font-black uppercase tracking-wider
+                ${live.live ? "border-red-500 bg-red-600 text-white" : "border-red-500/30 bg-red-500/10 text-red-300"}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full bg-current ${live.live ? "animate-pulse" : ""}`} />
+                    {live.badge}
+                  </span>
+                )}
               </div>
+
+              {/* Genres, and the audio languages as links */}
+              <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-3 gap-y-2 text-sm text-gray-200/90">
+                {movieMeta.genres.slice(0, 3).map((g, i) => (
+                  <React.Fragment key={i}>
+                    {i > 0 && <span className="text-white/40">|</span>}
+                    <span>{typeof g === "object" ? g.name : g}</span>
+                  </React.Fragment>
+                ))}
+                {dlLangs.slice(0, 4).map((lang) => (
+                  <Link key={lang} to={`/category/${encodeURIComponent(lang)}`}
+                    className="text-xs text-blue-200 transition hover:text-white">{lang}</Link>
+                ))}
+              </div>
+
+              {/* Description: max 2 lines on phones, 3 on desktop */}
+              <p className="mx-auto lg:mx-0 max-w-xl text-left text-[13px] sm:text-sm leading-relaxed text-gray-100/95 line-clamp-2 sm:line-clamp-3">
+                {movieMeta.description}
+              </p>
             </div>
 
             {/* What to do with the film, in the order a person wants it: play
@@ -2746,7 +2910,7 @@ const WatchHtmlPage = () => {
                       type="button"
                       onClick={() => setShowWatchTogether(true)}
                       title="Watch together with friends"
-                      className={`order-2 sm:order-3 touch-land:order-2 ${!isTVShow && !hasDownloads ? "col-span-2" : ""} h-12 sm:w-auto sm:h-14 touch-land:w-auto touch-land:h-11 flex items-center justify-center gap-2 max-[375px]:gap-1.5 sm:gap-2 touch-land:gap-2 rounded-full border border-white/15 sm:border-white/20 bg-white/10 px-3 max-[375px]:px-2 sm:px-5 touch-land:px-4 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation`}
+                      className={`order-2 sm:order-3 touch-land:order-2 ${!isTVShow && !hasDownloads ? "col-span-2" : ""} h-12 sm:w-auto sm:h-14 touch-land:w-auto touch-land:h-11 flex items-center justify-center gap-2 max-[375px]:gap-1.5 sm:gap-2 touch-land:gap-2 rounded-full border border-white/20 bg-white/15 px-3 max-[375px]:px-2 sm:px-5 touch-land:px-4 text-white ${blurFineClass} transition-[transform,opacity,background-color] hover:bg-white/25 active:scale-95 touch-manipulation`}
                     >
                       <Users className="w-5 h-5 sm:w-[18px] sm:h-[18px] touch-land:w-[18px] touch-land:h-[18px] shrink-0" />
                       <span className="text-sm max-[375px]:text-[13px] sm:text-[13px] touch-land:text-xs font-semibold sm:font-bold tracking-tight whitespace-nowrap">Watch together</span>
@@ -2762,8 +2926,8 @@ const WatchHtmlPage = () => {
                           setListed(added);
                           toast.success(added ? "Added to your watchlist" : "Removed from your watchlist");
                         }}
-                        className={`order-3 sm:order-2 touch-land:order-3 shrink-0 h-12 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-auto flex items-center justify-center gap-2 max-[375px]:gap-1.5 touch-land:gap-2 rounded-full border px-3 max-[375px]:px-2 sm:px-0 touch-land:px-4 backdrop-blur-xl transition active:scale-95 touch-manipulation
-                          ${listed ? "border-white bg-white text-black" : "border-white/15 sm:border-white/20 bg-white/10 text-white hover:bg-white/20"}`}>
+                        className={`order-3 sm:order-2 touch-land:order-3 shrink-0 h-12 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-auto flex items-center justify-center gap-2 max-[375px]:gap-1.5 touch-land:gap-2 rounded-full border px-3 max-[375px]:px-2 sm:px-0 touch-land:px-4 transition-[transform,opacity,background-color] active:scale-95 touch-manipulation
+                          ${listed ? "border-white bg-white text-black" : `border-white/20 bg-white/15 text-white hover:bg-white/25 ${blurFineClass}`}`}>
                         {listed ? <Check className="w-5 h-5 shrink-0" /> : <Plus className="w-5 h-5 shrink-0" />}
                         <span className="sm:hidden touch-land:inline text-sm max-[375px]:text-[13px] touch-land:text-xs font-semibold tracking-tight whitespace-nowrap">
                           {listed ? "In Watchlist" : "Watchlist"}
@@ -2771,7 +2935,7 @@ const WatchHtmlPage = () => {
                       </button>
                     ) : hasDownloads && (
                       <button onClick={() => { setDownloadEp(null); setShowDownloads(true); }} title="Download links" aria-label="Download links"
-                        className="order-3 sm:order-2 touch-land:order-3 shrink-0 h-12 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-auto flex items-center justify-center gap-2 max-[375px]:gap-1.5 touch-land:gap-2 rounded-full border border-white/15 sm:border-white/20 bg-white/10 px-3 max-[375px]:px-2 sm:px-0 touch-land:px-4 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation">
+                        className={`order-3 sm:order-2 touch-land:order-3 shrink-0 h-12 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-auto flex items-center justify-center gap-2 max-[375px]:gap-1.5 touch-land:gap-2 rounded-full border border-white/20 bg-white/15 px-3 max-[375px]:px-2 sm:px-0 touch-land:px-4 text-white ${blurFineClass} transition-[transform,opacity,background-color] hover:bg-white/25 active:scale-95 touch-manipulation`}>
                         <Download className="w-5 h-5 sm:w-[19px] sm:h-[19px] touch-land:w-[18px] touch-land:h-[18px] shrink-0" />
                         <span className="sm:hidden touch-land:inline text-sm max-[375px]:text-[13px] touch-land:text-xs font-semibold tracking-tight whitespace-nowrap">Download</span>
                       </button>
@@ -2781,7 +2945,7 @@ const WatchHtmlPage = () => {
                   {/* A series half-watched gets a second way in: the newest episode. */}
                   {showLatest && (
                     <button type="button" onClick={() => playFrom(latestEp)}
-                      className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2.5 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-5 py-2.5 text-white text-[13px] sm:text-sm font-bold transition active:scale-[0.98] touch-manipulation">
+                      className={`w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2.5 rounded-full border border-white/20 bg-white/15 hover:bg-white/25 ${blurFineClass} px-5 py-2.5 text-white text-[13px] sm:text-sm font-bold transition-[transform,opacity,background-color] active:scale-[0.98] touch-manipulation`}>
                       <Play size={14} fill="currentColor" />
                       Watch Latest Episode
                       {latestDate && <span className="font-medium text-white/60">{latestDate}</span>}
@@ -2793,164 +2957,9 @@ const WatchHtmlPage = () => {
 
 
 
-            {/* Quick server select */}
-            {/* Servers are not offered to viewers — our player starts by itself
-                and falls back to Omega. The admin sees them here, to arrange a
-                title's order. */}
-            {isAdmin && availableServers.length > 0 && (
-              <div
-                className="w-full mt-1 sm:mt-0 sm:pt-2 scroll-mt-24 rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 touch-land:rounded-2xl touch-land:border touch-land:border-white/10 touch-land:bg-white/[0.03] touch-land:p-3"
-                id="servers-section"
-              >
-                {/* Every server lives here now that the deployment grid is gone:
-                    wrapping chips on both phones and desktop so all servers and
-                    reordering remain visible without horizontal scroll. */}
-                <div className="flex items-center justify-between sm:justify-center lg:justify-start touch-land:justify-between gap-2 sm:gap-3 touch-land:gap-2 mb-2.5 sm:mb-2 touch-land:mb-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <p className="text-[10px] sm:text-[9px] touch-land:text-[10px] font-black text-gray-400 sm:text-gray-600 touch-land:text-gray-400 uppercase tracking-[0.2em] truncate">
-                      Available Servers
-                    </p>
-                    <span className="sm:hidden touch-land:inline-block shrink-0 rounded-md border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300">
-                      Admin
-                    </span>
-                  </div>
-                  {/* Admin only: arrange this title's servers. */}
-                  {isAdmin && !arranging && (
-                    <button
-                      onClick={() => setArranging(orderedServers.map((x) => x.id))}
-                      className="ml-auto sm:ml-0 touch-land:ml-auto shrink-0 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 touch-land:min-h-11 touch-land:min-w-11 inline-flex items-center justify-center text-[11px] sm:text-[9px] touch-land:text-[11px] font-black uppercase tracking-wider text-amber-400/90 hover:text-amber-300 border border-amber-400/30 rounded-lg sm:rounded-md touch-land:rounded-lg px-3 sm:px-2 touch-land:px-3 py-2 sm:py-1 touch-land:py-2 touch-manipulation"
-                    >
-                      ⇅ Arrange{serverOrder.length ? " · saved" : ""}
-                    </button>
-                  )}
-                  {orderNote && <span className="hidden sm:inline touch-land:hidden text-[10px] text-amber-300/90">{orderNote}</span>}
-                </div>
-                {orderNote && <p className="sm:hidden touch-land:block text-[11px] text-amber-300/90 mb-2 text-left">{orderNote}</p>}
-                {isAdmin && arranging ? (
-                  <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.04] p-3">
-                    <p className="text-[11px] text-amber-200/80 mb-2">
-                      <span className="sm:hidden touch-land:inline">Drag by the handle or use the arrows to reorder — the first plays on Watch Now.</span>
-                      <span className="hidden sm:inline touch-land:hidden">Drag the servers into the order to try them for this title — the first one plays on Watch Now. (On a phone, use ◀ ▶.)</span>
-                    </p>
-                    <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
-                      {arranging.map((id, i) => {
-                        const sv = availableServers.find((x) => x.id === id);
-                        if (!sv) return null;
-                        return (
-                          <div
-                            key={id}
-                            data-arrange-id={id}
-                            data-arrange-idx={i}
-                            draggable
-                            onDragStart={() => { dragIdRef.current = id; }}
-                            onDragOver={(e) => e.preventDefault()}
-                            onDrop={(e) => { e.preventDefault(); if (dragIdRef.current) moveServer(dragIdRef.current, i); dragIdRef.current = null; }}
-                            className={`flex items-center justify-between sm:justify-start touch-land:justify-between gap-1 sm:pl-1 sm:pr-2 sm:py-1.5 touch-land:px-1.5 touch-land:py-1 px-1.5 py-1 rounded-xl sm:rounded-lg touch-land:rounded-xl border cursor-grab active:cursor-grabbing select-none transition-colors ${
-                              touchDragId === id ? "border-amber-400/70 bg-amber-400/15" : "border-white/15 bg-white/[0.06]"
-                            }`}
-                          >
-                            <div className="flex items-center gap-1 min-w-0">
-                              <button
-                                type="button"
-                                aria-label={`Drag ${sv.name} to reorder`}
-                                onPointerDown={(e) => {
-                                  if (e.pointerType === "mouse") return;
-                                  e.preventDefault();
-                                  try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer capture optional */ }
-                                  dragIdRef.current = id;
-                                  setTouchDragId(id);
-                                }}
-                                onPointerMove={(e) => {
-                                  if (dragIdRef.current !== id || e.pointerType === "mouse") return;
-                                  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-arrange-idx]");
-                                  if (!target) return;
-                                  const toIdx = Number(target.getAttribute("data-arrange-idx"));
-                                  if (Number.isFinite(toIdx) && toIdx !== i) moveServer(id, toIdx);
-                                }}
-                                onPointerUp={() => { dragIdRef.current = null; setTouchDragId(null); }}
-                                onPointerCancel={() => { dragIdRef.current = null; setTouchDragId(null); }}
-                                className="sm:hidden touch-land:flex min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-400 active:text-amber-300 touch-none shrink-0"
-                              >
-                                <GripVertical size={18} />
-                              </button>
-                              <button
-                                onClick={() => moveServer(id, i - 1)}
-                                disabled={i === 0}
-                                aria-label={`Move ${sv.name} earlier`}
-                                className="hidden sm:inline-flex touch-land:hidden px-1 text-gray-400 hover:text-white disabled:opacity-20"
-                              >◀</button>
-                              <span className="text-xs sm:text-[10px] touch-land:text-xs font-black text-amber-300 w-5 sm:w-4 touch-land:w-5 text-center shrink-0">{i + 1}</span>
-                              <span className="text-xs sm:text-[10px] touch-land:text-xs font-black uppercase tracking-wider text-white truncate">{sv.name}</span>
-                              <button
-                                onClick={() => moveServer(id, i + 1)}
-                                disabled={i === arranging.length - 1}
-                                aria-label={`Move ${sv.name} later`}
-                                className="hidden sm:inline-flex touch-land:hidden px-1 text-gray-400 hover:text-white disabled:opacity-20"
-                              >▶</button>
-                            </div>
-                            <div className="flex items-center sm:hidden touch-land:flex shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => moveServer(id, i - 1)}
-                                disabled={i === 0}
-                                aria-label={`Move ${sv.name} up`}
-                                className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-300 hover:text-white active:bg-white/10 disabled:opacity-20 touch-manipulation"
-                              >
-                                <ChevronUp size={18} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => moveServer(id, i + 1)}
-                                disabled={i === arranging.length - 1}
-                                aria-label={`Move ${sv.name} down`}
-                                className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-300 hover:text-white active:bg-white/10 disabled:opacity-20 touch-manipulation"
-                              >
-                                <ChevronDown size={18} />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <div className="flex flex-wrap gap-2 mt-3">
-                      <button
-                        onClick={() => saveServerOrder(false)}
-                        className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg bg-amber-400 text-black text-xs sm:text-[11px] touch-land:text-xs font-black uppercase tracking-wider touch-manipulation"
-                      >
-                        <span className="sm:hidden touch-land:inline">Done</span>
-                        <span className="hidden sm:inline touch-land:hidden">Save order</span>
-                      </button>
-                      <button
-                        onClick={() => { dragIdRef.current = null; setTouchDragId(null); setArranging(null); }}
-                        className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg border border-white/15 text-gray-300 text-xs sm:text-[11px] touch-land:text-xs font-bold uppercase tracking-wider touch-manipulation"
-                      >
-                        Cancel
-                      </button>
-                      {serverOrder.length > 0 && (
-                        <button
-                          onClick={() => saveServerOrder(true)}
-                          className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg border border-white/15 text-gray-400 text-xs sm:text-[11px] touch-land:text-xs font-bold uppercase tracking-wider touch-manipulation"
-                        >
-                          Reset to default
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2 justify-start">
-                    {orderedServers.map(sv => (
-                      <button key={sv.id}
-                        onClick={() => { pickedServerRef.current = true; setActiveServer(sv); handlePlayAction(currentOverlayEp, sv.id); }}
-                        className={`shrink-0 flex items-center gap-1.5 px-4 py-2 min-h-11 sm:px-3.5 sm:py-2.5 sm:min-h-[40px] touch-land:px-4 touch-land:py-2 touch-land:min-h-11 rounded-lg text-xs sm:text-[9px] touch-land:text-xs font-black uppercase tracking-wider border transition-all active:scale-95 touch-manipulation
-                        ${activeServer?.id === sv.id ? (SRV_COLOR[sv.id] || "text-blue-400 bg-blue-500/10 border-blue-500/30") : "text-gray-600 bg-white/[0.02] border-white/5 hover:text-gray-400 hover:border-white/10"}`}>
-                        <span className={`w-1.5 h-1.5 sm:w-1 sm:h-1 touch-land:w-1.5 touch-land:h-1.5 rounded-full ${activeServer?.id === sv.id ? "bg-current" : "bg-gray-700"}`} />
-                        {sv.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            {/* Phone/touch-land keep the admin servers card inside the hero stack;
+                desktop & tablet render it directly below the hero over #070709. */}
+            {isPhoneServerLayout && adminServersSection}
           </div>
         </div>
       </div>
@@ -2959,6 +2968,12 @@ const WatchHtmlPage = () => {
           hero's z-0, and an opaque floor so the artwork does not show through
           as the catalogue travels up across it. */}
       <div className="relative z-10 bg-[#070709]">
+
+        {!isPhoneServerLayout && adminServersSection && (
+          <div className="max-w-[1800px] mx-auto px-4 sm:px-8 lg:px-12 pt-6 pb-2">
+            {adminServersSection}
+          </div>
+        )}
 
         {/* Centered high-impression ad banner */}
         <MbidadmBanner />
