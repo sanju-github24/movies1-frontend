@@ -525,7 +525,6 @@ const WatchHtmlPage = () => {
   }, []);
   // A telecast on air plays its channel in the Live TV player: { title, src, poster }.
   const [liveChannel, setLiveChannel] = useState(null);
-  const heroHideTimer = useRef(null);
   /* The same chrome-free trailer every other surface plays — a bare MP4, so it
      sits behind the text with no player furniture of its own. It arrives a
      moment after the art does, and fades in rather than cutting. */
@@ -533,17 +532,10 @@ const WatchHtmlPage = () => {
 
   /* Once the trailer is really running, the words step out of its way: the
      line of facts and the description fade down, the title stays, and the
-     buttons stay — nobody should have to go looking for the play button to
-     get their text back. Hovering brings them straight back; on a phone,
-     where there is no hover, a tap does and they leave again on their own. */
+     buttons stay. On desktop, hovering the title logo brings them back; on
+     touch devices there is no hover transition when tapping Watch Now. */
   const heroPlaying = !!heroTrailer && heroTrailerOn && heroTrailerReady;
   const heroQuiet = heroPlaying && !heroHover;
-  const peekHero = () => {
-    setHeroHover(true);
-    clearTimeout(heroHideTimer.current);
-    heroHideTimer.current = setTimeout(() => setHeroHover(false), 3500);
-  };
-  useEffect(() => () => clearTimeout(heroHideTimer.current), []);
   const [tmdbMeta, setTmdbMeta] = useState(null);
   /* Suggestions for the paused/desktop overlay: our library first (shared
      genres, same language), topped up with TMDB. Same source the mobile
@@ -2521,9 +2513,6 @@ const WatchHtmlPage = () => {
 
       {/* ── HERO ── */}
       <div
-        onMouseEnter={() => setHeroHover(true)}
-        onMouseLeave={() => setHeroHover(false)}
-        onTouchStart={peekHero}
         className={`relative w-full overflow-hidden min-h-[78vh] sm:min-h-[80vh] lg:min-h-[86vh] flex flex-col justify-end ${heroPlaying ? "max-sm:min-h-0" : ""}`}>
         {movieMeta.background && (
           <div className="absolute inset-0 z-0">
@@ -2578,21 +2567,33 @@ const WatchHtmlPage = () => {
         <div className={`relative z-10 w-full max-w-[1800px] mx-auto px-5 sm:px-8 lg:px-12 pt-28 sm:pt-32 pb-10 sm:pb-14 ${heroPlaying ? "max-sm:!pt-[calc(56.25vw-1.5rem)]" : ""}`}>
 
           {/* Meta */}
-          <div className="w-full max-w-3xl space-y-4 sm:space-y-5 text-center lg:text-left mx-auto lg:mx-0">
+          <div
+            onMouseLeave={() => setHeroHover(false)}
+            className="w-full max-w-3xl space-y-4 sm:space-y-5 text-center lg:text-left mx-auto lg:mx-0"
+          >
 
-            {/* Title */}
-            {movieMeta.title_logo ? (
-              <img
-                src={movieMeta.title_logo}
-                alt={movieMeta.title || movieMeta.slug}
-                className="mx-auto lg:mx-0 mt-6 sm:mt-10 max-h-16 sm:max-h-24 lg:max-h-32 w-auto max-w-[260px] sm:max-w-[380px] lg:max-w-[460px] object-contain drop-shadow-2xl"
-                onError={(e) => { e.currentTarget.style.display = "none"; }}
-              />
-            ) : (
-              <h1 className="mt-6 sm:mt-10 text-[28px] leading-[1.05] sm:text-4xl lg:text-5xl xl:text-6xl font-black uppercase tracking-tighter italic text-white drop-shadow-2xl">
-                {movieMeta.title || movieMeta.slug}
-              </h1>
-            )}
+            {/* Title — desktop mouse hover on the logo/title reveals facts & description */}
+            <div
+              onMouseEnter={() => {
+                if (typeof window !== "undefined" && window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) {
+                  setHeroHover(true);
+                }
+              }}
+              className="inline-block max-w-full mt-6 sm:mt-10"
+            >
+              {movieMeta.title_logo ? (
+                <img
+                  src={movieMeta.title_logo}
+                  alt={movieMeta.title || movieMeta.slug}
+                  className="mx-auto lg:mx-0 max-h-16 sm:max-h-24 lg:max-h-32 w-auto max-w-[260px] sm:max-w-[380px] lg:max-w-[460px] object-contain drop-shadow-2xl"
+                  onError={(e) => { e.currentTarget.style.display = "none"; }}
+                />
+              ) : (
+                <h1 className="text-[28px] leading-[1.05] sm:text-4xl lg:text-5xl xl:text-6xl font-black uppercase tracking-tighter italic text-white drop-shadow-2xl">
+                  {movieMeta.title || movieMeta.slug}
+                </h1>
+              )}
+            </div>
 
             {/* The facts and the description, as one thing. While the trailer
                 runs this collapses to nothing rather than merely going
