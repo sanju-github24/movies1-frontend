@@ -511,7 +511,10 @@ const WatchHtmlPage = () => {
   const [heroMuted, setHeroMuted] = useState(true);
   const [heroTrailerOn, setHeroTrailerOn] = useState(true);
   const [heroTrailerReady, setHeroTrailerReady] = useState(false);
+  const [heroTrailerFailed, setHeroTrailerFailed] = useState(false);
   const [heroHover, setHeroHover] = useState(false);
+  const heroRef = useRef(null);
+  const heroVideoRef = useRef(null);
   /* The top bar stays transparent over the full-bleed hero with only a soft top
      gradient, and fades in a dark surface once the page scrolls past 40px. */
   const [headerSolid, setHeaderSolid] = useState(false);
@@ -2517,62 +2520,74 @@ const WatchHtmlPage = () => {
 
       {/* ── HERO ── */}
       <div
-        className={`relative w-full overflow-hidden min-h-[62svh] sm:min-h-[80vh] lg:min-h-[86vh] touch-land:min-h-[78svh] flex flex-col justify-end ${heroPlaying ? "max-sm:min-h-0" : ""}`}>
-        {movieMeta.background && (
-          <div className="absolute inset-0 z-0">
-            <img src={movieMeta.background} alt=""
-              className={`w-full h-full object-cover scale-110 transition-all duration-[2s] ${imgLoaded ? "opacity-100 scale-100" : "opacity-0 scale-110"}
-                ${heroPlaying ? "max-sm:!opacity-0" : ""}`}
-              onLoad={() => setImgLoaded(true)} />
-            {/* The trailer, once it has something to show. Muted and looping,
-                because a page that starts talking at you is a page people
-                leave; the controls to change that are bottom-right.
-                Trailers come with black bars burnt into the picture (a 2:1
-                film in a 16:9 file), so it is drawn a little larger than its
-                box to cut them off. On a phone it is its own 16:9 strip across
-                the top, the poster giving way to it — stretched over the tall
-                hero it was cropped to a blur of faces; on a wider screen it
-                fills the hero, a fifth larger. */}
-            {heroTrailer && heroTrailerOn && (
-              <video
-                src={heroTrailer}
-                autoPlay muted={heroMuted} loop playsInline preload="none"
-                onCanPlay={() => setHeroTrailerReady(true)}
-                className={`absolute inset-x-0 top-0 w-full aspect-video object-cover scale-[1.12] origin-center
-                  [mask-image:linear-gradient(to_bottom,black_50%,transparent_88%)] sm:[mask-image:none]
-                  sm:inset-0 sm:h-full sm:aspect-auto sm:scale-[1.2] transition-opacity duration-1000 ${heroTrailerReady ? "opacity-100" : "opacity-0"}`}
-              />
-            )}
-            <div className={`absolute inset-0 bg-gradient-to-r from-[#070709] to-transparent transition-all duration-700
-              ${heroQuiet ? "via-[#070709]/35" : "via-[#070709]/80"}`} />
-            <div className={`absolute inset-0 bg-gradient-to-t from-[#070709] to-transparent transition-all duration-700
-              ${heroQuiet ? "via-[#070709]/20" : "via-[#070709]/50"}`} />
-            <div className="absolute bottom-0 left-0 right-0 h-40 bg-gradient-to-t from-[#070709] to-transparent" />
-          </div>
-        )}
+        ref={heroRef}
+        className="relative w-full overflow-hidden min-h-[62svh] sm:min-h-[80vh] lg:min-h-[86vh] touch-land:min-h-[78svh] flex flex-col justify-end bg-[#070709]"
+      >
+        <div className="absolute inset-0 z-0 overflow-hidden">
+          {movieMeta.background && (
+            <img
+              src={movieMeta.background}
+              alt=""
+              className={`w-full h-full object-cover transition-opacity duration-700 ${imgLoaded ? "opacity-100" : "opacity-90"}`}
+              onLoad={() => setImgLoaded(true)}
+            />
+          )}
+          {/* Full-bleed trailer starts at top:0 behind the transparent header
+              and crossfades over the backdrop once playable frames arrive. */}
+          {heroTrailer && heroTrailerOn && !heroTrailerFailed && (
+            <video
+              ref={heroVideoRef}
+              src={heroTrailer}
+              autoPlay
+              muted={heroMuted}
+              loop
+              playsInline
+              preload="metadata"
+              onCanPlay={() => setHeroTrailerReady(true)}
+              onPlaying={() => setHeroTrailerReady(true)}
+              onError={() => { setHeroTrailerFailed(true); setHeroTrailerReady(false); }}
+              className={`absolute inset-0 w-full h-full object-cover scale-[1.12] sm:scale-[1.2] origin-center transition-opacity duration-700 ${heroTrailerReady ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+            />
+          )}
+          {/* Three directional readability gradients (right/top stay clear):
+              1) Desktop left gradient covering ~55% width
+              2) Phone bottom-weighted gradient covering ~65% height
+              3) Bottom edge melt into #070709 over ~40% height */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none hidden sm:block touch-land:block absolute inset-y-0 left-0 w-[55%] bg-gradient-to-r from-black/80 via-black/40 to-transparent"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none sm:hidden touch-land:hidden absolute inset-x-0 bottom-0 h-[65%] bg-gradient-to-t from-[#070709] via-black/60 to-transparent"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] bg-gradient-to-t from-[#070709] via-[#070709]/65 to-transparent"
+          />
+        </div>
 
         {/* Where a streaming service puts them, and the only chrome the
             trailer gets. Smaller on a phone, and on the trailer strip there,
             clear of the server buttons. */}
-        {heroTrailer && (
+        {heroTrailer && !heroTrailerFailed && (
           <div className="max-sm:top-[calc(4rem_+_env(safe-area-inset-top,0px)_+_8px)] max-sm:right-4 touch-land:top-[calc(4rem_+_env(safe-area-inset-top,0px)_+_8px)] touch-land:right-4 touch-land:bottom-auto absolute z-20 flex items-center gap-2 sm:top-auto sm:bottom-10 sm:right-8 sm:gap-3">
             <button onClick={() => setHeroMuted((m) => !m)} aria-label={heroMuted ? "Unmute trailer" : "Mute trailer"}
               className="group flex h-11 w-11 items-center justify-center touch-manipulation">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/30 bg-black/40 text-white backdrop-blur-md transition group-hover:bg-black/70 sm:h-11 sm:w-11">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/15 text-white transition-[transform,opacity,background-color] group-hover:bg-white/25 sm:h-11 sm:w-11">
                 {heroMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
               </span>
             </button>
             <button onClick={() => setHeroTrailerOn((t) => !t)} aria-label={heroTrailerOn ? "Pause trailer" : "Play trailer"}
               className="group flex h-11 w-11 items-center justify-center touch-manipulation">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/30 bg-black/40 text-white backdrop-blur-md transition group-hover:bg-black/70 sm:h-11 sm:w-11">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/15 text-white transition-[transform,opacity,background-color] group-hover:bg-white/25 sm:h-11 sm:w-11">
                 {heroTrailerOn ? <Pause size={16} /> : <Play size={16} />}
               </span>
             </button>
           </div>
         )}
 
-        {/* On a phone the title comes up to sit just under the trailer strip. */}
-        <div className={`relative z-10 w-full max-w-[1800px] mx-auto px-4 sm:px-8 lg:px-12 pt-24 sm:pt-32 pb-8 sm:pb-14 touch-land:pt-20 touch-land:pb-6 ${heroPlaying ? "max-sm:!pt-[calc(56.25vw-1.5rem)]" : ""}`}>
+        <div className="relative z-10 w-full max-w-[1800px] mx-auto px-4 sm:px-8 lg:px-12 pt-24 sm:pt-32 pb-8 sm:pb-14 touch-land:pt-20 touch-land:pb-6">
 
           {/* Meta */}
           <div

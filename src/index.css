@@ -5,6 +5,7 @@
 
 @import "tailwindcss";
 @custom-variant touch-land (@media (pointer: coarse) and (max-height: 500px));
+@custom-variant pointer-fine (@media (hover: hover) and (pointer: fine));
 
 
 
