@@ -2702,17 +2702,17 @@ const WatchHtmlPage = () => {
               const primaryLabel = isLive ? live.cta : resume ? resume.label : "Watch Now";
               return (
                 <div className="w-full flex flex-col gap-[10px] sm:gap-3 pt-2 items-stretch sm:items-center lg:items-start">
-                  <div className="w-full sm:w-auto touch-land:w-full flex flex-wrap sm:flex-nowrap touch-land:flex-nowrap items-center sm:justify-center lg:justify-start gap-[10px] sm:gap-4 touch-land:gap-2.5">
+                  <div className="w-full grid grid-cols-2 gap-[10px] sm:flex sm:w-auto sm:flex-nowrap sm:items-center sm:justify-center lg:justify-start sm:gap-4 touch-land:flex touch-land:w-full touch-land:flex-nowrap touch-land:items-center touch-land:gap-2.5">
                     <button
                       onClick={() => playFrom(resume ? resume.ep : (isTVShow && episodes.length > 0 ? episodes[0] : null))}
-                      className={`group relative overflow-hidden flex-1 min-w-0 sm:flex-none touch-land:flex-1 h-14 sm:h-auto touch-land:h-11 flex items-center rounded-full pl-1.5 pr-4 py-1 sm:py-1.5 sm:pl-1.5 sm:pr-7 touch-land:pl-1.5 touch-land:pr-4 gap-3 sm:gap-4 touch-land:gap-2.5 transition active:scale-[0.98] touch-manipulation
+                      className={`group relative overflow-hidden order-1 col-span-2 w-full h-14 sm:w-auto sm:h-auto sm:flex-none touch-land:w-auto touch-land:flex-1 touch-land:h-11 flex items-center rounded-full pl-2 pr-4 py-1 sm:py-1.5 sm:pl-1.5 sm:pr-7 touch-land:pl-1.5 touch-land:pr-4 gap-3 sm:gap-4 touch-land:gap-2.5 transition active:scale-[0.98] touch-manipulation
                         ${isLive ? "bg-red-600 text-white hover:bg-red-500" : "bg-white text-black hover:bg-gray-200"}`}>
-                      <span className={`flex h-11 w-11 sm:h-12 sm:w-12 touch-land:h-8 touch-land:w-8 shrink-0 items-center justify-center rounded-full ${isLive ? "bg-black/30" : "bg-black"}`}>
+                      <span className={`flex h-10 w-10 sm:h-12 sm:w-12 touch-land:h-8 touch-land:w-8 shrink-0 items-center justify-center rounded-full ${isLive ? "bg-black/30" : "bg-black"}`}>
                         <Play size={16} fill="currentColor" className="ml-0.5 text-white" />
                       </span>
                       <span className="text-left leading-tight min-w-0">
-                        <span className="block text-[13px] sm:text-sm font-black tracking-tight whitespace-nowrap truncate">{primaryLabel}</span>
-                        <span className={`block text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.18em] whitespace-nowrap truncate ${isLive ? "text-white/70" : "text-gray-600"}`}>
+                        <span className="block text-base sm:text-sm touch-land:text-sm font-bold sm:font-black tracking-tight whitespace-nowrap truncate">{primaryLabel}</span>
+                        <span className={`block text-[10px] font-bold uppercase tracking-widest sm:tracking-[0.18em] whitespace-nowrap truncate ${isLive ? "text-white/70" : "text-gray-600"}`}>
                           {resume && rec?.duration ? `${Math.max(1, Math.round(timeLeft(rec) / 60))} min left` : isTVShow ? "Series" : "Movie"}
                         </span>
                       </span>
@@ -2724,8 +2724,18 @@ const WatchHtmlPage = () => {
                       )}
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => setShowWatchTogether(true)}
+                      title="Watch together with friends"
+                      className={`order-2 sm:order-3 touch-land:order-2 ${!isTVShow && !hasDownloads ? "col-span-2" : ""} h-12 sm:w-auto sm:h-14 touch-land:w-auto touch-land:h-11 flex items-center justify-center gap-2 max-[375px]:gap-1.5 sm:gap-2 touch-land:gap-2 rounded-full border border-white/15 sm:border-white/20 bg-white/10 px-3 max-[375px]:px-2 sm:px-5 touch-land:px-4 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation`}
+                    >
+                      <Users className="w-5 h-5 sm:w-[18px] sm:h-[18px] touch-land:w-[18px] touch-land:h-[18px] shrink-0" />
+                      <span className="text-sm max-[375px]:text-[13px] sm:text-[13px] touch-land:text-xs font-semibold sm:font-bold tracking-tight whitespace-nowrap">Watch together</span>
+                    </button>
+
                     {/* A series has a download beside every episode, so its spare
-                        circle adds it to the watchlist instead; a film keeps its
+                        action adds it to the watchlist instead; a film keeps its
                         downloads here. */}
                     {isTVShow ? (
                       <button type="button" title={listed ? "In your watchlist" : "Add to watchlist"} aria-pressed={listed}
@@ -2734,26 +2744,20 @@ const WatchHtmlPage = () => {
                           setListed(added);
                           toast.success(added ? "Added to your watchlist" : "Removed from your watchlist");
                         }}
-                        className={`shrink-0 flex h-14 w-14 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-11 items-center justify-center rounded-full border backdrop-blur-xl transition active:scale-95 touch-manipulation
-                          ${listed ? "border-white bg-white text-black" : "border-white/20 bg-white/10 text-white hover:bg-white/20"}`}>
-                        {listed ? <Check size={20} /> : <Plus size={20} />}
+                        className={`order-3 sm:order-2 touch-land:order-3 shrink-0 h-12 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-auto flex items-center justify-center gap-2 max-[375px]:gap-1.5 touch-land:gap-2 rounded-full border px-3 max-[375px]:px-2 sm:px-0 touch-land:px-4 backdrop-blur-xl transition active:scale-95 touch-manipulation
+                          ${listed ? "border-white bg-white text-black" : "border-white/15 sm:border-white/20 bg-white/10 text-white hover:bg-white/20"}`}>
+                        {listed ? <Check className="w-5 h-5 shrink-0" /> : <Plus className="w-5 h-5 shrink-0" />}
+                        <span className="sm:hidden touch-land:inline text-sm max-[375px]:text-[13px] touch-land:text-xs font-semibold tracking-tight whitespace-nowrap">
+                          {listed ? "In Watchlist" : "Watchlist"}
+                        </span>
                       </button>
                     ) : hasDownloads && (
                       <button onClick={() => { setDownloadEp(null); setShowDownloads(true); }} title="Download links" aria-label="Download links"
-                        className="shrink-0 flex h-14 w-14 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-11 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation">
-                        <Download size={19} />
+                        className="order-3 sm:order-2 touch-land:order-3 shrink-0 h-12 sm:h-14 sm:w-14 touch-land:h-11 touch-land:w-auto flex items-center justify-center gap-2 max-[375px]:gap-1.5 touch-land:gap-2 rounded-full border border-white/15 sm:border-white/20 bg-white/10 px-3 max-[375px]:px-2 sm:px-0 touch-land:px-4 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation">
+                        <Download className="w-5 h-5 sm:w-[19px] sm:h-[19px] touch-land:w-[18px] touch-land:h-[18px] shrink-0" />
+                        <span className="sm:hidden touch-land:inline text-sm max-[375px]:text-[13px] touch-land:text-xs font-semibold tracking-tight whitespace-nowrap">Download</span>
                       </button>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() => setShowWatchTogether(true)}
-                      title="Watch together with friends"
-                      className="basis-full w-full h-12 sm:basis-auto sm:w-auto sm:h-14 touch-land:basis-auto touch-land:w-auto touch-land:h-11 flex items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 sm:px-5 touch-land:px-4 text-white backdrop-blur-xl transition hover:bg-white/20 active:scale-95 touch-manipulation"
-                    >
-                      <Users size={18} className="shrink-0" />
-                      <span className="text-xs sm:text-[13px] font-bold tracking-tight whitespace-nowrap">Watch together</span>
-                    </button>
                   </div>
 
                   {/* A series half-watched gets a second way in: the newest episode. */}
