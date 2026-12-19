@@ -15,11 +15,40 @@ const MbidadmBanner = () => {
 
     const hasRealAd = () => {
       const placeholder = mountNode.querySelector("[data-banner-id]") || mountNode;
-      const candidates = placeholder.querySelectorAll("iframe, img, ins, a, div");
+      // Ignore wrapper <div>s (e.g. .gfpl-wrapper) whose fixed inline width/height
+      // are pre-sized even when the creative iframe receives HTTP 204 No Content.
+      const candidates = placeholder.querySelectorAll("iframe, img, ins, a");
       for (const el of candidates) {
-        if (el.tagName === "IMG" && (!el.complete || el.naturalHeight <= 0)) continue;
         const rect = el.getBoundingClientRect();
-        if (rect.height >= 16 && rect.width >= 50) return true;
+        if (rect.height < 16 || rect.width < 50) continue;
+
+        if (el.tagName === "IMG") {
+          if (!el.complete || el.naturalHeight <= 0) continue;
+          return true;
+        }
+
+        if (el.tagName === "IFRAME") {
+          const src = (el.getAttribute("src") || "").trim();
+          const hasSrcDoc = !!(el.getAttribute("srcdoc") || "").trim();
+          if (!hasSrcDoc && (!src || src === "about:blank" || src.startsWith("javascript:"))) continue;
+          try {
+            const href = el.contentWindow?.location?.href || "";
+            const doc = el.contentDocument;
+            const bodyEmpty = doc
+              ? !doc.body || (doc.body.childElementCount === 0 && !doc.body.textContent.trim())
+              : true;
+            // Same-origin empty/about:blank (including HTTP 204 aborted navigations) -> no ad.
+            if (!href || href === "about:blank" || bodyEmpty) continue;
+            return true;
+          } catch {
+            // SecurityError proves a real cross-origin document committed inside the frame.
+            return true;
+          }
+        }
+
+        if (el.querySelector("img, svg, canvas, iframe") || el.textContent.trim().length > 0) {
+          return true;
+        }
       }
       return false;
     };

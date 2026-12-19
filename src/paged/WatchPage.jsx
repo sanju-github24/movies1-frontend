@@ -714,6 +714,12 @@ const WatchHtmlPage = () => {
     document.body.classList.toggle("player-open", !!showOverlay);
     return () => document.body.classList.remove("player-open");
   }, [showOverlay]);
+  /* Same for the WatchPage hero bottom-right Mute/Pause buttons while the hero
+     is on screen; scrolling below the hero restores the slot. */
+  useEffect(() => {
+    document.body.classList.toggle("hero-in-view", !!heroInView);
+    return () => document.body.classList.remove("hero-in-view");
+  }, [heroInView]);
   const heroShouldPlay = Boolean(
     heroTrailer && allowTrailerAutoplay && !heroTrailerFailed && heroTrailerOn && heroInView && tabVisible && !showOverlay
   );
@@ -2865,11 +2871,13 @@ const WatchHtmlPage = () => {
             </div>
 
             {/* Facts, genres/languages, and description sit directly over the
-                video with text-shadow readability and no card behind them. */}
+                video with text-shadow readability and no card behind them.
+                Collapse grid track height when quiet so no empty gap remains
+                between the title logo and Watch Now. */}
             <div
               style={{ textShadow: "0 1px 4px rgba(0,0,0,0.7)" }}
-              className={`space-y-4 sm:space-y-5 transition-[opacity,transform] duration-500 ease-out
-              ${heroQuiet ? "opacity-0 translate-y-2 pointer-events-none" : "opacity-100 translate-y-0"}`}>
+              className={`grid transition-[grid-template-rows,opacity] duration-500 ease-out ${heroQuiet ? "!mt-0 grid-rows-[0fr] opacity-0 pointer-events-none" : "grid-rows-[1fr] opacity-100"}`}>
+              <div className="min-h-0 overflow-hidden space-y-4 sm:space-y-5">
               {/* One line, not a wall of pills: the things a person checks before
               pressing play, in the order they check them. */}
               <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-3 gap-y-2 text-sm text-gray-200">
@@ -2917,6 +2925,7 @@ const WatchHtmlPage = () => {
               <p className="mx-auto lg:mx-0 max-w-xl text-left text-[13px] sm:text-sm leading-relaxed text-gray-100/95 line-clamp-2 sm:line-clamp-3 touch-land:line-clamp-2">
                 {movieMeta.description}
               </p>
+              </div>
             </div>
 
             {/* What to do with the film, in the order a person wants it: play
