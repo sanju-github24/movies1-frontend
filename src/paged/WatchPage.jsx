@@ -2702,7 +2702,7 @@ const WatchHtmlPage = () => {
               const primaryLabel = isLive ? live.cta : resume ? resume.label : "Watch Now";
               return (
                 <div className="w-full flex flex-col gap-[10px] sm:gap-3 pt-2 items-stretch sm:items-center lg:items-start">
-                  <div className="w-full sm:w-auto flex flex-wrap sm:flex-nowrap touch-land:flex-nowrap items-center sm:justify-center lg:justify-start gap-[10px] sm:gap-4 touch-land:gap-2.5">
+                  <div className="w-full sm:w-auto touch-land:w-full flex flex-wrap sm:flex-nowrap touch-land:flex-nowrap items-center sm:justify-center lg:justify-start gap-[10px] sm:gap-4 touch-land:gap-2.5">
                     <button
                       onClick={() => playFrom(resume ? resume.ep : (isTVShow && episodes.length > 0 ? episodes[0] : null))}
                       className={`group relative overflow-hidden flex-1 min-w-0 sm:flex-none touch-land:flex-1 h-14 sm:h-auto touch-land:h-11 flex items-center rounded-full pl-1.5 pr-4 py-1 sm:py-1.5 sm:pl-1.5 sm:pr-7 touch-land:pl-1.5 touch-land:pr-4 gap-3 sm:gap-4 touch-land:gap-2.5 transition active:scale-[0.98] touch-manipulation
@@ -2777,18 +2777,18 @@ const WatchHtmlPage = () => {
                 title's order. */}
             {isAdmin && availableServers.length > 0 && (
               <div
-                className="w-full mt-1 sm:mt-0 sm:pt-2 scroll-mt-24 rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0"
+                className="w-full mt-1 sm:mt-0 sm:pt-2 scroll-mt-24 rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 touch-land:rounded-2xl touch-land:border touch-land:border-white/10 touch-land:bg-white/[0.03] touch-land:p-3"
                 id="servers-section"
               >
                 {/* Every server lives here now that the deployment grid is gone:
                     wrapping chips on both phones and desktop so all servers and
                     reordering remain visible without horizontal scroll. */}
-                <div className="flex items-center justify-between sm:justify-center lg:justify-start gap-2 sm:gap-3 mb-2.5 sm:mb-2">
+                <div className="flex items-center justify-between sm:justify-center lg:justify-start touch-land:justify-between gap-2 sm:gap-3 touch-land:gap-2 mb-2.5 sm:mb-2 touch-land:mb-2.5">
                   <div className="flex items-center gap-2 min-w-0">
-                    <p className="text-[10px] sm:text-[9px] font-black text-gray-400 sm:text-gray-600 uppercase tracking-[0.2em] truncate">
+                    <p className="text-[10px] sm:text-[9px] touch-land:text-[10px] font-black text-gray-400 sm:text-gray-600 touch-land:text-gray-400 uppercase tracking-[0.2em] truncate">
                       Available Servers
                     </p>
-                    <span className="sm:hidden shrink-0 rounded-md border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                    <span className="sm:hidden touch-land:inline-block shrink-0 rounded-md border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300">
                       Admin
                     </span>
                   </div>
@@ -2796,19 +2796,19 @@ const WatchHtmlPage = () => {
                   {isAdmin && !arranging && (
                     <button
                       onClick={() => setArranging(orderedServers.map((x) => x.id))}
-                      className="ml-auto sm:ml-0 shrink-0 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center text-[11px] sm:text-[9px] font-black uppercase tracking-wider text-amber-400/90 hover:text-amber-300 border border-amber-400/30 rounded-lg sm:rounded-md px-3 sm:px-2 py-2 sm:py-1 touch-manipulation"
+                      className="ml-auto sm:ml-0 touch-land:ml-auto shrink-0 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 touch-land:min-h-11 touch-land:min-w-11 inline-flex items-center justify-center text-[11px] sm:text-[9px] touch-land:text-[11px] font-black uppercase tracking-wider text-amber-400/90 hover:text-amber-300 border border-amber-400/30 rounded-lg sm:rounded-md touch-land:rounded-lg px-3 sm:px-2 touch-land:px-3 py-2 sm:py-1 touch-land:py-2 touch-manipulation"
                     >
                       ⇅ Arrange{serverOrder.length ? " · saved" : ""}
                     </button>
                   )}
-                  {orderNote && <span className="hidden sm:inline text-[10px] text-amber-300/90">{orderNote}</span>}
+                  {orderNote && <span className="hidden sm:inline touch-land:hidden text-[10px] text-amber-300/90">{orderNote}</span>}
                 </div>
-                {orderNote && <p className="sm:hidden text-[11px] text-amber-300/90 mb-2 text-left">{orderNote}</p>}
+                {orderNote && <p className="sm:hidden touch-land:block text-[11px] text-amber-300/90 mb-2 text-left">{orderNote}</p>}
                 {isAdmin && arranging ? (
                   <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.04] p-3">
                     <p className="text-[11px] text-amber-200/80 mb-2">
-                      <span className="sm:hidden">Drag by the handle or use the arrows to reorder — the first plays on Watch Now.</span>
-                      <span className="hidden sm:inline">Drag the servers into the order to try them for this title — the first one plays on Watch Now. (On a phone, use ◀ ▶.)</span>
+                      <span className="sm:hidden touch-land:inline">Drag by the handle or use the arrows to reorder — the first plays on Watch Now.</span>
+                      <span className="hidden sm:inline touch-land:hidden">Drag the servers into the order to try them for this title — the first one plays on Watch Now. (On a phone, use ◀ ▶.)</span>
                     </p>
                     <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
                       {arranging.map((id, i) => {
@@ -2823,7 +2823,7 @@ const WatchHtmlPage = () => {
                             onDragStart={() => { dragIdRef.current = id; }}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => { e.preventDefault(); if (dragIdRef.current) moveServer(dragIdRef.current, i); dragIdRef.current = null; }}
-                            className={`flex items-center justify-between sm:justify-start gap-1 sm:pl-1 sm:pr-2 sm:py-1.5 px-1.5 py-1 rounded-xl sm:rounded-lg border cursor-grab active:cursor-grabbing select-none transition-colors ${
+                            className={`flex items-center justify-between sm:justify-start touch-land:justify-between gap-1 sm:pl-1 sm:pr-2 sm:py-1.5 touch-land:px-1.5 touch-land:py-1 px-1.5 py-1 rounded-xl sm:rounded-lg touch-land:rounded-xl border cursor-grab active:cursor-grabbing select-none transition-colors ${
                               touchDragId === id ? "border-amber-400/70 bg-amber-400/15" : "border-white/15 bg-white/[0.06]"
                             }`}
                           >
@@ -2847,7 +2847,7 @@ const WatchHtmlPage = () => {
                                 }}
                                 onPointerUp={() => { dragIdRef.current = null; setTouchDragId(null); }}
                                 onPointerCancel={() => { dragIdRef.current = null; setTouchDragId(null); }}
-                                className="sm:hidden min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-400 active:text-amber-300 touch-none shrink-0"
+                                className="sm:hidden touch-land:flex min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-400 active:text-amber-300 touch-none shrink-0"
                               >
                                 <GripVertical size={18} />
                               </button>
@@ -2855,18 +2855,18 @@ const WatchHtmlPage = () => {
                                 onClick={() => moveServer(id, i - 1)}
                                 disabled={i === 0}
                                 aria-label={`Move ${sv.name} earlier`}
-                                className="hidden sm:inline-flex px-1 text-gray-400 hover:text-white disabled:opacity-20"
+                                className="hidden sm:inline-flex touch-land:hidden px-1 text-gray-400 hover:text-white disabled:opacity-20"
                               >◀</button>
-                              <span className="text-xs sm:text-[10px] font-black text-amber-300 w-5 sm:w-4 text-center shrink-0">{i + 1}</span>
-                              <span className="text-xs sm:text-[10px] font-black uppercase tracking-wider text-white truncate">{sv.name}</span>
+                              <span className="text-xs sm:text-[10px] touch-land:text-xs font-black text-amber-300 w-5 sm:w-4 touch-land:w-5 text-center shrink-0">{i + 1}</span>
+                              <span className="text-xs sm:text-[10px] touch-land:text-xs font-black uppercase tracking-wider text-white truncate">{sv.name}</span>
                               <button
                                 onClick={() => moveServer(id, i + 1)}
                                 disabled={i === arranging.length - 1}
                                 aria-label={`Move ${sv.name} later`}
-                                className="hidden sm:inline-flex px-1 text-gray-400 hover:text-white disabled:opacity-20"
+                                className="hidden sm:inline-flex touch-land:hidden px-1 text-gray-400 hover:text-white disabled:opacity-20"
                               >▶</button>
                             </div>
-                            <div className="flex items-center sm:hidden shrink-0">
+                            <div className="flex items-center sm:hidden touch-land:flex shrink-0">
                               <button
                                 type="button"
                                 onClick={() => moveServer(id, i - 1)}
@@ -2893,21 +2893,21 @@ const WatchHtmlPage = () => {
                     <div className="flex flex-wrap gap-2 mt-3">
                       <button
                         onClick={() => saveServerOrder(false)}
-                        className="min-h-11 sm:min-h-0 px-4 sm:px-3 py-2 sm:py-1.5 rounded-lg bg-amber-400 text-black text-xs sm:text-[11px] font-black uppercase tracking-wider touch-manipulation"
+                        className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg bg-amber-400 text-black text-xs sm:text-[11px] touch-land:text-xs font-black uppercase tracking-wider touch-manipulation"
                       >
-                        <span className="sm:hidden">Done</span>
-                        <span className="hidden sm:inline">Save order</span>
+                        <span className="sm:hidden touch-land:inline">Done</span>
+                        <span className="hidden sm:inline touch-land:hidden">Save order</span>
                       </button>
                       <button
                         onClick={() => { dragIdRef.current = null; setTouchDragId(null); setArranging(null); }}
-                        className="min-h-11 sm:min-h-0 px-4 sm:px-3 py-2 sm:py-1.5 rounded-lg border border-white/15 text-gray-300 text-xs sm:text-[11px] font-bold uppercase tracking-wider touch-manipulation"
+                        className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg border border-white/15 text-gray-300 text-xs sm:text-[11px] touch-land:text-xs font-bold uppercase tracking-wider touch-manipulation"
                       >
                         Cancel
                       </button>
                       {serverOrder.length > 0 && (
                         <button
                           onClick={() => saveServerOrder(true)}
-                          className="min-h-11 sm:min-h-0 px-4 sm:px-3 py-2 sm:py-1.5 rounded-lg border border-white/15 text-gray-400 text-xs sm:text-[11px] font-bold uppercase tracking-wider touch-manipulation"
+                          className="min-h-11 sm:min-h-0 touch-land:min-h-11 px-4 sm:px-3 touch-land:px-4 py-2 sm:py-1.5 touch-land:py-2 rounded-lg border border-white/15 text-gray-400 text-xs sm:text-[11px] touch-land:text-xs font-bold uppercase tracking-wider touch-manipulation"
                         >
                           Reset to default
                         </button>
@@ -2919,9 +2919,9 @@ const WatchHtmlPage = () => {
                     {orderedServers.map(sv => (
                       <button key={sv.id}
                         onClick={() => { pickedServerRef.current = true; setActiveServer(sv); handlePlayAction(currentOverlayEp, sv.id); }}
-                        className={`shrink-0 flex items-center gap-1.5 px-4 py-2 min-h-11 sm:px-3.5 sm:py-2.5 sm:min-h-[40px] rounded-lg text-xs sm:text-[9px] font-black uppercase tracking-wider border transition-all active:scale-95 touch-manipulation
+                        className={`shrink-0 flex items-center gap-1.5 px-4 py-2 min-h-11 sm:px-3.5 sm:py-2.5 sm:min-h-[40px] touch-land:px-4 touch-land:py-2 touch-land:min-h-11 rounded-lg text-xs sm:text-[9px] touch-land:text-xs font-black uppercase tracking-wider border transition-all active:scale-95 touch-manipulation
                         ${activeServer?.id === sv.id ? (SRV_COLOR[sv.id] || "text-blue-400 bg-blue-500/10 border-blue-500/30") : "text-gray-600 bg-white/[0.02] border-white/5 hover:text-gray-400 hover:border-white/10"}`}>
-                        <span className={`w-1.5 h-1.5 sm:w-1 sm:h-1 rounded-full ${activeServer?.id === sv.id ? "bg-current" : "bg-gray-700"}`} />
+                        <span className={`w-1.5 h-1.5 sm:w-1 sm:h-1 touch-land:w-1.5 touch-land:h-1.5 rounded-full ${activeServer?.id === sv.id ? "bg-current" : "bg-gray-700"}`} />
                         {sv.name}
                       </button>
                     ))}
