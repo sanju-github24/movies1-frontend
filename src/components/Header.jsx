@@ -22,7 +22,7 @@ import { enrichMovies, buildShelves, mxRowName } from "../utils/homeShelves";
 import { STUDIOS } from "../utils/studios";
 import { CATEGORY_STUDIOS, hsImg } from "../utils/categories";
 import { readContinueList } from "../utils/continueWatching";
-import { fetchHeroFixtures, splitTeams, heroPlayUrl, fixtureKey, BIGG_BOSS_KANNADA, withBiggBossArt } from "../utils/liveTabs";
+import { fetchHeroFixtures, splitTeams, heroPlayUrl, fixtureKey } from "../utils/liveTabs";
 import { fetchHotstarSportsPosters, matchHotstarPoster } from "../utils/hotstarSports";
 import { fetchAllrounderPosters, matchAllrounderPoster } from "../utils/allrounderPosters";
 import { codeForTeam } from "../utils/teamCrest";
@@ -1009,16 +1009,6 @@ function HeroSpotlight({ movies = [], onOpen }) {
     return null;
   }, [clock]);
 
-  /* The 24/7 channel's artwork, read from the show's own row rather than
-     taken off Hotstar — the hero would otherwise carry a different cover than
-     the one that title shows everywhere else on the site. */
-  const [bbCard, setBbCard] = useState(BIGG_BOSS_KANNADA);
-  useEffect(() => {
-    let alive = true;
-    withBiggBossArt().then((c) => { if (alive) setBbCard(c); });
-    return () => { alive = false; };
-  }, []);
-
   /* The telecast's own artwork, so the hero cannot show something different
      from the rest of the site for the same title. */
   useEffect(() => {
@@ -1055,15 +1045,6 @@ function HeroSpotlight({ movies = [], onOpen }) {
       });
     }
 
-    /* Always on, so it needs no feed to say whether it is running. It sits
-       after a live match, which is time-bound and therefore the more urgent
-       thing to headline, and ahead of the uploads. */
-    live.push({
-      ...bbCard,
-      liveKind: LIVE_SHOW,
-      id: `live-stream-${bbCard.id}`,
-    });
-
     for (const m of liveMatches.slice(0, 2)) {
       live.push({
         liveKind: LIVE_CRICKET,
@@ -1084,7 +1065,7 @@ function HeroSpotlight({ movies = [], onOpen }) {
     }
 
     return [...live, ...movies].slice(0, HERO_COUNT + live.length);
-  }, [liveMatches, onAirShow, showRow, movies, bbCard]);
+  }, [liveMatches, onAirShow, showRow, movies]);
 
   /* One query for all five, not one per slide.
 
