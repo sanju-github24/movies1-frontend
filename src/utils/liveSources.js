@@ -39,11 +39,178 @@ const isDash = (u) => /\.mpd(\?|$)/i.test(String(u || ""));
    forgetFeeds() and is looked up again from scratch. */
 const FEED_TTL = 10 * 60_000;
 const cache = new Map();          // q -> { p, at }
+
+export async function safeFetchJson(url, options = {}) {
+  const r = await fetch(url, options);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const text = await r.text();
+  const trimmed = text.trimStart();
+  if (!trimmed || trimmed.startsWith("<")) {
+    throw new Error("Feed returned non-JSON response");
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    throw new Error("Feed returned invalid JSON");
+  }
+}
+
+export function stripPipeHeaders(rawUrl) {
+  const s = String(rawUrl || "").trim();
+  const pipe = s.indexOf("|");
+  if (pipe === -1) return { url: s, headers: {} };
+  const url = s.slice(0, pipe).trim();
+  const rawMeta = s.slice(pipe + 1).trim();
+  const headers = {};
+  for (const part of rawMeta.split("&")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    const k = part.slice(0, eq).trim().toLowerCase();
+    let v = part.slice(eq + 1).trim();
+    try { v = decodeURIComponent(v); } catch { /* keep raw */ }
+    if (k === "user-agent") headers.ua = v;
+    else if (k === "referer" || k === "referrer") headers.ref = v;
+    else if (k === "origin") headers.origin = v;
+    else if (k === "cookie") headers.cookie = v;
+  }
+  return { url, headers };
+}
+
+export function parseLicenseKey(rawLic, fallbackKeyId = "") {
+  const raw = String(rawLic || "").trim();
+  if (!raw || /^(null|undefined)$/i.test(raw)) return {};
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw);
+      const kid = (u.searchParams.get("keyid") || u.searchParams.get("keyId") || "").replace(/-/g, "").toLowerCase().trim();
+      const key = (u.searchParams.get("key") || "").replace(/-/g, "").toLowerCase().trim();
+      if (kid && key) return { keyId: kid, key };
+    } catch { /* ignore malformed URL */ }
+    return { licenseUrl: raw };
+  }
+  const pairs = {};
+  let firstKid = "";
+  let firstKey = "";
+  for (const entry of raw.split(",")) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    if (trimmed.includes(":")) {
+      const [kid = "", k = ""] = trimmed.split(":");
+      const nk = kid.replace(/-/g, "").toLowerCase().trim();
+      const nv = k.replace(/-/g, "").toLowerCase().trim();
+      if (nk && nv) {
+        if (!firstKid) { firstKid = nk; firstKey = nv; }
+        pairs[nk] = nv;
+      }
+    } else if (fallbackKeyId) {
+      const nk = String(fallbackKeyId).replace(/-/g, "").toLowerCase().trim();
+      const nv = trimmed.replace(/-/g, "").toLowerCase().trim();
+      if (nk && nv) {
+        if (!firstKid) { firstKid = nk; firstKey = nv; }
+        pairs[nk] = nv;
+      }
+    }
+  }
+  if (!firstKid) return {};
+  return {
+    keyId: firstKid,
+    key: firstKey,
+    ...(Object.keys(pairs).length > 1 ? { clearKeys: pairs } : {}),
+  };
+}
+
+export function parseM3uFeed(text) {
+  const rawText = String(text || "");
+  const m3uIdx = rawText.indexOf("#EXTM3U");
+  if (m3uIdx === -1) return [];
+  const rows = [];
+  let cur = null;
+  const nowSec = Date.now() / 1000;
+
+  for (const raw of rawText.slice(m3uIdx).split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith("#EXTINF")) {
+      const attr = (name) => (new RegExp(`${name}="([^"]*)"`, "i").exec(line)?.[1] || "").trim();
+      const tail = line.slice(line.lastIndexOf("\"") + 1);
+      const commaName = tail.includes(",") ? tail.slice(tail.indexOf(",") + 1).trim() : "";
+      const name = commaName || attr("tvg-name") || "Channel";
+      cur = {
+        channel_id: attr("tvg-id"),
+        channel_name: name,
+        channel_logo: attr("tvg-logo"),
+        channel_group: attr("group-title").replace(/^Sportlink\s*I\s*/i, "").trim(),
+        tvg_language: attr("tvg-language"),
+        keyId: "",
+        key: "",
+        clearKeys: null,
+        license_url: "",
+        user_agent: "",
+        cookie: "",
+        referer: "",
+      };
+      continue;
+    }
+    if (!cur) continue;
+
+    if (line.includes("license_key=")) {
+      const rawLic = (line.split("license_key=")[1] || "").trim();
+      const parsed = parseLicenseKey(rawLic, cur.keyId);
+      if (parsed.keyId) cur.keyId = parsed.keyId;
+      if (parsed.key) cur.key = parsed.key;
+      if (parsed.clearKeys) cur.clearKeys = parsed.clearKeys;
+      if (parsed.licenseUrl) cur.license_url = parsed.licenseUrl;
+      continue;
+    }
+    if (line.startsWith("#EXTVLCOPT:http-user-agent=")) {
+      cur.user_agent = line.slice("#EXTVLCOPT:http-user-agent=".length).trim();
+      continue;
+    }
+    if (line.startsWith("#EXTVLCOPT:http-referrer=")) {
+      cur.referer = line.slice("#EXTVLCOPT:http-referrer=".length).trim();
+      continue;
+    }
+    if (line.startsWith("#EXTVLCOPT:http-cookie=")) {
+      cur.cookie = line.slice("#EXTVLCOPT:http-cookie=".length).trim();
+      continue;
+    }
+    if (line.startsWith("#EXTHTTP:")) {
+      try {
+        const meta = JSON.parse(line.slice("#EXTHTTP:".length).trim());
+        if (meta?.Cookie && !cur.cookie) cur.cookie = String(meta.Cookie);
+        if (meta?.Referer && !cur.referer) cur.referer = String(meta.Referer);
+      } catch { /* ignore invalid EXTHTTP JSON */ }
+      continue;
+    }
+    if (line.includes("stream_headers=")) {
+      const mCookie = /__hdnea__=[^&\s"']+/.exec(line);
+      if (mCookie && !cur.cookie) cur.cookie = mCookie[0];
+      continue;
+    }
+    if (line.startsWith("#")) continue;
+
+    const { url: cleanUrl, headers } = stripPipeHeaders(line);
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) { cur = null; continue; }
+    const cookie = cur.cookie || headers.cookie || (/(__hdnea__=[^&\s"']+)/.exec(cleanUrl) || [])[1] || "";
+    const expMatch = /(?:^|[=~&?])exp=(\d{10})/.exec(cookie || cleanUrl);
+    const exp = expMatch ? Number(expMatch[1]) : 0;
+    if (exp > 0 && exp <= nowSec) { cur = null; continue; }
+
+    cur.channel_url = cleanUrl;
+    cur.cookie = cookie;
+    if (!cur.user_agent && headers.ua) cur.user_agent = headers.ua;
+    if (!cur.referer && headers.ref) cur.referer = headers.ref;
+    if (exp) cur.expire_time = String(exp);
+    rows.push(cur);
+    cur = null;
+  }
+  return rows;
+}
+
 async function feed(q) {
   const hit = cache.get(q);
   if (hit && Date.now() - hit.at < FEED_TTL) return hit.p;
-  const p = fetch(`${WORKER}${q}${q.includes("?") ? "&" : "?"}_=${Date.now()}`)
-    .then((r) => { if (!r.ok) throw new Error(`feed ${r.status}`); return r.json(); })
+  const p = safeFetchJson(`${WORKER}${q}${q.includes("?") ? "&" : "?"}_=${Date.now()}`)
     .catch((e) => { cache.delete(q); throw e; });
   cache.set(q, { p, at: Date.now() });
   return p;
@@ -183,33 +350,55 @@ async function hotstarSource(id) {
    is the __hdnea__ token on every request — the manifest and each segment —
    which is why it is handed over separately rather than left on the URL: on
    the URL it would sign the manifest and nothing after it. */
+const POCKET_M3U_URL = "https://raw.githubusercontent.com/maybetv/jojo/main/pocket.m3u";
+
+async function pocketRows() {
+  const hit = cache.get("pocket_m3u");
+  if (hit && Date.now() - hit.at < FEED_TTL) return hit.p;
+  const p = fetch(`${POCKET_M3U_URL}?_=${Date.now()}`, { cache: "no-store" })
+    .then((r) => (r.ok ? r.text() : ""))
+    .then(parseM3uFeed)
+    .catch(() => []);
+  cache.set("pocket_m3u", { p, at: Date.now() });
+  return p;
+}
+
 async function jioSource(id, { noproxy = false } = {}) {
-  const list = await feed("");
+  const list = await feed("").catch(() => []);
   const rows = Array.isArray(list) ? list : [];
-  const ch = rows.find((c) => String(c.channel_id) === String(id));
+  let ch = rows.find((c) => String(c.channel_id) === String(id));
+  if (!ch) {
+    const pRows = await pocketRows();
+    ch = pRows.find((c) => String(c.channel_id) === String(id));
+  }
   if (!ch) throw new Error("That channel is not in the list right now");
 
-  if (ch.license_url || ch.user_agent || /alex4528\.site/i.test(String(ch.channel_url || ""))) {
+  const { url: cleanUrl, headers: pipeHeaders } = stripPipeHeaders(ch.channel_url || "");
+  const parsedLic = parseLicenseKey(ch.license_url || ch.key, ch.keyId);
+  const inlineDrm = parsedLic.clearKeys
+    ? { clearKeys: parsedLic.clearKeys }
+    : (parsedLic.keyId && parsedLic.key
+      ? { keyId: parsedLic.keyId, key: parsedLic.key }
+      : (ch.keyId && ch.key ? { keyId: ch.keyId, key: ch.key } : undefined));
+
+  const needsResolver = /alex4528\.site/i.test(cleanUrl) || (Boolean(parsedLic.licenseUrl) && !inlineDrm);
+  if (needsResolver) {
     const q = new URLSearchParams({
       feed: "jtv-resolve",
-      url: ch.channel_url,
-      ...(ch.license_url ? { license: ch.license_url } : {}),
+      url: cleanUrl,
+      ...(parsedLic.licenseUrl ? { license: parsedLic.licenseUrl } : {}),
       ...(ch.user_agent ? { ua: ch.user_agent } : {}),
     });
-    const r = await fetch(`${WORKER}?${q.toString()}&_=${Date.now()}`, {
+    const info = await safeFetchJson(`${WORKER}?${q.toString()}&_=${Date.now()}`, {
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
     });
-    if (!r.ok) throw new Error(`Could not resolve channel (${r.status})`);
-    const info = await r.json();
-    const resolvedUrl = info.url || ch.channel_url;
+    const resolvedUrl = info.url || cleanUrl;
     const ua = info.ua || ch.user_agent || "";
     const cookie = String(info.cookie || ch.cookie || "");
     const jioCookie = cookie.startsWith("__hdnea__=") ? cookie.slice("__hdnea__=".length) : cookie;
     const clearKeys = info.clearKeys && Object.keys(info.clearKeys).length ? info.clearKeys : null;
-    const drm = clearKeys
-      ? { clearKeys }
-      : (ch.keyId && ch.key ? { keyId: ch.keyId, key: ch.key } : undefined);
+    const drm = clearKeys ? { clearKeys } : inlineDrm;
     const needsNoOriginProxy = !noproxy && /jiotvmblive\.cdn\.jio\.com/i.test(resolvedUrl);
 
     if (isDash(resolvedUrl)) {
@@ -234,7 +423,7 @@ async function jioSource(id, { noproxy = false } = {}) {
     };
   }
 
-  const cookie = String(ch.cookie || "");
+  const cookie = String(ch.cookie || pipeHeaders.cookie || "");
   /* Each channel's access token runs out a few hours after the list was
      made, and the list is only as fresh as its source. An expired one is
      refused by Jio and surfaced as a bare Shaka error, so say what it is
@@ -243,11 +432,13 @@ async function jioSource(id, { noproxy = false } = {}) {
   if (ch.token_expired === true || (exp && exp * 1000 < Date.now())) {
     throw new Error("This channel is temporarily unavailable — its stream link has expired and hasn't been renewed yet. Please try again later.");
   }
+  const jioCookie = cookie.startsWith("__hdnea__=") ? cookie.slice("__hdnea__=".length) : cookie;
+  const kind = isDash(cleanUrl) ? "dash" : "hls";
   return {
-    kind: "dash",
-    url: ch.channel_url,
-    drm: ch.keyId && ch.key ? { keyId: ch.keyId, key: ch.key } : undefined,
-    jioCookie: cookie.startsWith("__hdnea__=") ? cookie.slice("__hdnea__=".length) : cookie,
+    kind,
+    url: cleanUrl,
+    ...(inlineDrm ? { drm: inlineDrm } : {}),
+    ...(jioCookie ? { jioCookie } : {}),
     title: ch.channel_name,
     poster: ch.channel_logo,
   };

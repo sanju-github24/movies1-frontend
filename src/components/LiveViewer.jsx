@@ -106,6 +106,7 @@ const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
         const direct = !ref && playable
           ? { kind: kindHint || (/\.mpd(\?|$)/i.test(link) ? "dash" : "hls"), url: link, title: snap.title,
               ...(snap.current?.drm ? { drm: snap.current.drm } : {}),
+              ...(snap.current?.jioCookie ? { jioCookie: snap.current.jioCookie } : {}),
               ...(snap.current?.proxy ? { proxy: snap.current.proxy } : {}) } : null;
         if (!ref && !direct) throw new Error("This link does not say what to play.");
         const source = direct || await resolveSource(pickedId ? { ...ref, id: pickedId } : ref);

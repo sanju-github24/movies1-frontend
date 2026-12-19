@@ -5,7 +5,13 @@ import LiveViewer from "../components/LiveViewer";
 import LiveNowRow from "../components/LiveNowRow";
 import { categoryOf, languageOf, displayName, isHD } from "../utils/channelMeta";
 import { isFancodeChannel } from "../utils/tgTv";
-import { warmPlayer } from "../utils/liveSources";
+import {
+  warmPlayer,
+  safeFetchJson,
+  stripPipeHeaders,
+  parseLicenseKey,
+  parseM3uFeed,
+} from "../utils/liveSources";
 import { backendUrl } from "../utils/api";
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
@@ -190,6 +196,68 @@ function parseBundleUrl(bundleUrl) {
 const PLAYER = "https://m3u8-player-orcin.vercel.app/";
 const solo = (qs) => `${PLAYER}?${qs}${qs ? "&" : ""}solo=1`;
 
+const DEAD_LIVE_HOSTS = new Set([
+  "202.70.146.135",
+  "103.159.180.34",
+  "149.71.34.166",
+  "d1g8wgjurz8via.cloudfront.net",
+  "hjh-545.pages.dev",
+  "d2o8pibksxtln6.cloudfront.net",
+  "stream.onecloudlive.in",
+  "ipcloud.live",
+  "spserver.sscast2u.in",
+  "stream.zenolive.com",
+  "stream.zeno.fm",
+  "linearjitp-playback.astro.com.my",
+  "onekey.virey40690.workers.dev",
+  "mumbai-edge.smartplaytv.in",
+  "legitpro.co.in",
+  "clarity1-tv.vercel.app",
+  "sonyliv.joker-verse.workers.dev",
+  "jiotvmblive.cdn.jio.com",
+  "z5.tsiqtv.xyz",
+]);
+
+function isPlayableLiveUrl(rawUrl) {
+  const { url } = stripPipeHeaders(rawUrl || "");
+  if (!url) return false;
+  const requireHttps = typeof window !== "undefined" && window.location?.protocol === "https:";
+  if (requireHttps ? !/^https:\/\//i.test(url) : !/^https?:\/\//i.test(url)) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (DEAD_LIVE_HOSTS.has(host) || /\.sunnxt\.com$/i.test(host)) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function channelToSourceItem(ch, label = "Live") {
+  const { url: cleanUrl } = stripPipeHeaders(ch?.url || ch?.channel_url || "");
+  if (!cleanUrl) return null;
+  if (/alex4528\.site/i.test(cleanUrl) && ch?.id) {
+    return { label, src: solo(`tab=live&id=${encodeURIComponent(ch.id)}`) };
+  }
+  const parsedLic = parseLicenseKey(ch?.license_url || ch?.key, ch?.keyId);
+  const drm = ch?.clearKeys
+    ? { clearKeys: ch.clearKeys }
+    : (parsedLic.clearKeys
+      ? { clearKeys: parsedLic.clearKeys }
+      : (parsedLic.keyId && parsedLic.key
+        ? { keyId: parsedLic.keyId, key: parsedLic.key }
+        : (ch?.keyId && ch?.key ? { keyId: ch.keyId, key: ch.key } : undefined)));
+  const cookie = String(ch?.cookie || "");
+  const jioCookie = cookie.startsWith("__hdnea__=") ? cookie.slice("__hdnea__=".length) : cookie;
+  const kind = /\.mpd(\?|$)/i.test(cleanUrl) ? "dash" : "hls";
+  return {
+    label,
+    src: cleanUrl,
+    kind,
+    ...(drm ? { drm } : {}),
+    ...(jioCookie ? { jioCookie } : {}),
+  };
+}
+
 function buildViewerTarget(channel) {
   if (!channel) return null;
   const rawUrl = String(channel.url || "").trim();
@@ -205,21 +273,13 @@ function buildViewerTarget(channel) {
     } catch { /* ignore malformed bundle link */ }
   }
 
-  if (channel.id && (channel._format === "tab_live" || !rawUrl)) {
-    return { src: solo(`tab=live&id=${encodeURIComponent(channel.id)}`) };
+  const item = channelToSourceItem(channel, "Live");
+  if (item) {
+    return item.src.includes("tab=live") ? { src: item.src } : { sources: [item] };
   }
 
-  if (rawUrl) {
-    const drm = channel.keyId && channel.key
-      ? { keyId: channel.keyId, key: channel.key }
-      : undefined;
-    return {
-      sources: [{
-        label: "Live",
-        src: rawUrl,
-        ...(drm ? { drm } : {}),
-      }],
-    };
+  if (channel.id && (channel._format === "tab_live" || !rawUrl)) {
+    return { src: solo(`tab=live&id=${encodeURIComponent(channel.id)}`) };
   }
 
   return null;
@@ -228,53 +288,115 @@ function buildViewerTarget(channel) {
 // ─── Live feed fetchers ───────────────────────────────────────────────────────
 const OLD_JSON = "https://binge-giotv.pages.dev/data/id.json";
 const NEW_JSON = "https://jtv-proxy.sanjusanjay0444.workers.dev/";
+const JIN_M3U = "https://raw.githubusercontent.com/maybetv/jojo/main/jin.m3u";
+const POCKET_M3U = "https://raw.githubusercontent.com/maybetv/jojo/main/pocket.m3u";
+const CLARITY_M3U = "https://raw.githubusercontent.com/maybetv/jojo/main/Clarity.m3u";
+const IPTV_ORG_IN_M3U = "https://iptv-org.github.io/iptv/countries/in.m3u";
 const ALLROUNDER_SPORTS =
   "https://raw.githubusercontent.com/dilzyking/allrounder2.0/refs/heads/main/api/sports.json";
 
 function normalizeFeedChannel(ch) {
   const clean = (v) => v == null || String(v).toLowerCase() === "null" ? "" : String(v);
+  const { url: cleanUrl, headers } = stripPipeHeaders(ch.channel_url || ch.stream_url || ch.url || "");
+  const parsedLic = parseLicenseKey(ch.license_url || ch.key, ch.keyId || ch.key_id);
+  const cookie = clean(ch.cookie) || headers.cookie || "";
   return {
     id: clean(ch.channel_id || ch.id),
     name: ch.channel_name || ch.name || "Channel",
-    url: ch.channel_url || ch.stream_url || ch.url || "",
-    keyId: clean(ch.keyId || ch.key_id),
-    key: clean(ch.key), cookie: clean(ch.cookie),
+    url: cleanUrl,
+    keyId: clean(parsedLic.keyId || ch.keyId || ch.key_id),
+    key: clean(parsedLic.key || ch.key),
+    clearKeys: ch.clearKeys || parsedLic.clearKeys || null,
+    license_url: parsedLic.licenseUrl || clean(ch.license_url),
+    user_agent: clean(ch.user_agent || headers.ua),
+    cookie,
+    expire_time: clean(ch.expire_time),
+    token_expired: ch.token_expired === true,
     logo: ch.channel_logo || ch.logo || "",
     group: clean(ch.channel_group || ch.group || ch.category),
+    langHint: clean(ch.tvg_language),
   };
 }
 
 let _chMapCache = null;
+let _chListCache = null;
 let _chMapPromise = null;
 let _chMapFetchedAt = 0;
 
-async function getChMap(force = false) {
-  if (!force && _chMapCache && Date.now() - _chMapFetchedAt < 60_000) return _chMapCache;
+async function loadFeedList(force = false) {
+  if (!force && _chListCache && Date.now() - _chMapFetchedAt < 60_000) {
+    return { map: _chMapCache, list: _chListCache };
+  }
   if (_chMapPromise) return _chMapPromise;
   _chMapPromise = (async () => {
-    const results = await Promise.allSettled([OLD_JSON, NEW_JSON].map(async (url) => {
-      const response = await fetch(url + "?_=" + Date.now(), {
-        cache: "no-store", signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) throw new Error(`Feed HTTP ${response.status}`);
-      const data = await response.json();
-      const rows = Array.isArray(data) ? data : data.channels;
-      if (!Array.isArray(rows)) throw new Error("Invalid channel feed");
-      return rows.map(normalizeFeedChannel).filter(ch => ch.id && ch.url);
-    }));
+    const jsonUrls = [OLD_JSON, NEW_JSON];
+    const m3uUrls = [POCKET_M3U, JIN_M3U, CLARITY_M3U];
+
+    const [jsonRes, m3uRes] = await Promise.all([
+      Promise.allSettled(jsonUrls.map(async (url) => {
+        const data = await safeFetchJson(`${url}${url.includes("?") ? "&" : "?"}_=${Date.now()}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
+        });
+        const rows = Array.isArray(data) ? data : data?.channels;
+        if (!Array.isArray(rows)) throw new Error("Invalid channel feed");
+        return rows.map(normalizeFeedChannel);
+      })),
+      Promise.allSettled(m3uUrls.map(async (url) => {
+        const res = await fetch(`${url}?_=${Date.now()}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!res.ok) throw new Error(`M3U HTTP ${res.status}`);
+        const text = await res.text();
+        return parseM3uFeed(text).map(normalizeFeedChannel);
+      })),
+    ]);
+
+    const nowSec = Date.now() / 1000;
     const map = {};
-    for (const result of results) {
-      if (result.status === "fulfilled") {
-        for (const ch of result.value) map[ch.id] = ch;
+    const list = [];
+    const seenUrl = new Set();
+
+    const pushRow = (ch, allowForMap) => {
+      if (!ch?.url) return;
+      const exp = Number(ch.expire_time || (String(ch.cookie || "").match(/exp=(\d{10})/) || [])[1] || 0);
+      if (ch.token_expired || (exp > 0 && exp <= nowSec)) return;
+      if (allowForMap && ch.id) map[ch.id] = ch;
+      if (!isPlayableLiveUrl(ch.url)) return;
+      const key = `${ch.name.toLowerCase().trim()}|${ch.url}`;
+      if (seenUrl.has(key)) return;
+      seenUrl.add(key);
+      list.push(ch);
+    };
+
+    // Prioritize pocket -> jin -> NEW_JSON -> Clarity -> OLD_JSON
+    for (const res of m3uRes) {
+      if (res.status === "fulfilled") {
+        for (const ch of res.value) pushRow(ch, false);
       }
     }
-    if (!Object.keys(map).length) throw new Error("Unable to fetch channel feed. Please retry.");
+    for (const res of jsonRes) {
+      if (res.status === "fulfilled") {
+        for (const ch of res.value) pushRow(ch, true);
+      }
+    }
+
+    if (!list.length && !Object.keys(map).length) {
+      throw new Error("Unable to fetch channel feed. Please retry.");
+    }
     _chMapCache = map;
+    _chListCache = list;
     _chMapFetchedAt = Date.now();
-    return map;
+    return { map, list };
   })();
   try { return await _chMapPromise; }
   finally { _chMapPromise = null; }
+}
+
+async function getChMap(force = false) {
+  const { map } = await loadFeedList(force);
+  return map;
 }
 
 /**
@@ -283,8 +405,8 @@ async function getChMap(force = false) {
 async function fetchLogoMap() {
   const map = {};
   try {
-    const chMap = await getChMap();
-    Object.values(chMap).forEach((ch) => {
+    const { list } = await loadFeedList();
+    list.forEach((ch) => {
       if (ch.name && ch.logo) map[ch.name.trim()] = ch.logo;
     });
   } catch (e) { console.warn("fetchLogoMap failed", e); }
@@ -305,8 +427,8 @@ async function resolveBundle(parsed, logoMap) {
 
   if (parsed._format === "tab_live") {
     try {
-      const chMap = await getChMap();
-      const channels = Object.values(chMap || {}).map((ch) => ({
+      const { list } = await loadFeedList();
+      const channels = (list || []).map((ch) => ({
         ...ch,
         _format: "tab_live",
       }));
@@ -442,9 +564,7 @@ const LiveChannelsPage = () => {
     const loadSports = async () => {
       for (const u of [`${NEW_JSON}?feed=sports&_=${ts}`, `${ALLROUNDER_SPORTS}?_=${ts}`]) {
         try {
-          const r = await fetch(u, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-          if (!r.ok) continue;
-          const b = await r.json();
+          const b = await safeFetchJson(u, { cache: "no-store", signal: AbortSignal.timeout(15000) });
           const list = Array.isArray(b) ? b : b?.channels;
           if (Array.isArray(list) && list.length) return list;
         } catch { /* try fallback */ }
@@ -453,14 +573,32 @@ const LiveChannelsPage = () => {
     };
 
     const loadIptv = async () => {
-      try {
-        const r = await fetch(`${backendUrl}/api/iptv/channels`, { signal: AbortSignal.timeout(15000) });
-        if (!r.ok) return [];
-        const d = await r.json();
-        return Array.isArray(d?.channels) ? d.channels : [];
-      } catch {
-        return [];
+      const [apiRes, orgRes] = await Promise.allSettled([
+        safeFetchJson(`${backendUrl}/api/iptv/channels`, { signal: AbortSignal.timeout(15000) }),
+        fetch(`${IPTV_ORG_IN_M3U}?_=${ts}`, { signal: AbortSignal.timeout(15000) }).then((r) => (r.ok ? r.text() : "")),
+      ]);
+      const out = [];
+      if (apiRes.status === "fulfilled" && Array.isArray(apiRes.value?.channels)) {
+        for (const c of apiRes.value.channels) {
+          const streams = (c?.streams || []).filter((s) => isPlayableLiveUrl(s?.url));
+          if (streams.length) out.push({ ...c, streams });
+        }
       }
+      if (orgRes.status === "fulfilled" && orgRes.value) {
+        const parsed = parseM3uFeed(orgRes.value);
+        for (const c of parsed) {
+          if (!isPlayableLiveUrl(c.channel_url)) continue;
+          const cleanTitle = String(c.channel_name || "").replace(/\s*\(\d{3,4}p\)\s*$/i, "").trim();
+          out.push({
+            name: cleanTitle || c.channel_name,
+            logo: c.channel_logo || "",
+            category: c.channel_group || "",
+            provider: "iptv-org",
+            streams: [{ label: "Server 1", url: c.channel_url }],
+          });
+        }
+      }
+      return out;
     };
 
     const loadJioAndBundles = async () => {
@@ -576,43 +714,97 @@ const LiveChannelsPage = () => {
         };
       });
 
-    const jio = allChannels
-      .filter((ch) => ch._parsedBundle?._format === "tab_live" && !isFancodeChannel(ch))
-      .map((ch) => ({
-        key: `jio:${ch.id}`, name: ch.name, rawName: ch.name, logo: ch.logo, group: ch.group || "",
-        play: /^\d+$/.test(String(ch.id))
-          ? () => watch(ch.name, `${PLAYER}?tab=live&id=${encodeURIComponent(ch.id)}&noproxy=1`, ch.logo)
-          : () => playChannel(ch),
-      }));
+    // Group Jio/M3U channels by normalized name so alternate servers attach as
+    // automatic backups in LiveViewer instead of showing duplicates.
+    const jioByNorm = new Map();
+    for (const ch of allChannels) {
+      if (ch._parsedBundle?._format !== "tab_live" || isFancodeChannel(ch)) continue;
+      const srcItem = channelToSourceItem(ch);
+      if (!srcItem) continue;
+      const n = normName(ch.name);
+      const existing = jioByNorm.get(n);
+      if (!existing) {
+        jioByNorm.set(n, {
+          key: `jio:${n}:${ch.id || jioByNorm.size}`,
+          name: displayName(ch.name),
+          rawName: ch.name,
+          logo: ch.logo || logoByName.get(n) || "",
+          group: ch.group || "",
+          langHint: ch.langHint || "",
+          items: [{ ...srcItem, label: "Server 1" }],
+          ch,
+        });
+      } else {
+        if (!existing.logo && ch.logo) existing.logo = ch.logo;
+        if (!existing.items.some((s) => s.src === srcItem.src) && existing.items.length < 4) {
+          existing.items.push({ ...srcItem, label: `Server ${existing.items.length + 1}` });
+        }
+      }
+    }
 
-    const jioMapped = jio.map((c) => ({
-      ...c, category: categoryOf(c.rawName, c.group), lang: languageOf(c.rawName, c.group), hd: isHD(c.rawName),
+    const jioMapped = [...jioByNorm.values()].map((entry) => ({
+      key: entry.key,
+      name: entry.name,
+      rawName: entry.rawName,
+      logo: entry.logo,
+      group: entry.group,
+      category: categoryOf(entry.rawName, entry.group),
+      lang: entry.langHint || languageOf(entry.rawName, entry.group),
+      hd: isHD(entry.rawName),
+      play: () => {
+        if (entry.items.length === 1 && entry.items[0].src.includes("tab=live")) {
+          watch(entry.name, entry.items[0].src, entry.logo);
+        } else {
+          setViewer({ title: entry.name, sources: entry.items, poster: entry.logo });
+        }
+      },
     }));
     const filteredJio = sp.length
       ? jioMapped.filter((c) => c.category !== "Sports" || !sp.some((s) => normName(s.name) === normName(c.name)))
       : jioMapped;
     const mapped = [...sp, ...filteredJio];
 
-    // Direct open IPTV streams (zero /api/hls-proxy backend bandwidth)
-    const ipt = iptv
-      .filter((c) => c?.name && c.streams?.length && !isFancodeChannel(c))
-      .map((c) => {
-        const sources = c.streams.map((s, i) => ({ label: s.label || `Link ${i + 1}`, src: s.url }));
-        return {
-          key: `iptv:${c.provider}:${c.name}:${c.category}`,
+    // Group open IPTV / iptv-org streams by normalized name and merge sources
+    const iptByNorm = new Map();
+    for (const c of iptv) {
+      if (!c?.name || !c.streams?.length || isFancodeChannel(c)) continue;
+      const n = normName(c.name);
+      const cur = iptByNorm.get(n);
+      if (!cur) {
+        const sources = [];
+        for (const s of c.streams) {
+          if (!s?.url || sources.some((x) => x.src === s.url)) continue;
+          sources.push({ label: s.label || `Server ${sources.length + 1}`, src: s.url });
+        }
+        if (!sources.length) continue;
+        iptByNorm.set(n, {
+          key: `iptv:${c.provider || "open"}:${n}:${iptByNorm.size}`,
           name: displayName(c.name),
           rawName: c.name,
-          logo: c.logo,
-          category: c.category === "Movie" ? "Movies" : c.category,
+          logo: c.logo || logoByName.get(n) || "",
+          category: c.category === "Movie" ? "Movies" : categoryOf(c.name, c.category),
           lang: languageOf(c.name, c.category),
           hd: isHD(c.name),
-          play: () => setViewer({ title: c.name, sources, poster: c.logo }),
-        };
-      });
+          sources,
+        });
+      } else {
+        if (!cur.logo && c.logo) cur.logo = c.logo;
+        for (const s of c.streams) {
+          if (s?.url && !cur.sources.some((x) => x.src === s.url) && cur.sources.length < 4) {
+            cur.sources.push({ label: s.label || `Server ${cur.sources.length + 1}`, src: s.url });
+          }
+        }
+      }
+    }
+
+    const ipt = [...iptByNorm.values()].map((c) => ({
+      ...c,
+      play: () => setViewer({ title: c.name, sources: c.sources, poster: c.logo }),
+    }));
 
     const have = new Set(mapped.map((c) => normName(c.name)));
     return [...mapped, ...ipt.filter((c) => !have.has(normName(c.name)))];
-  }, [sports, allChannels, playChannel, watch, iptv]);
+  }, [sports, allChannels, watch, iptv]);
 
   const playTile = useCallback((c) => { setActiveKey(c.key); c.play(); }, []);
 
