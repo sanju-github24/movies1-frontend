@@ -10,6 +10,7 @@ import SportsNetworkRows from "../components/SportsNetworkRows";
 import { backendUrl } from "../utils/api";
 import HighlightPlayer from "../components/HighlightPlayer";
 import CricfyLiveSection from "../components/CricfyLiveSection";
+import { fetchBcciHighlightsList, matchBcciHighlightVideo } from "../utils/bcciHighlights";
 
 function encodeMatchHash(payload) {
   // Escape Unicode as ASCII JSON before Base64 encoding.
@@ -289,15 +290,21 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
     e.stopPropagation();
     if (!vid) return;
 
-    // Both cricket (BCCI) and football (FIFA) now go through the stream extractor
-    const watchUrl = sport === "football"
-      ? (vid.watchPath ? `https://www.fifa.com${vid.watchPath}` : null)
-      : vid.shortCode
-        ? `https://www.bcci.tv/bccilink/videos/${vid.shortCode}`
-        : vid.urlSegment
-          ? `https://www.bcci.tv/videos/${vid.urlSegment}`
-          : null;
+    // BCCI cricket highlights (from bcci.tv highlights row or legacy smMatchId) play natively in VideoPlayer
+    if (sport !== "football") {
+      const watchUrl = vid.pageUrl
+        ? vid.pageUrl
+        : vid.shortCode
+          ? `https://www.bcci.tv/bccilink/videos/${vid.shortCode}`
+          : vid.urlSegment
+            ? `https://www.bcci.tv/videos/${vid.urlSegment}`
+            : null;
+      if (!watchUrl) return;
+      setPlayerModal({ page: watchUrl, title: vid.title || "Match Highlights", poster: vid.thumbnail || "" });
+      return;
+    }
 
+    const watchUrl = vid.watchPath ? `https://www.fifa.com${vid.watchPath}` : null;
     if (!watchUrl || streamLoading) return;
     setStreamLoading(true);
     try {
@@ -306,15 +313,12 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
       );
       const json = await res.json();
       if (res.ok && json.success && json.url) {
-        const params = new URLSearchParams({ url: json.url, title: vid.title || "Watch" });
-        setPlayerModal({ src: `https://m3u8-player-orcin.vercel.app/?${params}`, title: vid.title || "Watch" });
+        setPlayerModal({ stream: json.url, title: vid.title || "Highlights", poster: vid.thumbnail || "" });
         setStreamLoading(false);
         return;
       }
     } catch { }
     setStreamLoading(false);
-    // Stream extraction failed — do NOT open external browser.
-    // The user stays in-app; the button resets so they can retry.
   };
 
   // Pick the single "best" clip to show in the card footer
@@ -332,38 +336,15 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
 
   return (
     <>
-      {/* Fullscreen player modal */}
       {playerModal && (
-        <div
-          style={{
-            position: "fixed", inset: 0, zIndex: 9999,
-            background: "rgba(0,0,0,0.96)",
-            display: "flex", flexDirection: "column",
-          }}
-        >
-          <div style={{
-            display: "flex", alignItems: "center", justifyContent: "space-between",
-            padding: "10px 16px", background: "rgba(0,0,0,0.7)", flexShrink: 0,
-          }}>
-            <span style={{ color: accent, fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.15em" }}>
-              ▶ {playerModal.title || "Watch"}
-            </span>
-            <button
-              onClick={() => setPlayerModal(null)}
-              style={{
-                background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)",
-                color: "#fff", borderRadius: 8, width: 32, height: 32,
-                cursor: "pointer", fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center",
-              }}
-            >×</button>
-          </div>
-          <iframe
-            src={playerModal.src}
-            style={{ flex: 1, width: "100%", border: "none" }}
-            allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-            allowFullScreen
-          />
-        </div>
+        <HighlightPlayer
+          title={playerModal.title || "Watch"}
+          page={playerModal.page}
+          stream={playerModal.stream}
+          poster={playerModal.poster || ""}
+          accent={accent}
+          onClose={() => setPlayerModal(null)}
+        />
       )}
 
       <Link to={link || "/live-cricket-tv"}
@@ -558,16 +539,20 @@ function LiveNowStrip() {
     let cancelled = false;
     (async () => {
       const targets = indiaRecent.slice(0, 2);
-      console.log("[highlight] indiaRecent sample:", targets[0]);
-      const results = await Promise.allSettled(
-        targets.map(m => fetchIndiaHighlights(m.SmMatchID || m.MatchID))
-      );
+      const [results, bcciRowVideos] = await Promise.all([
+        Promise.allSettled(targets.map(m => fetchIndiaHighlights(m.SmMatchID || m.MatchID))),
+        fetchBcciHighlightsList().catch(() => []),
+      ]);
       if (cancelled) return;
       const next = {};
       targets.forEach((m, i) => {
         const r = results[i];
-        // Store the full array (or null) keyed by MatchID
-        if (r.status === "fulfilled" && r.value) next[m.MatchID] = r.value;
+        if (r.status === "fulfilled" && r.value) {
+          next[m.MatchID] = r.value;
+        } else if (bcciRowVideos?.length) {
+          const matched = matchBcciHighlightVideo(m, bcciRowVideos);
+          if (matched?.length) next[m.MatchID] = matched;
+        }
       });
       setIndiaHighlights(prev => ({ ...prev, ...next }));
     })();
@@ -1846,7 +1831,7 @@ function BcciHighlightsRow() {
   // In our own player: the page's Mux stream, read by the backend on the click.
   const play = (v) => {
     if (!v.video_url) return;
-    setModal({ page: v.video_url, title: v.title || "Match Highlights" });
+    setModal({ page: v.video_url, title: v.title || "Match Highlights", poster: v.image || "" });
   };
 
   if (!loading && videos.length === 0) return null;
@@ -1855,7 +1840,7 @@ function BcciHighlightsRow() {
   return (
     <div className="mt-8">
       {modal && (modal.page
-        ? <HighlightPlayer title={modal.title} page={modal.page} accent={ACCENT} onClose={() => setModal(null)} />
+        ? <HighlightPlayer title={modal.title} page={modal.page} poster={modal.poster || ""} accent={ACCENT} onClose={() => setModal(null)} />
         : null)}
 
       <div className="flex items-center justify-between mb-3">

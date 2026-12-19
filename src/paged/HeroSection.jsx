@@ -7,6 +7,8 @@ import { teamCrest, flagImg } from "../utils/teamCrest";
 import { fetchTabFeed, fetchHeroFixtures, splitTeams, heroPlayUrl } from "../utils/liveTabs";
 import { fetchHotstarSportsPosters, matchHotstarPoster } from "../utils/hotstarSports";
 import LiveViewer from "../components/LiveViewer";
+import HighlightPlayer from "../components/HighlightPlayer";
+import { fetchBcciHighlightsList, matchBcciHighlightVideo, extractOrdinalFmt } from "../utils/bcciHighlights";
 import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
 import { backendUrl } from "../utils/api";
@@ -301,68 +303,61 @@ function FootballHeroBg(){
 // ─── CRICKET SLIDE (BCCI-card style: badge + name stacked, centered VS, footer) ──
 function CricketSlide({slide, onPlay}){
   const isFinished=slide.status==="finished";
-  const fmtBadge=slide.matchFmt||"CRICKET";
-  const isODI=fmtBadge==="ODI", isTest=fmtBadge==="Test";
-  const fmtColor=isODI?"#f59e0b":isTest?"#ef4444":"#8b5cf6";
 
   // ── Highlight support ──────────────────────────────────────────────────────
   const highlight=slide.highlight||null;
   const bestClip=Array.isArray(highlight)
     ?(highlight.find(v=>(v.title||"").toLowerCase().includes("match highlights"))||highlight[0])
     :highlight;
-  const [playerModal,setPlayerModal]=useState(null);
-  const [streamLoading,setStreamLoading]=useState(false);
+  const [highlightModal, setHighlightModal] = useState(null);
+  const [streamLoading] = useState(false);
 
   // Background priority:
-  //  1. FanCode thumbnail when the match is live on FanCode,
-  //  2. highlight thumbnail for finished matches,
+  //  1. Finished match with its own highlight thumbnail uses that match's real frame,
+  //  2. FanCode/Hotstar live poster,
   //  3. static fallback by teams.
-  const fallbackBg=resolveThumbnail(slide);
-  const bgImg=slide.coverPoster
-    ? slide.coverPoster
-    : slide.fancodeThumb
-    ? slide.fancodeThumb
-    : (isFinished&&bestClip?.thumbnail)?bestClip.thumbnail:fallbackBg;
-  const mobBg=slide.mobilePoster || bgImg;
+  const fallbackBg = resolveThumbnail(slide);
+  const bgImg = (isFinished && bestClip?.thumbnail)
+    ? bestClip.thumbnail
+    : slide.coverPoster
+      ? slide.coverPoster
+      : slide.fancodeThumb
+        ? slide.fancodeThumb
+        : fallbackBg;
+  const mobBg = (isFinished && bestClip?.thumbnail) ? bestClip.thumbnail : (slide.mobilePoster || bgImg);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   useEffect(() => { setHeroImgFailed(false); }, [slide.id, bgImg, mobBg]);
   const isIndiaAfg=fallbackBg.includes("india-vs-afg");
   const base=isIndiaAfg?"#0a0008":"#0a0015";
   const btm=isIndiaAfg?"#06000a":"#030007";
 
-  const openHighlight=async(e)=>{
-    e.preventDefault();e.stopPropagation();
-    if(!bestClip||streamLoading)return;
-    const watchUrl=bestClip.shortCode
-      ?`https://www.bcci.tv/bccilink/videos/${bestClip.shortCode}`
-      :bestClip.urlSegment
-      ?`https://www.bcci.tv/videos/${bestClip.urlSegment}`
-      :null;
-    if(!watchUrl)return;
-    setStreamLoading(true);
-    try{
-      const res=await fetch(`${API_BASE}/api/get-stream?url=${encodeURIComponent(watchUrl)}`);
-      const json=await res.json();
-      if(res.ok&&json.success&&json.url){
-        const params=new URLSearchParams({url:json.url,title:bestClip.title||"Watch"});
-        setPlayerModal({src:`https://m3u8-player-orcin.vercel.app/?${params}`,title:bestClip.title||"Watch"});
-        setStreamLoading(false);return;
-      }
-    }catch{}
-    setStreamLoading(false);
+  const openHighlight = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (!bestClip) return;
+    const watchUrl = bestClip.pageUrl
+      ? bestClip.pageUrl
+      : bestClip.shortCode
+        ? `https://www.bcci.tv/bccilink/videos/${bestClip.shortCode}`
+        : bestClip.urlSegment
+          ? `https://www.bcci.tv/videos/${bestClip.urlSegment}`
+          : null;
+    if (!watchUrl) return;
+    setHighlightModal({
+      page: watchUrl,
+      title: bestClip.title || `${slide.home?.code || "IND"} vs ${slide.away?.code || ""} · Highlights`.trim(),
+      poster: bestClip.thumbnail || bgImg,
+    });
   };
 
   return(
     <div className="relative w-full h-full select-none">
-      {/* ── Fullscreen player modal ── */}
-      {playerModal&&(
-        <div style={{position:"fixed",inset:0,zIndex:9999,background:"rgba(0,0,0,0.96)",display:"flex",flexDirection:"column"}}>
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"10px 16px",background:"rgba(0,0,0,0.7)",flexShrink:0}}>
-            <span style={{color:fmtColor,fontSize:11,fontWeight:800,textTransform:"uppercase",letterSpacing:"0.15em"}}>▶ {playerModal.title}</span>
-            <button onClick={()=>setPlayerModal(null)} style={{background:"rgba(255,255,255,0.08)",border:"1px solid rgba(255,255,255,0.15)",color:"#fff",borderRadius:8,width:32,height:32,cursor:"pointer",fontSize:16,display:"flex",alignItems:"center",justifyContent:"center"}}>×</button>
-          </div>
-          <iframe src={playerModal.src} style={{flex:1,width:"100%",border:"none"}} allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen/>
-        </div>
+      {highlightModal && (
+        <HighlightPlayer
+          title={highlightModal.title}
+          page={highlightModal.page}
+          poster={highlightModal.poster}
+          onClose={() => setHighlightModal(null)}
+        />
       )}
 
       <div className="absolute inset-0">
@@ -477,21 +472,37 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
       {hasHighlight && highlightTitle && <p className="mt-1 text-[13px] sm:text-sm text-white/50 line-clamp-1">{highlightTitle}</p>}
 
       <div className="mt-5 sm:mt-7 flex flex-wrap items-center gap-3">
-        {hasHighlight ? (
-          <button type="button" onClick={onHighlight} disabled={highlightLoading} className={primaryCls}>
-            {highlightLoading
-              ? <span className="w-4 h-4 rounded-full border-2 border-black/20 border-t-black animate-spin" aria-hidden="true"/>
-              : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>}
-            {highlightLoading ? "Loading…" : "Watch Highlights"}
-          </button>
-        ) : slide.playSrc ? (
-          <button type="button" onClick={() => onPlay && onPlay(slide)} className={primaryCls}>{icon}{label}</button>
+        {isFinished ? (
+          <>
+            <Link to={slide.link || "/live-cricket-tv"} className={primaryCls}>{icon}View Scorecard</Link>
+            {hasHighlight && (
+              <button type="button" onClick={onHighlight} disabled={highlightLoading} className={secondaryCls}>
+                {highlightLoading
+                  ? <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-white animate-spin" aria-hidden="true"/>
+                  : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>}
+                {highlightLoading ? "Loading…" : "Watch Highlights"}
+              </button>
+            )}
+          </>
         ) : (
-          <Link to={slide.link || "/live-cricket-tv"} className={primaryCls}>{icon}{label}</Link>
-        )}
-        {/* The scorecard as well, when the main button does something else. */}
-        {slide.link && (hasHighlight || slide.playSrc) && (
-          <Link to={slide.link} className={secondaryCls}>Scorecard</Link>
+          <>
+            {hasHighlight ? (
+              <button type="button" onClick={onHighlight} disabled={highlightLoading} className={primaryCls}>
+                {highlightLoading
+                  ? <span className="w-4 h-4 rounded-full border-2 border-black/20 border-t-black animate-spin" aria-hidden="true"/>
+                  : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>}
+                {highlightLoading ? "Loading…" : "Watch Highlights"}
+              </button>
+            ) : slide.playSrc ? (
+              <button type="button" onClick={() => onPlay && onPlay(slide)} className={primaryCls}>{icon}{label}</button>
+            ) : (
+              <Link to={slide.link || "/live-cricket-tv"} className={primaryCls}>{icon}{label}</Link>
+            )}
+            {/* The scorecard as well, when the main button does something else. */}
+            {slide.link && (hasHighlight || slide.playSrc) && (
+              <Link to={slide.link} className={secondaryCls}>Scorecard</Link>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -520,8 +531,7 @@ function FootballSlide({slide, onPlay}){
       const res=await fetch(`${API_BASE}/api/get-stream?url=${encodeURIComponent(watchUrl)}`);
       const json=await res.json();
       if(res.ok&&json.success&&json.url){
-        const params=new URLSearchParams({url:json.url,title:highlight.title||"Highlights"});
-        setPlayerModal({src:`https://m3u8-player-orcin.vercel.app/?${params}`,title:highlight.title||"Highlights"});
+        setPlayerModal({stream:json.url,title:highlight.title||"Highlights"});
         setStreamLoading(false);return;
       }
     }catch{}
@@ -530,15 +540,14 @@ function FootballSlide({slide, onPlay}){
 
   return(
     <div className="relative w-full h-full select-none">
-      {/* ── Fullscreen player modal ── */}
       {playerModal&&(
-        <div style={{position:"fixed",inset:0,zIndex:9999,background:"rgba(0,0,0,0.96)",display:"flex",flexDirection:"column"}}>
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"10px 16px",background:"rgba(0,0,0,0.7)",flexShrink:0}}>
-            <span style={{color:"#1ed596",fontSize:11,fontWeight:800,textTransform:"uppercase",letterSpacing:"0.15em"}}>▶ {playerModal.title}</span>
-            <button onClick={()=>setPlayerModal(null)} style={{background:"rgba(255,255,255,0.08)",border:"1px solid rgba(255,255,255,0.15)",color:"#fff",borderRadius:8,width:32,height:32,cursor:"pointer",fontSize:16,display:"flex",alignItems:"center",justifyContent:"center"}}>×</button>
-          </div>
-          <iframe src={playerModal.src} style={{flex:1,width:"100%",border:"none"}} allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen/>
-        </div>
+        <HighlightPlayer
+          title={playerModal.title}
+          stream={playerModal.stream}
+          poster={bgSrc}
+          accent="#1ed596"
+          onClose={()=>setPlayerModal(null)}
+        />
       )}
 
       <div className="absolute inset-0">
@@ -570,7 +579,13 @@ function ThumbnailStrip({slides,activeIdx,onSelect}){
         const hCrest=home?.logo, aCrest=away?.logo;
         const hFlag=isCricket?(ICC_FLAGS[home?.code]||"🏏"):"⚽";
         const aFlag=isCricket?(ICC_FLAGS[away?.code]||"🏏"):"🌍";
-        const stripBg=slide.fancodeThumb || slide.coverPoster || resolveThumbnail(slide);
+        const stripClip = Array.isArray(slide.highlight)
+          ? (slide.highlight.find(v => (v.title || "").toLowerCase().includes("match highlights")) || slide.highlight[0])
+          : slide.highlight;
+        const stripBg = (slide.status === "finished" && stripClip?.thumbnail)
+          || slide.fancodeThumb
+          || slide.coverPoster
+          || resolveThumbnail(slide);
         return(
           <button key={slide.id} onClick={()=>onSelect(i)}
             className="relative rounded-xl overflow-hidden border transition-all duration-200 shrink-0 group"
@@ -617,8 +632,11 @@ export default function HeroSection(){
   const timerRef=useRef(null);
 
   const buildSlides=useCallback(async()=>{
-    const ck="hero_slides_v12";   // v12: Hotstar cover + mobile posters
+    const ck="hero_slides_v13";   // v13: overed matches View Scorecard + Watch Highlights from BCCI highlights row
     const enrichSlides = (list, hsItems) => list.map((s) => {
+      // Finished India matches already carry their own match highlight thumbnail; keep it exact
+      // rather than substituting a live Hotstar poster from a later game in the same series.
+      if (s?.status === "finished" && s?.highlight) return s;
       const hit = matchHotstarPoster(s, hsItems);
       if (!hit) return s;
       return {
@@ -707,10 +725,11 @@ export default function HeroSection(){
             link: bcciLink(m, home, away),
             home, away,
             tournament: m.CompetitionName || "India Cricket",
-            matchFmt: bcciFmt(m.MatchType),
+            matchFmt: extractOrdinalFmt(m) || bcciFmt(m.MatchType),
             venue: m.GroundName ? `${m.GroundName}${m.city?`, ${m.city}`:""}` : "",
             result: m.Comments || m.Commentss || null,
             smMatchId: m.SmMatchID || m.MatchID,  // used for highlight fetching
+            bcciRaw: m,
           });
         }
       }
@@ -871,16 +890,25 @@ export default function HeroSection(){
        simply does not take a turn in the headline any more. */
 
     // ── Fetch highlights for finished slides in parallel ──────────────────────
-    // Highlights show in the hero from the moment the match ends until the next
-    // live match of that tournament starts (the ordering below already handles
-    // suppressing finished slides when a live one exists).
-    await Promise.allSettled([
-      ...finC.map(s=>
-        fetchIndiaHighlights(s.smMatchId)
-          .then(h=>{if(h)s.highlight=h;})
-          .catch(()=>{})
+    // Try per-match highlight endpoint first, then compare against the live
+    // BCCI Match Highlights row (/api/bcci/highlights) using team shortcuts
+    // + ordinal/format (e.g. "IND vs SL, 2nd ODI", "IND vs WI, 3rd T20I").
+    const [, bcciRowVideos] = await Promise.all([
+      Promise.allSettled(
+        finC.map(s=>
+          fetchIndiaHighlights(s.smMatchId)
+            .then(h=>{if(h)s.highlight=h;})
+            .catch(()=>{})
+        )
       ),
+      fetchBcciHighlightsList().catch(()=>[]),
     ]);
+    for (const s of finC) {
+      if (!s.highlight && s.bcciRaw && bcciRowVideos?.length) {
+        const matched = matchBcciHighlightVideo(s.bcciRaw, bcciRowVideos);
+        if (matched?.length) s.highlight = matched;
+      }
+    }
 
     /* ── Anything playable right now, and what is next ──
        BCCI knows the fixtures; only these feeds know which of them can
@@ -936,7 +964,7 @@ export default function HeroSection(){
        the cricket in priority order — the old version needed four branches to
        decide whose turn it was. */
     const hsItems = await fetchHotstarSportsPosters().catch(() => []);
-    const final=enrichSlides([...playC, ...liveC, ...finC, ...upC, ...playUpC].filter(Boolean).slice(0,4), hsItems);
+    const final=enrichSlides([...playC.slice(0,2), ...liveC.slice(0,2), ...finC.slice(0,2), ...upC, ...playUpC].filter(Boolean).slice(0,6), hsItems);
     if(final.length>0){setCache(ck,final);setSlides(final);}
     setLoading(false);
   },[]);

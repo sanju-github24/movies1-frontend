@@ -1,14 +1,13 @@
-import React, { useEffect, useState } from "react";
-import { X, Loader2 } from "lucide-react";
-import AnchorPlayer from "./AnchorPlayer";
+import React, { Suspense, lazy, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { backendUrl } from "../utils/api";
 
-/* A match highlight in our own player rather than someone else's page.
+const VideoPlayer = lazy(() => import("../paged/VideoPlayer"));
 
-   BCCI's video pages carry a Mux stream (an HLS master with a day-long
-   token, open to any site), which the backend reads out of the page on
-   request: /api/bcci/play. Given a bcci.tv page, this asks for it; given a
-   stream, it plays that. */
+/* A match highlight in our own VideoPlayer rather than a framed mini box or
+   someone else's page. Renders full-viewport via VideoPlayer (same controls,
+   seekbar, quality, lock and back button as every other video on the site). */
 
 export async function bcciStream(pageUrl) {
   const r = await fetch(`${backendUrl}/api/bcci/play?url=${encodeURIComponent(pageUrl)}`);
@@ -17,12 +16,12 @@ export async function bcciStream(pageUrl) {
   return d.url;
 }
 
-export default function HighlightPlayer({ title, page, stream, accent = "#38bdf8", onClose }) {
+export default function HighlightPlayer({ title, page, stream, poster = "", accent = "#38bdf8", onClose }) {
   const [url, setUrl] = useState(stream || "");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (stream) { setUrl(stream); return; }
+    if (stream) { setUrl(stream); setError(""); return; }
     if (!page) return;
     let alive = true;
     setUrl(""); setError("");
@@ -30,37 +29,76 @@ export default function HighlightPlayer({ title, page, stream, accent = "#38bdf8
     return () => { alive = false; };
   }, [page, stream]);
 
-  // Esc closes; the page behind does not scroll.
+  // Esc closes while resolving/errored; VideoPlayer handles Esc once mounted.
   useEffect(() => {
+    if (url) return;
     const onKey = (e) => { if (e.key === "Escape") onClose?.(); };
     window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [url, onClose]);
+
+  useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
-  }, [onClose]);
+    return () => { document.body.style.overflow = prev; };
+  }, []);
 
-  return (
-    <div className="fixed inset-0 z-[9999] bg-black/95 flex flex-col" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-black/70 shrink-0">
-        <span className="text-[11px] font-black uppercase tracking-[0.15em] truncate" style={{ color: accent }}>▶ {title}</span>
-        <button type="button" onClick={onClose} aria-label="Close"
-          className="w-8 h-8 shrink-0 rounded-lg border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20">
-          <X size={16} />
-        </button>
-      </div>
-      <div className="flex-1 min-h-0 flex items-center justify-center">
-        <div className="w-full max-w-6xl aspect-video max-h-full">
-          {url ? (
-            <AnchorPlayer source={{ kind: "hls", url }} title={title} />
-          ) : error ? (
-            <p className="text-center text-sm text-gray-400 px-6">{error}</p>
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <Loader2 className="w-8 h-8 animate-spin" style={{ color: accent }} />
+  return createPortal((
+    <div
+      className="fixed inset-0 z-[2147483000] bg-black"
+      style={{ paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    >
+      {url ? (
+        <Suspense
+          fallback={
+            <div className="relative w-full h-full flex flex-col items-center justify-center gap-4 px-6 text-white">
+              <Loader2 className="w-9 h-9 animate-spin" style={{ color: accent }} />
+              <p className="text-[11px] font-black uppercase tracking-[0.2em] text-white/60">Loading player</p>
             </div>
+          }
+        >
+          <VideoPlayer
+            inline
+            src={url}
+            title={title}
+            poster={poster}
+            backdrop={poster}
+            allowShort
+            onBackClick={onClose}
+          />
+        </Suspense>
+      ) : (
+        <div className="relative w-full h-full flex flex-col items-center justify-center gap-4 px-6 text-white">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Go back"
+            className="absolute top-4 left-4 min-h-11 min-w-11 p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          {error ? (
+            <>
+              <p className="text-center text-sm text-gray-300 max-w-md">{error}</p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-sm font-bold text-white"
+              >
+                Go back
+              </button>
+            </>
+          ) : (
+            <>
+              <Loader2 className="w-9 h-9 animate-spin" style={{ color: accent }} />
+              <p className="text-[11px] font-black uppercase tracking-[0.2em] text-white/60">Loading highlights</p>
+            </>
           )}
         </div>
-      </div>
+      )}
     </div>
-  );
+  ), document.body);
 }
