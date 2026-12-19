@@ -146,6 +146,8 @@ function useLiveSports() {
           awayCode: ac || (sides ? sides.away : ""),
           homeFlag: hc ? getFlag(hc) : null,
           awayFlag: ac ? getFlag(ac) : null,
+          homeFlagUrl: m.teamAFlag || null,
+          awayFlagUrl: m.teamBFlag || null,
           homeScore: null, awayScore: null, homeOvers: "", striker: "",
           status: m.event || "",
           homeName: sides ? sides.home : (m.name || ""),
@@ -273,6 +275,8 @@ function useLiveSports() {
         if (!m.cover_poster && (hit.coverPoster || hit.cardPoster || hit.poster || hit.logo)) {
           m.cover_poster = hit.coverPoster || hit.cardPoster || hit.poster || hit.logo;
         }
+        if (!m.homeFlagUrl && hit.teamAFlag) m.homeFlagUrl = hit.teamAFlag;
+        if (!m.awayFlagUrl && hit.teamBFlag) m.awayFlagUrl = hit.teamBFlag;
       }
 
       const hs = matchHotstarPoster(m, hsItems);
@@ -553,22 +557,19 @@ const heroCopyParallax = {
 const LIVE_CRICKET = "cricket";
 const LIVE_SHOW    = "show";
 
-/* The scoreboard cover. A composition, not an image: nothing to fetch, correct
-   for any pair of teams, and it updates with the score. */
-function CricketCover({ match, compact = false }) {
-  const home = teamCrest(match.homeCode, match.homeFlagUrl);
-  const away = teamCrest(match.awayCode, match.awayFlagUrl);
-
-  const Side = ({ crest, code, score, overs }) => (
+function CricketSide({ crest, code, score, overs, compact }) {
+  const [crestFailed, setCrestFailed] = useState(false);
+  useEffect(() => { setCrestFailed(false); }, [crest]);
+  return (
     <div className="flex flex-col items-center gap-2 min-w-0">
       <span className={`${compact ? "w-14 h-14" : "w-20 h-20 lg:w-24 lg:h-24"}
                         rounded-full bg-white/[0.06] ring-1 ring-white/15
                         flex items-center justify-center overflow-hidden shrink-0`}>
-        {crest
-          ? <img src={crest} alt="" className="w-full h-full object-contain p-2" />
+        {crest && !crestFailed
+          ? <img src={crest} alt="" referrerPolicy="no-referrer" onError={() => setCrestFailed(true)} className="w-full h-full object-contain p-2" />
           : <span className={`${compact ? "text-base" : "text-2xl"} font-black text-white`}>{code}</span>}
       </span>
-      <span className={`${compact ? "text-[11px]" : "text-sm"} font-black uppercase tracking-widest text-gray-300`}>
+      <span className={`${compact ? "text-[11px]" : "text-sm"} font-black uppercase tracking-widest text-gray-300 max-w-[140px] truncate text-center`}>
         {code}
       </span>
       {score && (
@@ -579,14 +580,21 @@ function CricketCover({ match, compact = false }) {
       )}
     </div>
   );
+}
+
+/* The scoreboard cover. A composition, not an image: nothing to fetch, correct
+   for any pair of teams, and it updates with the score. */
+function CricketCover({ match, compact = false }) {
+  const home = teamCrest(match.homeCode, match.homeFlagUrl);
+  const away = teamCrest(match.awayCode, match.awayFlagUrl);
 
   return (
     <div className="w-full h-full flex items-center justify-center gap-6 sm:gap-12 lg:gap-16 px-4">
-      <Side crest={home} code={match.homeCode} score={match.homeScore} overs={match.homeOvers} />
+      <CricketSide crest={home} code={match.homeCode} score={match.homeScore} overs={match.homeOvers} compact={compact} />
       <span className={`${compact ? "text-[10px]" : "text-xs"} font-black uppercase tracking-[0.3em] text-gray-500 shrink-0`}>
         v
       </span>
-      <Side crest={away} code={match.awayCode} score={match.awayScore} />
+      <CricketSide crest={away} code={match.awayCode} score={match.awayScore} compact={compact} />
     </div>
   );
 }
@@ -680,10 +688,22 @@ const STACK = [                                 // front, then the two behind it
   { x: 30, scale: 0.84, z: 10, opacity: 0.7 },
 ];
 
+function pickFirstWorking(urls, failedMap, ratioMap) {
+  for (const u of urls) {
+    if (!u) continue;
+    if (failedMap?.[u]) continue;
+    if (ratioMap && ratioMap[u] === 0) continue;
+    return u;
+  }
+  return null;
+}
+
 function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
   const deckRef = useRef(null);
   const [active, setActive] = useState(0);
   const [drag, setDrag] = useState(0);          // px the front card is being dragged
+  const [failedSrcs, setFailedSrcs] = useState({});
+  const markFailed = (u) => { if (u) setFailedSrcs((p) => (p[u] ? p : { ...p, [u]: true })); };
   const heldRef = useRef(false);
   const releaseRef = useRef(0);
   const touch = useRef(null);
@@ -770,10 +790,14 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
           const isLiveSlide    = !!movie.liveKind;
           // A telecast carries its own artwork on the slide, since watch_html
           // is read once for it rather than through the shared art map.
-          const src = movie.poster || a.poster || movie.poster_url || a.cover_poster || movie.cover_poster;
+          const src = pickFirstWorking(
+            [movie.poster, a.poster, movie.poster_url, a.cover_poster, movie.cover_poster],
+            failedSrcs
+          );
           // As on desktop: the cover stands in for a match with no picture.
           const useCover = isCricketSlide && !src;
-          const logo = movie.title_logo || a.title_logo || null;
+          const rawLogo = movie.title_logo || a.title_logo || null;
+          const logo = rawLogo && !failedSrcs[rawLogo] ? rawLogo : null;
           // Same strip the desktop band shows, from the same helper.
           const meta = heroMeta(movie, a, extra[heroSlug(movie)] || {});
 
@@ -802,6 +826,7 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
                         fetchPriority={i === 0 ? "high" : "auto"}
                         loading={i === 0 ? "eager" : "lazy"} decoding="async"
                         referrerPolicy="no-referrer"
+                        onError={() => markFailed(src)}
                         className="absolute inset-x-0 top-0 w-full h-[74%] object-cover object-top"
                         style={{
                           WebkitMaskImage: "linear-gradient(to bottom, #000 60%, transparent 100%)",
@@ -811,10 +836,12 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
                       /* FanCode/other landscape match poster: shown whole across the card on a blurred wash. */
                       <>
                         <img src={src} alt="" aria-hidden="true" loading="lazy" decoding="async"
+                          referrerPolicy="no-referrer" onError={() => markFailed(src)}
                           className="absolute inset-0 w-full h-full object-cover blur-2xl scale-125 opacity-60 saturate-150" />
                         <img src={src} alt="" aria-hidden="true"
                           fetchPriority={i === 0 ? "high" : "auto"}
                           loading={i === 0 ? "eager" : "lazy"} decoding="async"
+                          referrerPolicy="no-referrer" onError={() => markFailed(src)}
                           className="absolute inset-x-0 top-12 w-full h-auto object-contain shadow-2xl shadow-black/60" />
                       </>
                     )
@@ -822,6 +849,7 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
                     <img src={src} alt="" aria-hidden="true"
                       fetchPriority={i === 0 ? "high" : "auto"}
                       loading={i === 0 ? "eager" : "lazy"} decoding="async"
+                      referrerPolicy="no-referrer" onError={() => markFailed(src)}
                       className="absolute inset-0 w-full h-full object-cover object-top" />
                   ) : null}
 
@@ -836,7 +864,7 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
 
                   <span className="absolute inset-x-0 bottom-0 px-5 pb-5 pr-24 flex flex-col items-start gap-2">
                     {logo
-                      ? <img src={logo} alt={movie.title} className="h-14 w-auto max-w-[85%] object-contain object-left drop-shadow-2xl" />
+                      ? <img src={logo} alt={movie.title} referrerPolicy="no-referrer" onError={() => markFailed(logo)} className="h-14 w-auto max-w-[85%] object-contain object-left drop-shadow-2xl" />
                       : <span className="block text-3xl font-black text-white uppercase italic tracking-tighter leading-[0.95] line-clamp-2">
                           {String(movie.title).split("(")[0].trim()}
                         </span>}
@@ -896,6 +924,12 @@ function HeroSpotlight({ movies = [], onOpen }) {
   const { backendUrl } = useContext(AppContext);
   const [extra, setExtra] = useState({});  // slug → tmdb-details (year, cert, seasons)
   const [ratio, setRatio] = useState({});  // src → width/height
+  const [failedSrcs, setFailedSrcs] = useState({});
+  const markFailed = useCallback((u) => {
+    if (!u) return;
+    setFailedSrcs((p) => (p[u] ? p : { ...p, [u]: true }));
+    setRatio((r) => (r[u] === 0 ? r : { ...r, [u]: 0 }));
+  }, []);
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
 
@@ -1116,15 +1150,20 @@ function HeroSpotlight({ movies = [], onOpen }) {
   useEffect(() => {
     slides.forEach((m) => {
       const a = pickArt(art, m);
-      const src = a.cover_poster || m.cover_poster || a.poster || m.poster || m.poster_url;
+      const src = pickFirstWorking(
+        [a.cover_poster, m.cover_poster, a.poster, m.poster, m.poster_url],
+        failedSrcs,
+        ratio
+      );
       if (!src || ratio[src] != null) return;
       const img = new Image();
+      img.referrerPolicy = "no-referrer";
       img.onload = () => setRatio((r) => (r[src] != null ? r
         : { ...r, [src]: img.naturalHeight ? img.naturalWidth / img.naturalHeight : 0 }));
-      img.onerror = () => setRatio((r) => ({ ...r, [src]: 0 }));
+      img.onerror = () => markFailed(src);
       img.src = src;
     });
-  }, [slides, art, ratio]);
+  }, [slides, art, ratio, failedSrcs, markFailed]);
 
   /* Scroll-linked parallax, the way the big streaming apps do it.
 
@@ -1226,13 +1265,18 @@ function HeroSpotlight({ movies = [], onOpen }) {
              on phones leads with the portrait poster instead. */
           /* The slide's own cover before any poster: a title from the latest
              releases has no upload row, only the TMDB backdrop it brought. */
-          const desktopSrc = a.cover_poster || movie.cover_poster || a.poster || movie.poster || movie.poster_url;
+          const desktopSrc = pickFirstWorking(
+            [a.cover_poster, movie.cover_poster, a.poster, movie.poster, movie.poster_url],
+            failedSrcs,
+            ratio
+          );
           /* The row's logo first, then whatever the slide brought — a
              telecast and the live channel each carry their own, having been
              read from watch_html directly rather than through this map. The
              phone deck already looked in both places; this one did not, so a
              slide with a logo of its own showed plain text on desktop. */
-          const logo = a.title_logo || movie.title_logo || null;
+          const rawLogo = a.title_logo || movie.title_logo || null;
+          const logo = rawLogo && !failedSrcs[rawLogo] ? rawLogo : null;
           const isLiveSlide    = !!movie.liveKind;
           const isCricketSlide = movie.liveKind === LIVE_CRICKET;
           /* The scoreboard cover exists because a board publishes no image for
@@ -1278,7 +1322,7 @@ function HeroSpotlight({ movies = [], onOpen }) {
               )}
 
               {logo
-                ? <img src={logo} alt={movie.title}
+                ? <img src={logo} alt={movie.title} referrerPolicy="no-referrer" onError={() => markFailed(logo)}
                     className="h-10 sm:h-16 lg:h-20 2xl:h-24 w-auto max-w-full object-contain drop-shadow-2xl" />
                 : <h1 className="text-xl sm:text-3xl lg:text-5xl 2xl:text-6xl font-black text-white uppercase italic tracking-tighter max-w-4xl leading-[1.05]">
                     {String(movie.title).split("(")[0].trim()}
@@ -1395,7 +1439,8 @@ function HeroSpotlight({ movies = [], onOpen }) {
                 {!useCover && desktopSrc && (
                   <img src={desktopSrc} alt="" aria-hidden="true"
                     fetchPriority={n === 0 ? "high" : "auto"} decoding="async"
-                    loading={n === 0 ? "eager" : "lazy"}
+                    loading={n === 0 ? "eager" : "lazy"} referrerPolicy="no-referrer"
+                    onError={() => markFailed(desktopSrc)}
                     className={`absolute inset-0 w-full h-full object-cover ${isCricketSlide && deskWide ? "object-top" : "object-center"}
                                 ${deskWide ? "" : "blur-3xl scale-125 opacity-70 saturate-150"}`} />
                 )}
@@ -1419,6 +1464,7 @@ function HeroSpotlight({ movies = [], onOpen }) {
                     style={heroCopyParallax} {...pauseOnHover}>
                     {desktopSrc && (
                       <img src={desktopSrc} alt=""
+                        referrerPolicy="no-referrer" onError={() => markFailed(desktopSrc)}
                         style={deskLandscape ? { aspectRatio: String(r) } : undefined}
                         className={`${deskLandscape
                                       ? "w-[min(46%,620px)] max-h-[70%] h-auto object-contain"
