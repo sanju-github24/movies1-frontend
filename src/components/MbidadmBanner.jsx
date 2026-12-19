@@ -1,85 +1,105 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from "react";
+import { scheduleAfterRender } from "../utils/deferAdLoad";
 
 const MbidadmBanner = () => {
   const containerRef = useRef(null);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    const mountNode = containerRef.current;
+    if (!mountNode) return;
 
-    // Clear any previous elements inside the container to prevent duplicates
-    containerRef.current.innerHTML = '';
+    let observer = null;
+    let resizeObs = null;
+    let fallbackTimer = null;
 
-    // Create the banner container element
-    const adPlaceholder = document.createElement('div');
-    adPlaceholder.setAttribute('data-banner-id', '2026421');
-    containerRef.current.appendChild(adPlaceholder);
-
-    // Create the script element to initialize/run the ad
-    const script = document.createElement('script');
-    script.async = true;
-    script.src = `https://js.mbidadm.com/static/scripts.js?cb=${Date.now()}`;
-    script.setAttribute('data-admpid', '452435');
-
-    script.onerror = () => {
-      // Safely catch AdBlocker (net::ERR_BLOCKED_BY_CLIENT) without crashing React
-      setLoaded(false);
-      if (containerRef.current) {
-        containerRef.current.innerHTML = '';
+    const hasRealAd = () => {
+      const placeholder = mountNode.querySelector("[data-banner-id]") || mountNode;
+      const candidates = placeholder.querySelectorAll("iframe, img, ins, a, div");
+      for (const el of candidates) {
+        if (el.tagName === "IMG" && (!el.complete || el.naturalHeight <= 0)) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.height >= 16 && rect.width >= 50) return true;
       }
+      return false;
     };
 
-    // Append script to container to run it in the context of the placeholder
-    containerRef.current.appendChild(script);
+    const syncLoaded = () => {
+      if (hasRealAd()) setLoaded(true);
+    };
 
-    // Periodic check to verify if ad content or iframe has loaded inside the placeholder
-    let attempts = 0;
-    const interval = setInterval(() => {
-      attempts++;
-      if (containerRef.current) {
-        const iframe = containerRef.current.querySelector('iframe');
-        const placeholder = containerRef.current.querySelector('[data-banner-id]');
-        const hasContent = placeholder && (placeholder.children.length > 0 || placeholder.innerHTML.trim() !== '');
+    const cancelDeferred = scheduleAfterRender(() => {
+      mountNode.innerHTML = "";
 
-        if (iframe || hasContent) {
-          setLoaded(true);
-          clearInterval(interval);
-        }
+      const adPlaceholder = document.createElement("div");
+      adPlaceholder.setAttribute("data-banner-id", "2026421");
+      mountNode.appendChild(adPlaceholder);
+
+      if (typeof MutationObserver === "function") {
+        observer = new MutationObserver(() => {
+          syncLoaded();
+          mountNode.querySelectorAll("img, iframe").forEach((node) => {
+            if (!node.dataset.adBound) {
+              node.dataset.adBound = "1";
+              node.addEventListener("load", syncLoaded, { once: true });
+            }
+          });
+        });
+        observer.observe(mountNode, { childList: true, subtree: true, attributes: true });
       }
 
-      // Stop checking after 6 seconds (12 attempts)
-      if (attempts > 12) {
-        clearInterval(interval);
+      if (typeof ResizeObserver === "function") {
+        resizeObs = new ResizeObserver(syncLoaded);
+        resizeObs.observe(adPlaceholder);
       }
-    }, 500);
+
+      const script = document.createElement("script");
+      script.async = true;
+      script.src = `https://js.mbidadm.com/static/scripts.js?cb=${Date.now()}`;
+      script.setAttribute("data-admpid", "452435");
+      script.onload = syncLoaded;
+      script.onerror = () => {
+        setLoaded(false);
+        mountNode.innerHTML = "";
+      };
+
+      mountNode.appendChild(script);
+      fallbackTimer = window.setTimeout(syncLoaded, 1500);
+    }, 2000);
 
     return () => {
-      clearInterval(interval);
-      // Cleanup script and elements when component unmounts
-      if (containerRef.current) {
-        containerRef.current.innerHTML = '';
-      }
+      cancelDeferred();
+      if (observer) observer.disconnect();
+      if (resizeObs) resizeObs.disconnect();
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      mountNode.innerHTML = "";
     };
   }, []);
 
   return (
-    <div 
-      className="w-full flex-col items-center justify-center my-6 px-4"
-      style={{ display: loaded ? 'flex' : 'none' }}
+    <div
+      aria-hidden={!loaded || undefined}
+      className={
+        loaded
+          ? "w-full flex flex-col items-center justify-center my-6 px-4"
+          : "w-full h-0 overflow-hidden m-0 p-0 border-0 pointer-events-none"
+      }
     >
-      {/* Sleek, premium wrapper to hold the ad banner with proper spacing */}
-      <div 
-        className="relative flex flex-col items-center justify-center p-2 rounded-2xl bg-neutral-900/40 border border-white/5 shadow-2xl transition-all duration-300 hover:border-white/10"
-        style={{ minWidth: '320px', minHeight: '110px' }}
+      <div
+        className={
+          loaded
+            ? "relative flex flex-col items-center justify-center p-2 rounded-2xl bg-neutral-900/40 border border-white/5 shadow-2xl transition-all duration-300 hover:border-white/10 min-w-[min(320px,100%)] sm:min-w-[320px] min-h-[110px] max-w-full"
+            : "w-full"
+        }
       >
-        {/* Tiny placeholder/tag indicator */}
-        <span className="absolute top-1 right-3 text-[9px] font-semibold tracking-wider text-gray-500/60 uppercase pointer-events-none">
-          Advertisement
-        </span>
-        
-        {/* The actual ad container targeted by ref */}
-        <div 
-          ref={containerRef} 
+        {loaded && (
+          <span className="absolute top-1 right-3 text-[9px] font-semibold tracking-wider text-gray-500/60 uppercase pointer-events-none">
+            Advertisement
+          </span>
+        )}
+
+        <div
+          ref={containerRef}
           className="w-full flex justify-center items-center overflow-hidden rounded-xl"
         />
       </div>
