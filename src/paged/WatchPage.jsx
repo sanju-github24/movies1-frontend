@@ -545,11 +545,70 @@ const WatchHtmlPage = () => {
      moment after the art does, and fades in rather than cutting. */
   const { trailerMp4: heroTrailer } = useMp4Trailer(movieMeta);
 
+  // Respect prefers-reduced-motion and Data Saver (navigator.connection.saveData):
+  // under either, keep only the static backdrop without autoplaying trailer video.
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return false;
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+  const [saveData, setSaveData] = useState(() => {
+    if (typeof navigator === "undefined") return false;
+    return Boolean(navigator.connection?.saveData);
+  });
+  const [heroInView, setHeroInView] = useState(true);
+  const [tabVisible, setTabVisible] = useState(() => (typeof document === "undefined" ? true : !document.hidden));
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncMotion = () => setPrefersReducedMotion(mq.matches);
+    syncMotion();
+    mq.addEventListener?.("change", syncMotion);
+    return () => mq.removeEventListener?.("change", syncMotion);
+  }, []);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.connection) return;
+    const conn = navigator.connection;
+    const syncConn = () => setSaveData(Boolean(conn.saveData));
+    syncConn();
+    conn.addEventListener?.("change", syncConn);
+    return () => conn.removeEventListener?.("change", syncConn);
+  }, []);
+
+  useEffect(() => {
+    setHeroTrailerReady(false);
+    setHeroTrailerFailed(false);
+  }, [heroTrailer]);
+
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]) setHeroInView(entries[0].isIntersecting);
+      },
+      { threshold: 0.1 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [movieMeta?.slug]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setTabVisible(!document.hidden);
+    onVis();
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  const allowTrailerAutoplay = !prefersReducedMotion && !saveData;
+
   /* Once the trailer is really running, the words step out of its way: the
      line of facts and the description fade down, the title stays, and the
      buttons stay. On desktop, hovering the title logo brings them back; on
      touch devices there is no hover transition when tapping Watch Now. */
-  const heroPlaying = !!heroTrailer && heroTrailerOn && heroTrailerReady;
+  const heroPlaying = Boolean(heroTrailer && allowTrailerAutoplay && !heroTrailerFailed && heroTrailerOn && heroTrailerReady);
   const heroQuiet = heroPlaying && !heroHover;
   const [tmdbMeta, setTmdbMeta] = useState(null);
   /* Suggestions for the paused/desktop overlay: our library first (shared
@@ -655,6 +714,21 @@ const WatchHtmlPage = () => {
     document.body.classList.toggle("player-open", !!showOverlay);
     return () => document.body.classList.remove("player-open");
   }, [showOverlay]);
+  const heroShouldPlay = Boolean(
+    heroTrailer && allowTrailerAutoplay && !heroTrailerFailed && heroTrailerOn && heroInView && tabVisible && !showOverlay
+  );
+  useEffect(() => {
+    const vid = heroVideoRef.current;
+    if (!vid) return;
+    if (heroShouldPlay) {
+      const playAttempt = vid.play?.();
+      if (playAttempt && typeof playAttempt.catch === "function") {
+        playAttempt.catch(() => {});
+      }
+    } else {
+      vid.pause?.();
+    }
+  }, [heroShouldPlay, heroTrailer]);
   const [finalSource, setFinalSource] = useState(null);
   const [mxResolving, setMxResolving] = useState(false);
   const [resolvingLabel, setResolvingLabel] = useState("");
@@ -2703,11 +2777,11 @@ const WatchHtmlPage = () => {
           )}
           {/* Full-bleed trailer starts at top:0 behind the transparent header
               and crossfades over the backdrop once playable frames arrive. */}
-          {heroTrailer && heroTrailerOn && !heroTrailerFailed && (
+          {heroTrailer && allowTrailerAutoplay && !heroTrailerFailed && (
             <video
               ref={heroVideoRef}
               src={heroTrailer}
-              autoPlay
+              autoPlay={heroShouldPlay}
               muted={heroMuted}
               loop
               playsInline
@@ -2715,7 +2789,7 @@ const WatchHtmlPage = () => {
               onCanPlay={() => setHeroTrailerReady(true)}
               onPlaying={() => setHeroTrailerReady(true)}
               onError={() => { setHeroTrailerFailed(true); setHeroTrailerReady(false); }}
-              className={`absolute inset-0 w-full h-full object-cover scale-[1.12] sm:scale-[1.2] origin-center transition-opacity duration-700 ${heroTrailerReady ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+              className={`absolute inset-0 w-full h-full object-cover scale-[1.12] sm:scale-[1.2] origin-center transition-opacity duration-700 ${heroPlaying ? "opacity-100" : "opacity-0 pointer-events-none"}`}
             />
           )}
           {/* Three directional readability gradients (right/top stay clear):
@@ -2739,7 +2813,7 @@ const WatchHtmlPage = () => {
         {/* Where a streaming service puts them, and the only chrome the
             trailer gets. Smaller on a phone, and on the trailer strip there,
             clear of the server buttons. */}
-        {heroTrailer && !heroTrailerFailed && (
+        {heroTrailer && allowTrailerAutoplay && !heroTrailerFailed && (
           <div className="max-sm:top-[calc(4rem_+_env(safe-area-inset-top,0px)_+_8px)] max-sm:right-4 touch-land:top-[calc(4rem_+_env(safe-area-inset-top,0px)_+_8px)] touch-land:right-4 touch-land:bottom-auto absolute z-20 flex items-center gap-2 sm:top-auto sm:bottom-10 sm:right-8 sm:gap-3">
             <button onClick={() => setHeroMuted((m) => !m)} aria-label={heroMuted ? "Unmute trailer" : "Mute trailer"}
               className="group flex h-11 w-11 items-center justify-center touch-manipulation">
