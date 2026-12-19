@@ -2756,7 +2756,7 @@ const WatchHtmlPage = () => {
           <div className="flex items-center gap-3">
             <button onClick={() => navigate(-1)}
               aria-label="Go back"
-              className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-black/35 hover:bg-black/55 active:bg-black/65 border border-white/20 transition-[transform,opacity] group touch-manipulation">
+              className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-black/30 hover:bg-black/50 active:bg-black/60 border border-white/15 transition-[transform,opacity] group touch-manipulation">
               <ArrowLeft size={18} className="text-gray-100 group-hover:text-white" />
             </button>
             {/* Fixed size and place, so the mark does not shift as it loads. */}
