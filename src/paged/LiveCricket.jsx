@@ -10,8 +10,9 @@ import LiveTabsSection from "../components/LiveTabsSection";
 /* LivePageNavbar removed — the rail is the site's navigation. */
 
 const LiveHero = () => (
-  <div className="relative h-[320px] sm:h-[420px] bg-cover bg-center" style={{ backgroundImage: "url('/live-cricket.png')" }}>
+  <div data-hero="1" className="relative h-[320px] sm:h-[420px] bg-cover bg-center" style={{ backgroundImage: "url('/live-cricket.png')" }}>
     <div className="absolute inset-0 bg-black/60" />
+    <div className="absolute inset-0 bg-gradient-to-t from-gray-900 via-transparent to-black/30" />
   </div>
 );
 
@@ -119,6 +120,7 @@ const LiveCricket = () => {
     <div className="min-h-screen bg-gray-900 text-white">
       <LiveHero />
 
+      <div className="sm:pointer-fine:pl-[72px]">
       <section className="max-w-[1800px] mx-auto px-4 sm:px-8 py-10">
         
         {/* SECTION 1: ONGOING TOURNAMENTS */}
@@ -168,6 +170,7 @@ const LiveCricket = () => {
         )}
 
       </section>
+      </div>
     </div>
   );
 };

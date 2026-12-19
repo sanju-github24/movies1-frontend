@@ -1306,7 +1306,7 @@ function HeroSpotlight({ movies = [], onOpen }) {
           with no sign that four more titles sat behind it. */}
       <MobileHeroDeck slides={slides} art={art} extra={extra} heroSlug={heroSlug} onOpen={onOpen} />
 
-      <div ref={shellRef}
+      <div ref={shellRef} data-hero="1"
         className="hidden sm:block relative h-[74dvh] min-h-[460px] max-h-[780px] will-change-transform origin-top
                    overflow-hidden"
         aria-roledescription="carousel" aria-label="Newest releases">

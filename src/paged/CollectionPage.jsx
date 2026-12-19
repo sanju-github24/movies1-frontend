@@ -113,17 +113,18 @@ export default function CollectionPage() {
       </Helmet>
 
       {/* The collection's own art, not the first film's. */}
-      <section className="relative h-[46vh] min-h-[320px] overflow-hidden">
+      <section data-hero="1" className="relative h-[46vh] min-h-[320px] overflow-hidden">
         {data.backdrop && <img src={data.backdrop} alt="" className="absolute inset-0 h-full w-full object-cover" />}
         <div className="absolute inset-0 bg-gradient-to-r from-black via-black/70 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#0b0b0f] to-transparent" />
 
         <button onClick={() => navigate(-1)}
-          className="absolute left-6 top-6 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/40 text-white backdrop-blur-md transition hover:bg-black/70">
+          className="absolute left-6 sm:pointer-fine:left-[88px] top-6 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/40 text-white backdrop-blur-md transition hover:bg-black/70">
           <ArrowLeft className="h-5 w-5" />
         </button>
 
-        <div className="relative z-10 mx-auto flex h-full max-w-[1500px] flex-col justify-end px-6 pb-10 sm:px-12">
+        <div className="relative z-10 h-full sm:pointer-fine:pl-[72px]">
+        <div className="mx-auto flex h-full max-w-[1500px] flex-col justify-end px-6 pb-10 sm:px-12">
           <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-gray-400">
             <Clapperboard className="h-4 w-4" /> Collection
           </div>
@@ -134,8 +135,10 @@ export default function CollectionPage() {
             {parts.length > 0 && <> · <span className="text-gray-300">all streaming</span></>}
           </p>
         </div>
+        </div>
       </section>
 
+      <div className="sm:pointer-fine:pl-[72px]">
       <section className="mx-auto max-w-[1500px] px-6 py-10 sm:px-12">
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
           {parts.map((p) => {
@@ -172,6 +175,7 @@ export default function CollectionPage() {
           })}
         </div>
       </section>
+      </div>
     </div>
   );
 }

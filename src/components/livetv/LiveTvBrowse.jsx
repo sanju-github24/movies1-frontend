@@ -85,7 +85,7 @@ function LiveHero({ slides, onPlay }) {
   const ch = slides[i];
   if (!ch) return null;
   return (
-    <section className="relative overflow-hidden h-[340px] sm:h-[460px] lg:h-[520px]"
+    <section data-hero="1" className="relative overflow-hidden h-[340px] sm:h-[460px] lg:h-[520px]"
       onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} aria-roledescription="carousel" aria-label="Featured live channels">
       {/* Ambient: the logo, huge and blurred, and a faint LIVE behind everything. */}
       {ch.logo && (
@@ -96,6 +96,7 @@ function LiveHero({ slides, onPlay }) {
       <div className="absolute inset-0 bg-gradient-to-r from-[#07070f] via-[#07070f]/80 to-transparent" />
       <div className="absolute inset-0 bg-gradient-to-t from-[#07070f] via-transparent to-[#07070f]/60" />
 
+      <div className="relative h-full sm:pointer-fine:pl-[72px]">
       <div key={ch.key} className="relative h-full max-w-[1500px] mx-auto px-4 sm:px-8 lg:px-12 flex flex-col justify-center gap-5 sm:gap-6 animate-in fade-in slide-in-from-bottom-2 duration-500">
         <div className="flex items-center gap-4 sm:gap-6">
           <span className="shrink-0 flex items-center justify-center w-20 h-20 sm:w-32 sm:h-32 rounded-2xl sm:rounded-3xl bg-[#16161f] ring-1 ring-white/10 shadow-2xl shadow-black/60 overflow-hidden">
@@ -120,9 +121,10 @@ function LiveHero({ slides, onPlay }) {
           </button>
         </div>
       </div>
+      </div>
 
       {slides.length > 1 && (
-        <div className="absolute bottom-5 sm:bottom-8 inset-x-0 flex justify-center gap-1.5">
+        <div className="absolute bottom-5 sm:bottom-8 inset-x-0 sm:pointer-fine:pl-[72px] flex justify-center gap-1.5">
           {slides.map((s, n) => (
             <button key={s.key} type="button" onClick={() => setI(n)} aria-label={`Show ${s.name}`} aria-current={n === i}
               className={`h-1.5 rounded-full transition-all ${n === i ? "w-6 bg-white" : "w-1.5 bg-white/30 hover:bg-white/60"}`} />
@@ -220,6 +222,7 @@ export default function LiveTvBrowse({ channels, activeKey, onPlay, showHero = t
     <div>
       {showHero && !q && featured.length > 0 && <LiveHero slides={featured} onPlay={onPlay} />}
 
+      <div className="sm:pointer-fine:pl-[72px]">
       <div className="max-w-[1500px] mx-auto px-4 sm:px-8 lg:px-12 pt-6 sm:pt-8 pb-16">
         {/* Header: title, search, language */}
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 mb-8 sm:mb-10">
@@ -292,6 +295,7 @@ export default function LiveTvBrowse({ channels, activeKey, onPlay, showHero = t
             )}
           </>
         )}
+      </div>
       </div>
     </div>
   );

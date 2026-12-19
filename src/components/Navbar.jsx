@@ -73,7 +73,7 @@ const labelDelay = (open, i) => ({ transitionDelay: open ? `${50 + i * 22}ms` : 
 
 
 // Pages with a phone top bar of their own (the watch page, not its search).
-const OWN_TOP = /^\/watch\/(?!search(?:\/|$))[^/]+/;
+const OWN_TOP = /^(?:\/$|\/sports\/?$|\/watch(?:\/(?!search(?:\/|$)).*)?$|\/live-stream\/?$|\/movie\/[^/]+|\/collection\/[^/]+|\/live-cricket\/?$)/;
 
 const Navbar = ({ overHero: overHeroProp }) => {
   const navigate = useNavigate();
@@ -114,7 +114,7 @@ const Navbar = ({ overHero: overHeroProp }) => {
       return;
     }
     const update = () => {
-      const heroEl = document.querySelector("[data-watch-hero]");
+      const heroEl = document.querySelector("[data-watch-hero], [data-hero]");
       const heroH = heroEl?.offsetHeight || window.innerHeight * 0.84;
       const passed = window.scrollY >= heroH * 0.6;
       if (passed !== heroSolidRef.current) {

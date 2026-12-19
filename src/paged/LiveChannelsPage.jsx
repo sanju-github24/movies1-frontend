@@ -837,10 +837,11 @@ const LiveChannelsPage = () => {
       <style>{GLOBAL_CSS}</style>
 
       {/* What the admin has on air, first. */}
-      <LiveNowRow className="pt-5 pb-2" />
+      <LiveNowRow className="pt-5 pb-2 sm:pointer-fine:pl-[72px]" />
 
       {/* ══ FEED ERROR BANNER ════════════════════════════════════════════════ */}
       {feedError && (
+        <div className="sm:pointer-fine:pl-[72px]">
         <div style={{
           display: "flex", alignItems: "center", gap: 10,
           padding: "10px 20px",
@@ -849,6 +850,7 @@ const LiveChannelsPage = () => {
         }}>
           <Icon.AlertCircle width={15} height={15} style={{ flexShrink: 0 }} />
           Could not reach the channel feed. Some bundles may not load. Check your connection and refresh.
+        </div>
         </div>
       )}
 

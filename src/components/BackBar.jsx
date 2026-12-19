@@ -67,7 +67,18 @@ export function useGoBack() {
 
 /* Pages that draw a back control of their own in the same place. A second one
    right above it would be two buttons that do the same thing. */
-const OWN_BACK = [/^\/live-stream/, /^\/music\/search/, /^\/music\/track\//, /^\/news/, /^\/watch\/[^/]+/];
+const OWN_BACK = [
+  /^\/live-stream/,
+  /^\/music\/search/,
+  /^\/music\/track\//,
+  /^\/news/,
+  /^\/sports\/?$/,
+  /^\/watch\/?$/,
+  /^\/watch\/(?!search(?:\/|$))[^/]+/,
+  /^\/movie\/[^/]+/,
+  /^\/collection\/[^/]+/,
+  /^\/live-cricket\/?$/,
+];
 
 /* Phones: sits in the blue top bar, beside the menu. */
 export function MobileBackButton() {

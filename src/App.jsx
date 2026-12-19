@@ -263,7 +263,16 @@ const AppContent = () => {
     || /^\/live-cricket\/player\/[^/]+$/.test(location.pathname)
     || location.pathname === "/live-cricket-tv";
   const isAdminPath = location.pathname.startsWith("/admin");
-  const overHero = /^\/watch\/(?!search(?:\/|$))[^/]+/.test(location.pathname);
+  const overHero =
+    location.pathname === "/" ||
+    /^\/sports\/?$/.test(location.pathname) ||
+    (/^\/watch(\/.*)?$/.test(location.pathname) && !/^\/watch\/search(\/|$)/.test(location.pathname)) ||
+    /^\/live-stream\/?$/.test(location.pathname) ||
+    /^\/movie\/[^/]+/.test(location.pathname) ||
+    /^\/collection\/[^/]+/.test(location.pathname) ||
+    /^\/live-cricket\/?$/.test(location.pathname);
+  // Home (/) already pulls its HeroSpotlight and lower bands flush under the rail via sm:-ml-[72px].
+  const flushHero = overHero && location.pathname !== "/";
 
   const hideNavbar =
     authPaths.includes(location.pathname) ||
@@ -285,7 +294,7 @@ const AppContent = () => {
        it — the home page's hero has to stay pinned while the catalogue scrolls
        over it. `clip` stops the same horizontal overflow without creating a
        scrollport. */
-    <div className={`bg-black min-h-screen text-white relative overflow-x-clip ${!hideNavbar ? `sm:pl-[72px] ${overHero ? "sm:pointer-fine:pl-0" : ""}` : ""}`}>
+    <div className={`bg-black min-h-screen text-white relative overflow-x-clip ${!hideNavbar ? `sm:pl-[72px] ${flushHero ? "sm:pointer-fine:pl-0" : ""}` : ""}`}>
       <TopLoader />
       <LockoutOverlay />
       <ToastContainer position="top-center" autoClose={3000} theme="dark" />
@@ -416,7 +425,7 @@ const AppContent = () => {
 
       {/* Bottom Ad slots and scripts for all pages except admin */}
       {!isAdminPath && (
-        <div className={overHero ? "sm:pointer-fine:pl-[72px]" : undefined}>
+        <div className={flushHero ? "sm:pointer-fine:pl-[72px]" : undefined}>
           <MbidadmBanner key={`banner-bottom-${location.pathname}`} />
           <AdScriptLoader />
           <PopAdsScript />
@@ -428,7 +437,7 @@ const AppContent = () => {
           Without this the language collections had nothing pointing at them:
           the navbar's dropdown renders no markup until it is opened. */}
       {!hideNavbar && (
-        <div className={overHero ? "sm:pointer-fine:pl-[72px]" : undefined}>
+        <div className={flushHero ? "sm:pointer-fine:pl-[72px]" : undefined}>
           <SiteFooter />
         </div>
       )}

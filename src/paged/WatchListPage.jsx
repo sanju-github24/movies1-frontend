@@ -1094,14 +1094,14 @@ const WatchListPage = () => {
 
 
       {showSearch ? (
-        <div className="pt-20 pb-24 md:pb-0">
+        <div className="pt-20 pb-24 md:pb-0 sm:pointer-fine:pl-[72px]">
           <SearchPage />
         </div>
       ) : (
         <>
           {/* ── Hero ── */}
           {heroMovies.length > 0 && (
-            <div className="relative h-[65vh] sm:h-[90vh] w-full overflow-hidden bg-black">
+            <div data-hero="1" className="relative h-[65vh] sm:h-[90vh] w-full overflow-hidden bg-black">
               {heroMovies.map((movie, idx) => {
                 const liveMovieData = (movie.source === "local"
                   ? (allMovies.find(m => m.slug === movie.slug) || movie)
@@ -1143,7 +1143,7 @@ const WatchListPage = () => {
                         )}
                       </div>
                     )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-gray-950 via-gray-950/20 to-transparent flex flex-col justify-end p-6 sm:p-20 z-20 pointer-events-none">
+                    <div className="absolute inset-0 bg-gradient-to-t from-gray-950 via-gray-950/20 to-transparent flex flex-col justify-end p-6 sm:p-20 sm:pointer-fine:pl-[128px] z-20 pointer-events-none">
                       <div className="max-w-4xl space-y-4 sm:space-y-6 pointer-events-auto">
                         <div className={`space-y-4 sm:space-y-6 transition-opacity duration-1000 ${!infoVisible ? "opacity-40" : "opacity-100"}`}>
                           <div className="h-16 sm:h-28 md:h-36 w-[280px] sm:w-[450px] flex items-end">
@@ -1213,7 +1213,7 @@ const WatchListPage = () => {
                   </div>
                 );
               })}
-              <div className="hidden sm:flex absolute bottom-10 left-10 z-20 items-center gap-2">
+              <div className="hidden sm:flex absolute bottom-10 left-10 sm:pointer-fine:left-[128px] z-20 items-center gap-2">
                 {heroMovies.map((_, idx) => (
                   <button key={idx} onClick={() => setCurrentSlide(idx)}
                     className={`transition-all duration-500 rounded-full h-1.5 ${idx === currentSlide ? "w-10 bg-blue-500 shadow-[0_0_100px_#3b82f6]" : "w-2 bg-white/30"}`} />
@@ -1223,7 +1223,7 @@ const WatchListPage = () => {
           )}
 
           {/* ── Main content ── */}
-          <main className="relative z-20 pb-32 md:pb-32 mt-4">
+          <main className="relative z-20 pb-32 md:pb-32 mt-4 sm:pointer-fine:pl-[72px]">
             {continueList.length > 0 && (
               <div className="mb-12 w-full overflow-visible">
                 <h2 className="text-xl font-bold text-blue-400 mb-6 flex items-center gap-2 uppercase tracking-widest mx-6 sm:mx-20 font-black">

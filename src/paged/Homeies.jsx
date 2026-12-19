@@ -2271,6 +2271,7 @@ export default function Homeies({ searchTerm }) {
         {/* ── HERO ── */}
         <HeroSection />
 
+        <div className="sm:pointer-fine:pl-[72px]">
         <div className="w-full max-w-[1800px] mx-auto px-4 sm:px-6 lg:px-8 2xl:px-12">
 
           <h1 className="sr-only">Live cricket scores, highlights and fixtures</h1>
@@ -2333,6 +2334,7 @@ export default function Homeies({ searchTerm }) {
             </div>
           </div>
 
+        </div>
         </div>
       </main>
     </div>

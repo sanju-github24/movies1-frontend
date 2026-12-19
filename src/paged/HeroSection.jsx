@@ -424,7 +424,7 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
   const icon = isUpcoming ? <Clock className="w-4 h-4" aria-hidden="true"/> : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>;
 
   return (
-    <div className="relative z-10 flex flex-col justify-end h-full px-6 sm:px-[4%] pb-14 sm:pb-16 pt-6 sm:max-w-[54%] lg:max-w-[46%]">
+    <div className="relative z-10 flex flex-col justify-end h-full px-6 sm:px-[4%] sm:pointer-fine:pl-[calc(72px+3.5%)] pb-14 sm:pb-16 pt-6 sm:max-w-[54%] sm:pointer-fine:max-w-[60%] lg:max-w-[46%] lg:pointer-fine:max-w-[52%]">
       <div className="mb-2.5">
         {isLive && (
           <span className="inline-flex items-center gap-1.5 rounded-[3px] bg-[#f55505] px-2.5 py-1 text-[11px] sm:text-xs font-extrabold italic uppercase tracking-wider text-white">
@@ -1133,10 +1133,10 @@ export default function HeroSection(){
     return(
       <>
         <div className="sm:hidden mx-4 aspect-[3/4] w-[calc(100%-52px)] rounded-2xl bg-white/[0.04] shimmer" />
-        <section className="hidden sm:block relative w-full overflow-hidden bg-[#07090d]"
+        <section data-hero="1" className="hidden sm:block relative w-full overflow-hidden bg-[#07090d]"
           style={{height:"clamp(380px,48vw,560px)"}}>
           <div className="absolute inset-0 shimmer"/>
-          <div className="relative z-10 flex flex-col justify-end h-full px-[4%] pb-14">
+          <div className="relative z-10 flex flex-col justify-end h-full px-[4%] sm:pointer-fine:pl-[calc(72px+3.5%)] pb-14">
             <div className="h-5 w-16 rounded bg-white/[0.06] mb-3"/>
             <div className="h-10 w-80 rounded-xl bg-white/[0.06] mb-3"/>
             <div className="h-4 w-56 rounded bg-white/[0.06] mb-5"/>
@@ -1160,7 +1160,7 @@ export default function HeroSection(){
       </div>
 
       {/* Desktop: AllrounderLive full-bleed hero layout */}
-      <section className="hidden sm:block relative w-full overflow-hidden bg-[#07090d]"
+      <section data-hero="1" className="hidden sm:block relative w-full overflow-hidden bg-[#07090d]"
         style={{height:"clamp(380px,48vw,560px)"}}>
 
         <div className="absolute inset-0 transition-opacity duration-300" style={{opacity:transitioning?0:1}}>
@@ -1172,7 +1172,7 @@ export default function HeroSection(){
         {slides.length>1&&(
           <>
             <button onClick={()=>{goPrev();resetTimer();}} aria-label="Previous match"
-              className="absolute left-2 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
+              className="absolute left-2 sm:pointer-fine:left-[76px] top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
                          flex items-center justify-center text-white/85 hover:text-white
                          drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:-translate-x-0.5 transition-all
                          focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
@@ -1190,7 +1190,7 @@ export default function HeroSection(){
 
         {/* Bottom-left pill pagination dots matching AllrounderLive */}
         {slides.length>1&&(
-          <div className="absolute bottom-5 sm:bottom-6 left-[4%] z-20 flex items-center gap-1.5">
+          <div className="absolute bottom-5 sm:bottom-6 left-[4%] sm:pointer-fine:left-[calc(72px+3.5%)] z-20 flex items-center gap-1.5">
             {slides.map((_,i)=>(
               <button key={i} onClick={()=>handleSelect(i)} aria-label={`Match ${i+1}`}
                 aria-current={i===activeIdx}

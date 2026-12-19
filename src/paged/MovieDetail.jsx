@@ -11,7 +11,7 @@ import { v4 as uuidv4 } from "uuid";
 import { toast } from "react-toastify";
 import EmojiPicker from "emoji-picker-react";
 // ✅ Import Icons for a more modern look
-import { Download, Share2, MessageSquare, Trash2, Copy, Tv, Play, Plus, Check, X, Star, Volume2, VolumeX, Pause } from "lucide-react";
+import { Download, Share2, MessageSquare, Trash2, Copy, Tv, Play, Plus, Check, X, Star, Volume2, VolumeX, Pause, ArrowLeft } from "lucide-react";
 import { useTitleEpisodes } from "../utils/titleEpisodes";
 import { inMyList, toggleMyList } from "../utils/myList";
 // Note: Film and Monitor icons removed based on request
@@ -275,7 +275,7 @@ const MovieDetail = () => {
           the same whether or not a trailer exists. The scrims are two, not
           one: left-to-right so the words sit on something dark, and bottom-up
           so the hero dissolves into the page instead of ending at a line. */}
-      <section className="relative w-full h-[78vh] min-h-[520px] max-h-[860px] overflow-hidden">
+      <section data-hero="1" className="relative w-full h-[78vh] min-h-[520px] max-h-[860px] overflow-hidden">
         {trailerMp4 && trailerOn ? (
           <video
             ref={trailerRef}
@@ -290,7 +290,17 @@ const MovieDetail = () => {
         <div className="absolute inset-0 bg-gradient-to-r from-black via-black/75 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#0b0b0f] via-[#0b0b0f]/20 to-black/40" />
 
-        <div className="relative z-10 h-full max-w-[1500px] mx-auto px-6 sm:px-12 flex flex-col justify-end pb-16">
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          aria-label="Go back"
+          className="hidden sm:inline-flex items-center justify-center w-10 h-10 rounded-full border border-white/20 bg-black/40 text-white backdrop-blur-md hover:bg-black/70 transition absolute top-5 left-6 sm:pointer-fine:left-[88px] z-30"
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+
+        <div className="relative z-10 h-full sm:pointer-fine:pl-[72px]">
+        <div className="h-full max-w-[1500px] mx-auto px-6 sm:px-12 flex flex-col justify-end pb-16">
           <div className="max-w-2xl">
             {titleLogo ? (
               <img src={titleLogo} alt={movieTitle}
@@ -356,6 +366,7 @@ const MovieDetail = () => {
             </div>
           </div>
         </div>
+        </div>
 
         {/* Trailer controls, where a streaming service puts them. */}
         {trailerMp4 && (
@@ -376,7 +387,7 @@ const MovieDetail = () => {
           A film that belongs to a set says so, and the set is a page of its
           own. Shown only when TMDB names one, which is never for a TV title. */}
       {collection && (
-        <section className="max-w-[1500px] mx-auto px-6 sm:px-12 pt-10">
+        <section className="max-w-[1500px] mx-auto px-6 sm:px-12 sm:pointer-fine:pl-[calc(72px+3rem)] pt-10">
           <Link to={`/collection/${collection.id}`}
             className="group relative flex items-center gap-5 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] p-4 transition hover:border-white/25 hover:bg-white/[0.07]">
             {collection.backdrop && (
@@ -399,7 +410,7 @@ const MovieDetail = () => {
 
       {/* ── Actors ───────────────────────────────────────────────────────── */}
       {cast.length > 0 && (
-        <section className="max-w-[1500px] mx-auto px-6 sm:px-12 pt-10 pb-4">
+        <section className="max-w-[1500px] mx-auto px-6 sm:px-12 sm:pointer-fine:pl-[calc(72px+3rem)] pt-10 pb-4">
           <h2 className="text-2xl font-bold text-white mb-5">Actors</h2>
           <div className="flex gap-5 overflow-x-auto pb-3 -mx-1 px-1">
             {cast.map((c) => (
@@ -419,7 +430,7 @@ const MovieDetail = () => {
         </section>
       )}
 
-      <div className="flex justify-center w-full px-2 sm:px-6 pb-10">
+      <div className="flex justify-center w-full px-2 sm:px-6 sm:pointer-fine:pl-[96px] pb-10">
       {/* SEO */}
       <Helmet>
         {/* The resolutions and languages replace the two competitors' names that
