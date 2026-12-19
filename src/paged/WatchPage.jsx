@@ -35,7 +35,7 @@ import LiveViewer from "../components/LiveViewer";
 import { absUrl, jsonLd, titleForSearch, downloadFacets, facetPhrase, languagesFrom, humanList } from "../utils/seo.js";
 import {
   Loader2, Star, Play, ShieldCheck, ArrowLeft, List, MonitorPlay, Video, Zap, Database, Clock, Globe, AlertCircle, ChevronDown, Monitor, Cpu, Download, X, Languages, Settings, Eye, Film, Tv2, Shield, Signal, Users, VolumeX, Volume2, Pause,
-  Search, LayoutList, LayoutGrid, ArrowDownNarrowWide, ArrowUpNarrowWide, ChevronUp, Plus, Check
+  Search, LayoutList, LayoutGrid, ArrowDownNarrowWide, ArrowUpNarrowWide, ChevronUp, Plus, Check, GripVertical
 } from "lucide-react";
 
 /* ===== Safe URI ===== */
@@ -570,6 +570,7 @@ const WatchHtmlPage = () => {
 
   /* ── The admin's arranging: drag (or ◀ ▶ on a phone), then save. ── */
   const [arranging, setArranging] = useState(null);   // ids being arranged, or null
+  const [touchDragId, setTouchDragId] = useState(null);
   const [orderNote, setOrderNote] = useState("");
   const dragIdRef = useRef(null);
   const moveServer = (id, toIndex) => setArranging((list) => {
@@ -2775,62 +2776,152 @@ const WatchHtmlPage = () => {
                 and falls back to Omega. The admin sees them here, to arrange a
                 title's order. */}
             {isAdmin && availableServers.length > 0 && (
-              <div className="pt-2 scroll-mt-24" id="servers-section">
+              <div
+                className="w-full mt-1 sm:mt-0 sm:pt-2 scroll-mt-24 rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0"
+                id="servers-section"
+              >
                 {/* Every server lives here now that the deployment grid is gone:
-                    one swipeable row on a phone, wrapping from sm up. */}
-                <div className="flex items-center justify-center lg:justify-start gap-3 mb-2">
-                  <p className="text-[9px] font-black text-gray-600 uppercase tracking-[0.2em]">Available Servers</p>
+                    wrapping chips on both phones and desktop so all servers and
+                    reordering remain visible without horizontal scroll. */}
+                <div className="flex items-center justify-between sm:justify-center lg:justify-start gap-2 sm:gap-3 mb-2.5 sm:mb-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <p className="text-[10px] sm:text-[9px] font-black text-gray-400 sm:text-gray-600 uppercase tracking-[0.2em] truncate">
+                      Available Servers
+                    </p>
+                    <span className="sm:hidden shrink-0 rounded-md border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                      Admin
+                    </span>
+                  </div>
                   {/* Admin only: arrange this title's servers. */}
                   {isAdmin && !arranging && (
-                    <button onClick={() => setArranging(orderedServers.map((x) => x.id))}
-                      className="text-[9px] font-black uppercase tracking-wider text-amber-400/90 hover:text-amber-300 border border-amber-400/30 rounded-md px-2 py-1">
+                    <button
+                      onClick={() => setArranging(orderedServers.map((x) => x.id))}
+                      className="ml-auto sm:ml-0 shrink-0 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center text-[11px] sm:text-[9px] font-black uppercase tracking-wider text-amber-400/90 hover:text-amber-300 border border-amber-400/30 rounded-lg sm:rounded-md px-3 sm:px-2 py-2 sm:py-1 touch-manipulation"
+                    >
                       ⇅ Arrange{serverOrder.length ? " · saved" : ""}
                     </button>
                   )}
-                  {orderNote && <span className="text-[10px] text-amber-300/90">{orderNote}</span>}
+                  {orderNote && <span className="hidden sm:inline text-[10px] text-amber-300/90">{orderNote}</span>}
                 </div>
+                {orderNote && <p className="sm:hidden text-[11px] text-amber-300/90 mb-2 text-left">{orderNote}</p>}
                 {isAdmin && arranging ? (
                   <div className="rounded-xl border border-amber-400/30 bg-amber-400/[0.04] p-3">
-                    <p className="text-[11px] text-amber-200/80 mb-2">Drag the servers into the order to try them for this title — the first one plays on Watch Now. (On a phone, use ◀ ▶.)</p>
-                    <div className="flex flex-wrap gap-2">
+                    <p className="text-[11px] text-amber-200/80 mb-2">
+                      <span className="sm:hidden">Drag by the handle or use the arrows to reorder — the first plays on Watch Now.</span>
+                      <span className="hidden sm:inline">Drag the servers into the order to try them for this title — the first one plays on Watch Now. (On a phone, use ◀ ▶.)</span>
+                    </p>
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
                       {arranging.map((id, i) => {
                         const sv = availableServers.find((x) => x.id === id);
                         if (!sv) return null;
                         return (
-                          <div key={id} draggable
+                          <div
+                            key={id}
+                            data-arrange-id={id}
+                            data-arrange-idx={i}
+                            draggable
                             onDragStart={() => { dragIdRef.current = id; }}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => { e.preventDefault(); if (dragIdRef.current) moveServer(dragIdRef.current, i); dragIdRef.current = null; }}
-                            className="flex items-center gap-1 pl-1 pr-2 py-1.5 rounded-lg border border-white/15 bg-white/[0.06] cursor-grab active:cursor-grabbing select-none">
-                            <button onClick={() => moveServer(id, i - 1)} disabled={i === 0} aria-label={`Move ${sv.name} earlier`}
-                              className="px-1 text-gray-400 hover:text-white disabled:opacity-20">◀</button>
-                            <span className="text-[10px] font-black text-amber-300 w-4 text-center">{i + 1}</span>
-                            <span className="text-[10px] font-black uppercase tracking-wider text-white">{sv.name}</span>
-                            <button onClick={() => moveServer(id, i + 1)} disabled={i === arranging.length - 1} aria-label={`Move ${sv.name} later`}
-                              className="px-1 text-gray-400 hover:text-white disabled:opacity-20">▶</button>
+                            className={`flex items-center justify-between sm:justify-start gap-1 sm:pl-1 sm:pr-2 sm:py-1.5 px-1.5 py-1 rounded-xl sm:rounded-lg border cursor-grab active:cursor-grabbing select-none transition-colors ${
+                              touchDragId === id ? "border-amber-400/70 bg-amber-400/15" : "border-white/15 bg-white/[0.06]"
+                            }`}
+                          >
+                            <div className="flex items-center gap-1 min-w-0">
+                              <button
+                                type="button"
+                                aria-label={`Drag ${sv.name} to reorder`}
+                                onPointerDown={(e) => {
+                                  if (e.pointerType === "mouse") return;
+                                  e.preventDefault();
+                                  try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+                                  dragIdRef.current = id;
+                                  setTouchDragId(id);
+                                }}
+                                onPointerMove={(e) => {
+                                  if (dragIdRef.current !== id || e.pointerType === "mouse") return;
+                                  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-arrange-idx]");
+                                  if (!target) return;
+                                  const toIdx = Number(target.getAttribute("data-arrange-idx"));
+                                  if (Number.isFinite(toIdx) && toIdx !== i) moveServer(id, toIdx);
+                                }}
+                                onPointerUp={() => { dragIdRef.current = null; setTouchDragId(null); }}
+                                onPointerCancel={() => { dragIdRef.current = null; setTouchDragId(null); }}
+                                className="sm:hidden min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-400 active:text-amber-300 touch-none shrink-0"
+                              >
+                                <GripVertical size={18} />
+                              </button>
+                              <button
+                                onClick={() => moveServer(id, i - 1)}
+                                disabled={i === 0}
+                                aria-label={`Move ${sv.name} earlier`}
+                                className="hidden sm:inline-flex px-1 text-gray-400 hover:text-white disabled:opacity-20"
+                              >◀</button>
+                              <span className="text-xs sm:text-[10px] font-black text-amber-300 w-5 sm:w-4 text-center shrink-0">{i + 1}</span>
+                              <span className="text-xs sm:text-[10px] font-black uppercase tracking-wider text-white truncate">{sv.name}</span>
+                              <button
+                                onClick={() => moveServer(id, i + 1)}
+                                disabled={i === arranging.length - 1}
+                                aria-label={`Move ${sv.name} later`}
+                                className="hidden sm:inline-flex px-1 text-gray-400 hover:text-white disabled:opacity-20"
+                              >▶</button>
+                            </div>
+                            <div className="flex items-center sm:hidden shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => moveServer(id, i - 1)}
+                                disabled={i === 0}
+                                aria-label={`Move ${sv.name} up`}
+                                className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-300 hover:text-white active:bg-white/10 disabled:opacity-20 touch-manipulation"
+                              >
+                                <ChevronUp size={18} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveServer(id, i + 1)}
+                                disabled={i === arranging.length - 1}
+                                aria-label={`Move ${sv.name} down`}
+                                className="min-h-11 min-w-11 flex items-center justify-center rounded-lg text-gray-300 hover:text-white active:bg-white/10 disabled:opacity-20 touch-manipulation"
+                              >
+                                <ChevronDown size={18} />
+                              </button>
+                            </div>
                           </div>
                         );
                       })}
                     </div>
                     <div className="flex flex-wrap gap-2 mt-3">
-                      <button onClick={() => saveServerOrder(false)} className="px-3 py-1.5 rounded-lg bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider">Save order</button>
-                      <button onClick={() => setArranging(null)} className="px-3 py-1.5 rounded-lg border border-white/15 text-gray-300 text-[11px] font-bold uppercase tracking-wider">Cancel</button>
+                      <button
+                        onClick={() => saveServerOrder(false)}
+                        className="min-h-11 sm:min-h-0 px-4 sm:px-3 py-2 sm:py-1.5 rounded-lg bg-amber-400 text-black text-xs sm:text-[11px] font-black uppercase tracking-wider touch-manipulation"
+                      >
+                        <span className="sm:hidden">Done</span>
+                        <span className="hidden sm:inline">Save order</span>
+                      </button>
+                      <button
+                        onClick={() => { dragIdRef.current = null; setTouchDragId(null); setArranging(null); }}
+                        className="min-h-11 sm:min-h-0 px-4 sm:px-3 py-2 sm:py-1.5 rounded-lg border border-white/15 text-gray-300 text-xs sm:text-[11px] font-bold uppercase tracking-wider touch-manipulation"
+                      >
+                        Cancel
+                      </button>
                       {serverOrder.length > 0 && (
-                        <button onClick={() => saveServerOrder(true)} className="px-3 py-1.5 rounded-lg border border-white/15 text-gray-400 text-[11px] font-bold uppercase tracking-wider">Reset to default</button>
+                        <button
+                          onClick={() => saveServerOrder(true)}
+                          className="min-h-11 sm:min-h-0 px-4 sm:px-3 py-2 sm:py-1.5 rounded-lg border border-white/15 text-gray-400 text-xs sm:text-[11px] font-bold uppercase tracking-wider touch-manipulation"
+                        >
+                          Reset to default
+                        </button>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <div
-                    className="flex gap-2 justify-start lg:justify-start max-w-full overflow-x-auto sm:flex-wrap sm:overflow-visible -mx-1 px-1 scrollbar-hide"
-                    style={{ WebkitOverflowScrolling: "touch" }}
-                  >
+                  <div className="flex flex-wrap gap-2 justify-start">
                     {orderedServers.map(sv => (
                       <button key={sv.id}
                         onClick={() => { pickedServerRef.current = true; setActiveServer(sv); handlePlayAction(currentOverlayEp, sv.id); }}
-                        className={`shrink-0 flex items-center gap-1.5 px-3 py-2 min-h-[34px] sm:px-3.5 sm:py-2.5 sm:min-h-[40px] rounded-lg text-[9px] font-black uppercase tracking-wider border transition-all active:scale-95 touch-manipulation
+                        className={`shrink-0 flex items-center gap-1.5 px-4 py-2 min-h-11 sm:px-3.5 sm:py-2.5 sm:min-h-[40px] rounded-lg text-xs sm:text-[9px] font-black uppercase tracking-wider border transition-all active:scale-95 touch-manipulation
                         ${activeServer?.id === sv.id ? (SRV_COLOR[sv.id] || "text-blue-400 bg-blue-500/10 border-blue-500/30") : "text-gray-600 bg-white/[0.02] border-white/5 hover:text-gray-400 hover:border-white/10"}`}>
-                        <span className={`w-1 h-1 rounded-full ${activeServer?.id === sv.id ? "bg-current" : "bg-gray-700"}`} />
+                        <span className={`w-1.5 h-1.5 sm:w-1 sm:h-1 rounded-full ${activeServer?.id === sv.id ? "bg-current" : "bg-gray-700"}`} />
                         {sv.name}
                       </button>
                     ))}
