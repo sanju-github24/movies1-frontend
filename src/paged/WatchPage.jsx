@@ -2513,7 +2513,7 @@ const WatchHtmlPage = () => {
 
       {/* ── HERO ── */}
       <div
-        className={`relative w-full overflow-hidden min-h-[78vh] sm:min-h-[80vh] lg:min-h-[86vh] flex flex-col justify-end ${heroPlaying ? "max-sm:min-h-0" : ""}`}>
+        className={`relative w-full overflow-hidden min-h-[62svh] sm:min-h-[80vh] lg:min-h-[86vh] touch-land:min-h-[78svh] flex flex-col justify-end ${heroPlaying ? "max-sm:min-h-0" : ""}`}>
         {movieMeta.background && (
           <div className="absolute inset-0 z-0">
             <img src={movieMeta.background} alt=""
@@ -2551,20 +2551,24 @@ const WatchHtmlPage = () => {
             trailer gets. Smaller on a phone, and on the trailer strip there,
             clear of the server buttons. */}
         {heroTrailer && (
-          <div className="absolute top-[calc(56.25vw-3rem)] right-3 z-20 flex items-center gap-2 sm:top-auto sm:bottom-10 sm:right-8 sm:gap-3">
+          <div className="max-sm:top-[calc(4rem_+_env(safe-area-inset-top,0px)_+_8px)] max-sm:right-4 touch-land:top-[calc(4rem_+_env(safe-area-inset-top,0px)_+_8px)] touch-land:right-4 touch-land:bottom-auto absolute z-20 flex items-center gap-2 sm:top-auto sm:bottom-10 sm:right-8 sm:gap-3">
             <button onClick={() => setHeroMuted((m) => !m)} aria-label={heroMuted ? "Unmute trailer" : "Mute trailer"}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/40 text-white backdrop-blur-md transition hover:bg-black/70 sm:h-11 sm:w-11">
-              {heroMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              className="group flex h-11 w-11 items-center justify-center touch-manipulation">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/30 bg-black/40 text-white backdrop-blur-md transition group-hover:bg-black/70 sm:h-11 sm:w-11">
+                {heroMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              </span>
             </button>
             <button onClick={() => setHeroTrailerOn((t) => !t)} aria-label={heroTrailerOn ? "Pause trailer" : "Play trailer"}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/40 text-white backdrop-blur-md transition hover:bg-black/70 sm:h-11 sm:w-11">
-              {heroTrailerOn ? <Pause size={16} /> : <Play size={16} />}
+              className="group flex h-11 w-11 items-center justify-center touch-manipulation">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full border border-white/30 bg-black/40 text-white backdrop-blur-md transition group-hover:bg-black/70 sm:h-11 sm:w-11">
+                {heroTrailerOn ? <Pause size={16} /> : <Play size={16} />}
+              </span>
             </button>
           </div>
         )}
 
         {/* On a phone the title comes up to sit just under the trailer strip. */}
-        <div className={`relative z-10 w-full max-w-[1800px] mx-auto px-5 sm:px-8 lg:px-12 pt-28 sm:pt-32 pb-10 sm:pb-14 ${heroPlaying ? "max-sm:!pt-[calc(56.25vw-1.5rem)]" : ""}`}>
+        <div className={`relative z-10 w-full max-w-[1800px] mx-auto px-4 sm:px-8 lg:px-12 pt-24 sm:pt-32 pb-8 sm:pb-14 touch-land:pt-20 touch-land:pb-6 ${heroPlaying ? "max-sm:!pt-[calc(56.25vw-1.5rem)]" : ""}`}>
 
           {/* Meta */}
           <div
@@ -2585,7 +2589,7 @@ const WatchHtmlPage = () => {
                 <img
                   src={movieMeta.title_logo}
                   alt={movieMeta.title || movieMeta.slug}
-                  className="mx-auto lg:mx-0 max-h-16 sm:max-h-24 lg:max-h-32 w-auto max-w-[260px] sm:max-w-[380px] lg:max-w-[460px] object-contain drop-shadow-2xl"
+                  className="mx-auto lg:mx-0 max-h-[110px] sm:max-h-24 lg:max-h-32 touch-land:max-h-16 w-auto max-w-[70vw] sm:max-w-[380px] lg:max-w-[460px] touch-land:max-w-[260px] object-contain drop-shadow-2xl"
                   onError={(e) => { e.currentTarget.style.display = "none"; }}
                 />
               ) : (
