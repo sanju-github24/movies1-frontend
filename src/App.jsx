@@ -285,7 +285,7 @@ const AppContent = () => {
        it — the home page's hero has to stay pinned while the catalogue scrolls
        over it. `clip` stops the same horizontal overflow without creating a
        scrollport. */
-    <div className={`bg-black min-h-screen text-white relative overflow-x-clip ${!hideNavbar ? "sm:pl-[72px]" : ""}`}>
+    <div className={`bg-black min-h-screen text-white relative overflow-x-clip ${!hideNavbar ? `sm:pl-[72px] ${overHero ? "sm:pointer-fine:pl-0" : ""}` : ""}`}>
       <TopLoader />
       <LockoutOverlay />
       <ToastContainer position="top-center" autoClose={3000} theme="dark" />
@@ -416,18 +416,22 @@ const AppContent = () => {
 
       {/* Bottom Ad slots and scripts for all pages except admin */}
       {!isAdminPath && (
-        <>
+        <div className={overHero ? "sm:pointer-fine:pl-[72px]" : undefined}>
           <MbidadmBanner key={`banner-bottom-${location.pathname}`} />
           <AdScriptLoader />
           <PopAdsScript />
           <AdPopup />
-        </>
+        </div>
       )}
 
       {/* Crawlable links into the catalogue, on every page that has chrome.
           Without this the language collections had nothing pointing at them:
           the navbar's dropdown renders no markup until it is opened. */}
-      {!hideNavbar && <SiteFooter />}
+      {!hideNavbar && (
+        <div className={overHero ? "sm:pointer-fine:pl-[72px]" : undefined}>
+          <SiteFooter />
+        </div>
+      )}
 
       {/* Persistent music mini player — shows on all pages when minimized */}
       <PersistentMiniPlayer />

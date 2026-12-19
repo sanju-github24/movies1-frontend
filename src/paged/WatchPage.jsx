@@ -2176,7 +2176,7 @@ const WatchHtmlPage = () => {
 
   /* ── Loading ── */
   if (loading) return (
-    <div className="min-h-screen bg-[#070709] flex flex-col items-center justify-center gap-6">
+    <div className="min-h-screen bg-[#070709] sm:pointer-fine:pl-[72px] flex flex-col items-center justify-center gap-6">
       <div className="relative">
         <div className="w-16 h-16 rounded-2xl bg-blue-600/10 border border-blue-500/20 flex items-center justify-center">
           <Loader2 className="w-7 h-7 text-blue-500 animate-spin" />
@@ -2192,7 +2192,7 @@ const WatchHtmlPage = () => {
 
   /* ── Not Found ── */
   if (!movieMeta) return (
-    <div className="min-h-screen bg-[#070709] flex flex-col items-center justify-center gap-4 text-center px-4">
+    <div className="min-h-screen bg-[#070709] sm:pointer-fine:pl-[72px] flex flex-col items-center justify-center gap-4 text-center px-4">
       <AlertCircle className="w-12 h-12 text-red-500" />
       <h2 className="text-white font-black text-xl uppercase tracking-widest">Content Not Found</h2>
       <p className="text-gray-500 text-sm">This title is unavailable or was removed.</p>
@@ -2771,7 +2771,7 @@ const WatchHtmlPage = () => {
       <div
         ref={heroRef}
         data-watch-hero="1"
-        className="relative w-full overflow-hidden min-h-[62svh] sm:min-h-[80vh] lg:min-h-[86vh] touch-land:min-h-[78svh] sm:pointer-fine:-ml-[72px] sm:pointer-fine:w-[calc(100%+72px)] sm:pointer-fine:pl-[72px] flex flex-col justify-end bg-[#070709]"
+        className="relative w-full overflow-hidden min-h-[62svh] sm:min-h-[80vh] lg:min-h-[86vh] touch-land:min-h-[78svh] sm:pointer-fine:pl-[72px] flex flex-col justify-end bg-[#070709]"
       >
         <div className="absolute inset-0 z-0 overflow-hidden">
           {movieMeta.background && (
@@ -3051,7 +3051,7 @@ const WatchHtmlPage = () => {
       {/* Everything from here rides over the pinned hero: z-10 against the
           hero's z-0, and an opaque floor so the artwork does not show through
           as the catalogue travels up across it. */}
-      <div className="relative z-10 bg-[#070709]">
+      <div className="relative z-10 bg-[#070709] sm:pointer-fine:pl-[72px]">
 
         {!isPhoneServerLayout && adminServersSection && (
           <div className="max-w-[1800px] mx-auto px-4 sm:px-8 lg:px-12 pt-6 pb-2">
