@@ -104,6 +104,32 @@ const Navbar = ({ overHero: overHeroProp }) => {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(false);   // desktop: rail is hovered
+  const [heroScrolledPast, setHeroScrolledPast] = useState(false);
+  const heroSolidRef = useRef(false);
+
+  useEffect(() => {
+    if (!isOverHero) {
+      heroSolidRef.current = false;
+      setHeroScrolledPast(false);
+      return;
+    }
+    const update = () => {
+      const heroEl = document.querySelector("[data-watch-hero]");
+      const heroH = heroEl?.offsetHeight || window.innerHeight * 0.84;
+      const passed = window.scrollY >= heroH * 0.6;
+      if (passed !== heroSolidRef.current) {
+        heroSolidRef.current = passed;
+        setHeroScrolledPast(passed);
+      }
+    };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [isOverHero, location.pathname]);
 
   const profileRef = useRef(null);
   const mobileSearchRef = useRef(null);
@@ -231,6 +257,10 @@ const Navbar = ({ overHero: overHeroProp }) => {
             <div
               aria-hidden="true"
               className="hidden sm:pointer-fine:block fixed left-0 top-0 w-[160px] h-[120px] z-[119] pointer-events-none bg-gradient-to-b from-black/60 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className={`hidden sm:pointer-fine:block fixed left-0 top-0 bottom-0 w-[72px] z-[119] pointer-events-none bg-[#070709] border-r border-white/[0.06] transition-opacity duration-200 ease-out motion-reduce:transition-none ${heroScrolledPast ? "opacity-100" : "opacity-0"}`}
             />
           </>
         )}
