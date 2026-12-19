@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { scheduleAfterRender } from '../utils/deferAdLoad';
 
 const AdPopup = () => {
   const [visible, setVisible] = useState(false);
@@ -8,40 +9,49 @@ const AdPopup = () => {
     const container = document.getElementById('popup-ad');
     if (!container) return;
 
-    // Clear previous if any
-    container.innerHTML = '';
+    let interval = null;
+    const cancelDeferred = scheduleAfterRender(() => {
+      if (window.__anchorAdPopupLoaded) return;
+      window.__anchorAdPopupLoaded = true;
 
-    // Inject atOptions config
-    const configScript = document.createElement('script');
-    configScript.type = 'text/javascript';
-    configScript.innerHTML = `
-      atOptions = {
-        'key': '85fe82714eca5a16a481b62abd45f8bf',
-        'format': 'iframe',
-        'height': 50,
-        'width': 320,
-        'params': {}
-      };
-    `;
-    container.appendChild(configScript);
+      // Clear previous if any
+      container.innerHTML = '';
 
-    // Inject ad script
-    const adScript = document.createElement('script');
-    adScript.type = 'text/javascript';
-    adScript.src = 'https://www.highperformanceformat.com/85fe82714eca5a16a481b62abd45f8bf/invoke.js';
-    adScript.async = true;
-    container.appendChild(adScript);
+      // Inject atOptions config
+      const configScript = document.createElement('script');
+      configScript.type = 'text/javascript';
+      configScript.innerHTML = `
+        atOptions = {
+          'key': '85fe82714eca5a16a481b62abd45f8bf',
+          'format': 'iframe',
+          'height': 50,
+          'width': 320,
+          'params': {}
+        };
+      `;
+      container.appendChild(configScript);
 
-    // Show popup when iframe loads
-    const interval = setInterval(() => {
-      const iframe = container.querySelector('iframe');
-      if (iframe) {
-        setVisible(true);
-        clearInterval(interval);
-      }
-    }, 300);
+      // Inject ad script
+      const adScript = document.createElement('script');
+      adScript.type = 'text/javascript';
+      adScript.src = 'https://www.highperformanceformat.com/85fe82714eca5a16a481b62abd45f8bf/invoke.js';
+      adScript.async = true;
+      container.appendChild(adScript);
 
-    return () => clearInterval(interval);
+      // Show popup when iframe loads
+      interval = setInterval(() => {
+        const iframe = container.querySelector('iframe');
+        if (iframe) {
+          setVisible(true);
+          clearInterval(interval);
+        }
+      }, 300);
+    }, 2000);
+
+    return () => {
+      cancelDeferred();
+      if (interval) clearInterval(interval);
+    };
   }, []);
 
   if (closed) return null;
