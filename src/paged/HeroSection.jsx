@@ -1,13 +1,15 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { Link } from "react-router-dom";
-import { Play, Clock, ChevronLeft, ChevronRight } from "lucide-react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Play, Clock, ChevronLeft, ChevronRight, BarChart3 } from "lucide-react";
 import { isIndiaMensMatch } from "../utils/indiaMatch";
 import { encodeMatchHash } from "../utils/matchHash";
 import { teamCrest, flagImg } from "../utils/teamCrest";
 import { fetchTabFeed, fetchHeroFixtures, splitTeams, heroPlayUrl } from "../utils/liveTabs";
 import { fetchHotstarSportsPosters, matchHotstarPoster } from "../utils/hotstarSports";
+import { fetchAllrounderPosters, matchAllrounderPoster } from "../utils/allrounderPosters";
 import LiveViewer from "../components/LiveViewer";
 import HighlightPlayer from "../components/HighlightPlayer";
+import { MobileHeroDeck } from "../components/Header";
 import { fetchBcciHighlightsList, matchBcciHighlightVideo, extractOrdinalFmt } from "../utils/bcciHighlights";
 import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
@@ -300,36 +302,32 @@ function FootballHeroBg(){
   );
 }
 
-// ─── CRICKET SLIDE (BCCI-card style: badge + name stacked, centered VS, footer) ──
-function CricketSlide({slide, onPlay}){
-  const isFinished=slide.status==="finished";
+// ─── CRICKET SLIDE (AllrounderLive full-bleed bottom-left hero layout) ─────────
+function CricketSlide({ slide, onPlay, onHighlightOpen }) {
+  const isFinished = slide.status === "finished";
 
   // ── Highlight support ──────────────────────────────────────────────────────
-  const highlight=slide.highlight||null;
-  const bestClip=Array.isArray(highlight)
-    ?(highlight.find(v=>(v.title||"").toLowerCase().includes("match highlights"))||highlight[0])
-    :highlight;
-  const [highlightModal, setHighlightModal] = useState(null);
-  const [streamLoading] = useState(false);
+  const highlight = slide.highlight || null;
+  const bestClip = Array.isArray(highlight)
+    ? (highlight.find((v) => (v.title || "").toLowerCase().includes("match highlights")) || highlight[0])
+    : highlight;
 
   // Background priority:
-  //  1. Finished match with its own highlight thumbnail uses that match's real frame,
-  //  2. FanCode/Hotstar live poster,
-  //  3. static fallback by teams.
+  //  1. Finished match highlight thumbnail (exact match),
+  //  2. Hotstar coverPoster,
+  //  3. AllrounderLive coverPoster,
+  //  4. FanCode/feed thumbnail -> mobilePoster -> team flag fallback.
   const fallbackBg = resolveThumbnail(slide);
-  const bgImg = (isFinished && bestClip?.thumbnail)
-    ? bestClip.thumbnail
-    : slide.coverPoster
-      ? slide.coverPoster
-      : slide.fancodeThumb
-        ? slide.fancodeThumb
-        : fallbackBg;
-  const mobBg = (isFinished && bestClip?.thumbnail) ? bestClip.thumbnail : (slide.mobilePoster || bgImg);
-  const [heroImgFailed, setHeroImgFailed] = useState(false);
-  useEffect(() => { setHeroImgFailed(false); }, [slide.id, bgImg, mobBg]);
-  const isIndiaAfg=fallbackBg.includes("india-vs-afg");
-  const base=isIndiaAfg?"#0a0008":"#0a0015";
-  const btm=isIndiaAfg?"#06000a":"#030007";
+  const bgCandidates = [
+    isFinished && bestClip?.thumbnail,
+    slide.coverPoster,
+    slide.fancodeThumb,
+    slide.mobilePoster,
+    fallbackBg,
+  ].filter(Boolean);
+  const [failedUrls, setFailedUrls] = useState({});
+  useEffect(() => { setFailedUrls({}); }, [slide.id]);
+  const bgImg = bgCandidates.find((u) => !failedUrls[u]) || fallbackBg;
 
   const openHighlight = (e) => {
     e.preventDefault(); e.stopPropagation();
@@ -342,136 +340,148 @@ function CricketSlide({slide, onPlay}){
           ? `https://www.bcci.tv/videos/${bestClip.urlSegment}`
           : null;
     if (!watchUrl) return;
-    setHighlightModal({
+    onHighlightOpen?.({
       page: watchUrl,
       title: bestClip.title || `${slide.home?.code || "IND"} vs ${slide.away?.code || ""} · Highlights`.trim(),
       poster: bestClip.thumbnail || bgImg,
     });
   };
 
-  return(
+  return (
     <div className="relative w-full h-full select-none">
-      {highlightModal && (
-        <HighlightPlayer
-          title={highlightModal.title}
-          page={highlightModal.page}
-          poster={highlightModal.poster}
-          onClose={() => setHighlightModal(null)}
-        />
-      )}
-
       <div className="absolute inset-0">
-        {heroImgFailed ? (
-          <img src={fallbackBg} alt="" className="w-full h-full object-cover animate-fade-in"
-            style={{objectPosition:"center 22%"}}/>
-        ) : (
-          <picture>
-            {mobBg && mobBg !== bgImg && <source media="(max-width: 639px)" srcSet={mobBg}/>}
-            <img src={bgImg} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover animate-fade-in"
-              style={{objectPosition: slide.coverPoster || slide.mobilePoster ? "center top" : "center 22%"}}
-              onError={()=>{ if(bgImg!==fallbackBg) setHeroImgFailed(true); }}/>
-          </picture>
-        )}
-        {/* The picture has to survive this.
-            Five layers were darkening it — these three, a vignette, and the
-            textured background painted over the top — and deepening two of
-            them turned most of the frame black with a sliver of photo on the
-            right. They are back to carrying the copy and no more: the left
-            wash clears by 62% so the subjects stay lit, the floor lifts by
-            just over half, and the vignette is a suggestion rather than a
-            frame. Text sits bottom-left, where the floor and the wash overlap
-            and both are near solid. */}
-        <div className="absolute inset-0" style={{background:`linear-gradient(100deg, ${base}f2 0%, ${base}cc 24%, ${base}70 44%, transparent 62%)`}}/>
-        <div className="absolute bottom-0 left-0 right-0" style={{height:"56%",background:`linear-gradient(to top, ${btm}f7 0%, ${btm}b8 30%, transparent 100%)`}}/>
-        <div className="absolute top-0 left-0 right-0 h-24" style={{background:`linear-gradient(to bottom, ${btm}b3, transparent)`}}/>
-        <div className="absolute inset-0 pointer-events-none" style={{boxShadow:"inset 0 0 110px 8px rgba(0,0,0,0.30)"}}/>
+        <img
+          src={bgImg}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover animate-fade-in"
+          style={{ objectPosition: slide.coverPoster || slide.mobilePoster ? "center 20%" : "center 22%" }}
+          onError={() => {
+            if (bgImg !== fallbackBg) {
+              setFailedUrls((p) => (p[bgImg] ? p : { ...p, [bgImg]: true }));
+            }
+          }}
+        />
+        {/* AllrounderLive radial bottom-left scrim + smooth bottom edge fade, keeping the right players bright */}
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              "radial-gradient(circle at bottom left, rgba(7,9,13,0.92), rgba(7,9,13,0.48) 42%, transparent 68%), linear-gradient(180deg, rgba(7,9,13,0.35) 0%, transparent 24%, transparent 72%, #07090d 100%)",
+          }}
+        />
       </div>
-      <CricketHeroBg/>
+      <CricketHeroBg />
 
-      <HeroCopy slide={slide} sport="cricket" onPlay={onPlay}
+      <HeroCopy
+        slide={slide}
+        sport="cricket"
+        onPlay={onPlay}
         highlightTitle={bestClip?.title}
-        hasHighlight={isFinished&&!!bestClip}
-        onHighlight={openHighlight} highlightLoading={streamLoading}/>
+        hasHighlight={isFinished && !!bestClip}
+        onHighlight={openHighlight}
+      />
     </div>
   );
 }
 
-/* ── The slide's words, Hotstar's way ─────────────────────────────────────
-   One block for cricket and football: the competition small on top, the
-   match as the title, the scores, then a single meta line — a status tag and
-   what it is, dot-separated — and a white button. The badges, emoji and
-   per-format colours it replaces made every slide a different design. */
+/* ── Hero copy: AllrounderLive bottom-left layout (status badge, Team VS Team, series, caption, orange CTA) ── */
 function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighlight, highlightLoading }) {
   const { home, away } = slide;
   const isLive = slide.status === "live", isFinished = slide.status === "finished", isUpcoming = slide.status === "upcoming";
   const nameOf = (t) => t?.name || t?.code || "";
-  const title = slide.playTitle || [nameOf(home), nameOf(away)].filter(Boolean).join(" vs ");
+  const homeLabel = nameOf(home);
+  const awayLabel = nameOf(away);
+  const hasTwoSides = Boolean(homeLabel && awayLabel);
   const fmt = slide.matchFmt && slide.matchFmt !== "CRICKET" ? slide.matchFmt : "";
   const langs = Array.isArray(slide.languages) && slide.languages.length > 1 ? slide.languages.map(langName).join(", ") : "";
-  const meta = [
+  const seriesLine = [
+    slide.allrounderSeries || slide.tournament,
     fmt,
-    sport === "football" ? "Football" : "Cricket",
     slide.group,
     isLive && slide.minute ? `${slide.minute}'` : "",
-    isUpcoming ? (slide.countdown ? `Starts ${slide.countdown}` : slide.dateLabel || slide.timeLabel) : "",
     slide.venue,
     langs,
-  ].filter(Boolean);
-  const note = slide.result || slide.tossText
-    || (isLive && slide.strikerName ? `${slide.strikerName} ${slide.strikerRuns}(${slide.strikerBalls})` : "");
+  ].filter(Boolean).join(" · ");
+  const upcomingText = slide.countdown
+    ? (/^starting/i.test(slide.countdown) ? slide.countdown : `Starts ${slide.countdown}`)
+    : (slide.dateLabel || slide.timeLabel || "Match Preview");
+  const statusLine = slide.result
+    || slide.tossText
+    || (isLive && slide.strikerName ? `${slide.strikerName} ${slide.strikerRuns}(${slide.strikerBalls})` : "")
+    || (isUpcoming ? upcomingText : "")
+    || slide.allrounderStatus
+    || (hasHighlight && highlightTitle ? highlightTitle : "")
+    || (isLive ? "Watch Free" : "");
   const scored = (isLive || isFinished) && (home?.score != null && home?.score !== "" || away?.score != null && away?.score !== "");
 
   const label = slide.scorecardOnly ? "View Scorecard"
-    : isLive ? "Watch Live"
+    : isLive ? "Watch Now"
     : isFinished ? "View Scorecard"
-    : slide.countdown ? `Starts ${slide.countdown}`
-    : slide.timeLabel ? `Starts ${slide.timeLabel}`
-    : "Match Preview";
-  const primaryCls = "inline-flex items-center justify-center gap-2 rounded-lg bg-white text-black font-bold text-sm sm:text-base px-6 sm:px-9 py-2.5 sm:py-3 hover:bg-gray-200 active:scale-[0.98] transition disabled:opacity-60 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/30";
-  const secondaryCls = "inline-flex items-center justify-center gap-2 rounded-lg bg-white/15 backdrop-blur-md text-white font-bold text-sm sm:text-base px-5 sm:px-7 py-2.5 sm:py-3 hover:bg-white/25 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white";
+    : upcomingText;
+  const primaryCls = "inline-flex items-center justify-center gap-2.5 rounded-[4px] bg-[#f55505] hover:bg-[#d94a04] active:bg-[#b83d03] text-white font-extrabold uppercase tracking-[0.08em] text-xs sm:text-[13px] min-h-[44px] px-7 sm:px-9 transition-colors active:scale-[0.98] disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-white";
+  const secondaryCls = "inline-flex items-center justify-center gap-2 rounded-[4px] bg-white/15 hover:bg-white/25 backdrop-blur-md text-white font-extrabold uppercase tracking-[0.08em] text-xs sm:text-[13px] min-h-[44px] px-5 sm:px-7 border border-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white";
   const icon = isUpcoming ? <Clock className="w-4 h-4" aria-hidden="true"/> : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>;
 
   return (
-    <div className="relative z-10 flex flex-col justify-end h-full px-5 sm:px-10 lg:px-14 pb-10 sm:pb-12 pt-6 max-w-[760px]">
-      {slide.tournament && (
-        <p className="text-xs sm:text-sm font-semibold text-white/75 mb-2 sm:mb-3 truncate">{slide.tournament}</p>
-      )}
-      <h2 className="text-[26px] leading-[1.08] sm:text-4xl lg:text-[52px] font-black tracking-tight text-white line-clamp-2 drop-shadow-[0_2px_16px_rgba(0,0,0,0.5)]">
-        {title}
+    <div className="relative z-10 flex flex-col justify-end h-full px-6 sm:px-[4%] pb-14 sm:pb-16 pt-6 sm:max-w-[54%] lg:max-w-[46%]">
+      <div className="mb-2.5">
+        {isLive && (
+          <span className="inline-flex items-center gap-1.5 rounded-[3px] bg-[#f55505] px-2.5 py-1 text-[11px] sm:text-xs font-extrabold italic uppercase tracking-wider text-white">
+            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse motion-reduce:animate-none" aria-hidden="true"/>LIVE
+          </span>
+        )}
+        {isFinished && (
+          <span className="inline-flex items-center rounded-[3px] bg-[#f4f5f7] px-2.5 py-1 text-[11px] sm:text-xs font-extrabold italic uppercase tracking-wider text-[#0d1017]">
+            COMPLETED
+          </span>
+        )}
+        {isUpcoming && (
+          <span className="inline-flex items-center rounded-[3px] bg-[#2563ff] px-2.5 py-1 text-[11px] sm:text-xs font-extrabold italic uppercase tracking-wider text-white">
+            UPCOMING
+          </span>
+        )}
+      </div>
+
+      <h2 className="text-2xl sm:text-3xl lg:text-[42px] font-extrabold tracking-tight text-white leading-[1.12] drop-shadow-[0_2px_18px_rgba(0,0,0,0.6)]">
+        {hasTwoSides && !slide.playTitle?.includes(" vs ") ? (
+          <>
+            <span>{homeLabel}</span>
+            <span className="text-[#7d8594] italic font-bold mx-2 sm:mx-2.5 text-[0.62em]">VS</span>
+            <span>{awayLabel}</span>
+          </>
+        ) : hasTwoSides ? (
+          <>
+            <span>{homeLabel}</span>
+            <span className="text-[#7d8594] italic font-bold mx-2 sm:mx-2.5 text-[0.62em]">VS</span>
+            <span>{awayLabel}</span>
+          </>
+        ) : (
+          slide.playTitle || homeLabel
+        )}
       </h2>
 
       {scored && (
-        <div className="mt-3 sm:mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5">
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5">
           {[home, away].map((t, i) => (
             <span key={i} className="inline-flex items-center gap-2">
-              {sport === "football" ? <FootballTeamBadge team={t} size="22px"/> : <TeamBadge team={t} size="22px"/>}
-              <span className="text-sm sm:text-lg font-bold text-white">{t?.code}</span>
-              <span className="text-sm sm:text-lg font-black text-white">{t?.score}</span>
-              {t?.overs && <span className="text-xs sm:text-sm text-white/55">({t.overs})</span>}
+              {sport === "football" ? <FootballTeamBadge team={t} size="20px"/> : <TeamBadge team={t} size="20px"/>}
+              <span className="text-xs sm:text-sm font-bold text-white/90">{t?.code}</span>
+              <span className="text-sm sm:text-base font-black text-white">{t?.score}</span>
+              {t?.overs && <span className="text-xs text-white/60">({t.overs})</span>}
             </span>
           ))}
         </div>
       )}
 
-      <div className="mt-3 sm:mt-4 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px] sm:text-[15px] font-medium text-white/75">
-        {isLive && (
-          <span className="inline-flex items-center gap-1.5 rounded bg-red-600 px-2 py-0.5 text-[11px] sm:text-xs font-black tracking-wide text-white">
-            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse motion-reduce:animate-none" aria-hidden="true"/>LIVE
-          </span>
-        )}
-        {isFinished && <span className="rounded bg-white/15 px-2 py-0.5 text-[11px] sm:text-xs font-black tracking-wide text-white">RESULT</span>}
-        {isUpcoming && <span className="rounded bg-white/15 px-2 py-0.5 text-[11px] sm:text-xs font-black tracking-wide text-white">UPCOMING</span>}
-        {meta.map((m, i) => (
-          <span key={i} className="inline-flex items-center gap-2">
-            <span className="text-white/35" aria-hidden="true">•</span>{m}
-          </span>
-        ))}
-      </div>
+      {seriesLine && (
+        <p className="mt-2.5 text-xs sm:text-sm text-[#aeb3bc] font-medium line-clamp-1">{seriesLine}</p>
+      )}
+      {statusLine && (
+        <p className="mt-1.5 text-sm sm:text-[15px] font-semibold text-[#eceef2] line-clamp-1">{statusLine}</p>
+      )}
 
-      {note && <p className="mt-2 text-[13px] sm:text-[15px] text-white/60 line-clamp-1">{note}</p>}
-      {hasHighlight && highlightTitle && <p className="mt-1 text-[13px] sm:text-sm text-white/50 line-clamp-1">{highlightTitle}</p>}
-
-      <div className="mt-5 sm:mt-7 flex flex-wrap items-center gap-3">
+      <div className="mt-4 sm:mt-5 flex flex-wrap items-center gap-3">
         {isFinished ? (
           <>
             <Link to={slide.link || "/live-cricket-tv"} className={primaryCls}>{icon}View Scorecard</Link>
@@ -489,7 +499,7 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
             {hasHighlight ? (
               <button type="button" onClick={onHighlight} disabled={highlightLoading} className={primaryCls}>
                 {highlightLoading
-                  ? <span className="w-4 h-4 rounded-full border-2 border-black/20 border-t-black animate-spin" aria-hidden="true"/>
+                  ? <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-white animate-spin" aria-hidden="true"/>
                   : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>}
                 {highlightLoading ? "Loading…" : "Watch Highlights"}
               </button>
@@ -498,7 +508,6 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
             ) : (
               <Link to={slide.link || "/live-cricket-tv"} className={primaryCls}>{icon}{label}</Link>
             )}
-            {/* The scorecard as well, when the main button does something else. */}
             {slide.link && (hasHighlight || slide.playSrc) && (
               <Link to={slide.link} className={secondaryCls}>Scorecard</Link>
             )}
@@ -623,37 +632,59 @@ function ThumbnailStrip({slides,activeIdx,onSelect}){
 
 // ─── MAIN EXPORT ─────────────────────────────────────────────────────────────
 export default function HeroSection(){
+  const navigate = useNavigate();
   const [slides,setSlides]=useState([]);
   const [loading,setLoading]=useState(true);
   const [activeIdx,setActiveIdx]=useState(0);
   // A fixture the hero can play opens here rather than on the player's site.
   const [playing,setPlaying]=useState(null);
+  const [highlightModal,setHighlightModal]=useState(null);
   const [transitioning,setTransitioning]=useState(false);
   const timerRef=useRef(null);
 
   const buildSlides=useCallback(async()=>{
-    const ck="hero_slides_v13";   // v13: overed matches View Scorecard + Watch Highlights from BCCI highlights row
-    const enrichSlides = (list, hsItems) => list.map((s) => {
+    const ck="hero_slides_v14";   // v14: Hotstar -> AllrounderLive desktop+mobile posters
+    const enrichSlides = (list, hsItems, arItems) => list.map((s) => {
       // Finished India matches already carry their own match highlight thumbnail; keep it exact
       // rather than substituting a live Hotstar poster from a later game in the same series.
       if (s?.status === "finished" && s?.highlight) return s;
       const hit = matchHotstarPoster(s, hsItems);
-      if (!hit) return s;
-      return {
-        ...s,
-        coverPoster: hit.coverPoster || s.coverPoster || "",
-        mobilePoster: hit.mobilePoster || s.mobilePoster || "",
-        heroImage: hit.coverPoster || s.heroImage,
-        fancodeThumb: hit.cardPoster || hit.coverPoster || s.fancodeThumb || null,
-      };
+      if (hit) {
+        return {
+          ...s,
+          posterSource: "hotstar",
+          coverPoster: hit.coverPoster || s.coverPoster || "",
+          mobilePoster: hit.mobilePoster || s.mobilePoster || "",
+          titleLogo: hit.titleLogo || s.titleLogo || "",
+          heroImage: hit.coverPoster || s.heroImage,
+          fancodeThumb: hit.cardPoster || hit.coverPoster || s.fancodeThumb || null,
+        };
+      }
+      const ar = matchAllrounderPoster(s, arItems);
+      if (ar) {
+        return {
+          ...s,
+          posterSource: "allrounder",
+          coverPoster: ar.coverPoster || s.coverPoster || "",
+          mobilePoster: ar.mobilePoster || s.mobilePoster || ar.coverPoster || "",
+          heroImage: ar.coverPoster || ar.mobilePoster || s.heroImage,
+          fancodeThumb: ar.cardPoster || ar.coverPoster || ar.mobilePoster || s.fancodeThumb || null,
+          allrounderSeries: ar.series || "",
+          allrounderStatus: ar.statusText || "",
+        };
+      }
+      return s;
     });
     const cached=getCached(ck);
     if(cached){
       setSlides(cached);setLoading(false);
       if (!cached.some((s) => s?.coverPoster)) {
-        fetchHotstarSportsPosters().then((hs) => {
-          if (hs.length) {
-            const next = enrichSlides(cached, hs);
+        Promise.all([
+          fetchHotstarSportsPosters().catch(() => []),
+          fetchAllrounderPosters().catch(() => []),
+        ]).then(([hs, ar]) => {
+          if (hs.length || ar.length) {
+            const next = enrichSlides(cached, hs, ar);
             setCache(ck, next);
             setSlides(next);
           }
@@ -942,6 +973,7 @@ export default function HeroSection(){
           coverPoster: m.coverPoster || "",
           mobilePoster: m.mobilePoster || "",
           fancodeThumb: m.cardPoster || m.coverPoster || m.poster || m.logo || null,   // what the slide reads for its backdrop
+          sources: m.sources || [],
           tournament: m.event || m.source,
           matchFmt: m.category || "",
           venue:"",
@@ -963,8 +995,11 @@ export default function HeroSection(){
        then what is coming up. Without football to interleave, this is simply
        the cricket in priority order — the old version needed four branches to
        decide whose turn it was. */
-    const hsItems = await fetchHotstarSportsPosters().catch(() => []);
-    const final=enrichSlides([...playC.slice(0,2), ...liveC.slice(0,2), ...finC.slice(0,2), ...upC, ...playUpC].filter(Boolean).slice(0,6), hsItems);
+    const [hsItems, arItems] = await Promise.all([
+      fetchHotstarSportsPosters().catch(() => []),
+      fetchAllrounderPosters().catch(() => []),
+    ]);
+    const final=enrichSlides([...playC.slice(0,2), ...liveC.slice(0,2), ...finC.slice(0,2), ...upC, ...playUpC].filter(Boolean).slice(0,6), hsItems, arItems);
     if(final.length>0){setCache(ck,final);setSlides(final);}
     setLoading(false);
   },[]);
@@ -999,6 +1034,88 @@ export default function HeroSection(){
      hero, so an empty cricket list was hidden; now an off-season day would sit
      on the loading skeleton forever, because loading is false but there is no
      active slide. */
+  const mobileSlides = useMemo(() => slides.map((s) => {
+    const hl = s.highlight || null;
+    const bestClip = Array.isArray(hl)
+      ? (hl.find((v) => (v.title || "").toLowerCase().includes("match highlights")) || hl[0])
+      : hl;
+    const hasHighlight = s.status === "finished" && !!bestClip;
+    const homeName = s.home?.name || s.home?.code || "";
+    const awayName = s.away?.name || s.away?.code || "";
+    const title = s.playTitle || [homeName, awayName].filter(Boolean).join(" vs ");
+    const mobilePoster = (hasHighlight && bestClip?.thumbnail)
+      || s.mobilePoster
+      || s.fancodeThumb
+      || s.coverPoster
+      || resolveThumbnail(s);
+
+    return {
+      id: s.id,
+      liveKind: "cricket",
+      status: s.status,
+      title,
+      poster: mobilePoster,
+      cover_poster: s.coverPoster || s.fancodeThumb || null,
+      title_logo: s.titleLogo || null,
+      match: {
+        type: s.playSrc ? "fixture" : "bcci",
+        badge: s.matchFmt || (s.sport === "football" ? "Football" : "Cricket"),
+        series: s.allrounderSeries || s.tournament || "",
+        matchOrder: s.allrounderStatus || (hasHighlight ? bestClip?.title : "") || s.result || "",
+        homeCode: s.home?.code || "",
+        awayCode: s.away?.code || "",
+        homeFlagUrl: s.home?.logo || null,
+        awayFlagUrl: s.away?.logo || null,
+        homeScore: s.home?.score ?? null,
+        awayScore: s.away?.score ?? null,
+        homeOvers: s.home?.overs || "",
+        languages: s.languages || [],
+      },
+      secondaryAction: hasHighlight && s.link ? {
+        label: `View scorecard for ${title}`,
+        icon: <BarChart3 className="w-5 h-5" aria-hidden="true" />,
+      } : null,
+      _slide: s,
+      _bestClip: bestClip,
+    };
+  }), [slides]);
+
+  const openClipHighlight = useCallback((s, clip) => {
+    if (!clip) return;
+    const watchUrl = clip.pageUrl
+      ? clip.pageUrl
+      : clip.shortCode
+        ? `https://www.bcci.tv/bccilink/videos/${clip.shortCode}`
+        : clip.urlSegment
+          ? `https://www.bcci.tv/videos/${clip.urlSegment}`
+          : null;
+    if (!watchUrl) return;
+    setHighlightModal({
+      page: watchUrl,
+      title: clip.title || `${s.home?.code || "IND"} vs ${s.away?.code || ""} · Highlights`.trim(),
+      poster: clip.thumbnail || s.coverPoster || s.mobilePoster || resolveThumbnail(s),
+    });
+  }, []);
+
+  const handleMobileOpen = useCallback((item) => {
+    const s = item?._slide;
+    if (!s) return;
+    if (s.status === "finished" && item._bestClip) {
+      openClipHighlight(s, item._bestClip);
+      return;
+    }
+    if (s.playSrc) {
+      setPlaying(s);
+      return;
+    }
+    navigate(s.link || "/live-cricket-tv");
+  }, [navigate, openClipHighlight]);
+
+  const handleMobileSecondary = useCallback((item) => {
+    const s = item?._slide;
+    if (s?.link) navigate(s.link);
+  }, [navigate]);
+
   if(!loading&&!active){
     return(
       <section className="relative w-full overflow-hidden bg-gray-950 rounded-none sm:rounded-2xl
@@ -1015,14 +1132,15 @@ export default function HeroSection(){
   if(loading||!active){
     return(
       <>
-        <section className="relative w-full overflow-hidden bg-gray-950 rounded-none sm:rounded-2xl"
-          style={{height:"clamp(320px,46vw,520px)"}}>
+        <div className="sm:hidden mx-4 aspect-[3/4] w-[calc(100%-52px)] rounded-2xl bg-white/[0.04] shimmer" />
+        <section className="hidden sm:block relative w-full overflow-hidden bg-[#07090d]"
+          style={{height:"clamp(380px,48vw,560px)"}}>
           <div className="absolute inset-0 shimmer"/>
-          <div className="relative z-10 flex flex-col justify-end h-full px-5 sm:px-8 pb-6 sm:pb-8">
-            <div className="h-3.5 w-28 rounded-full bg-white/[0.06] mb-3"/>
-            <div className="h-9 sm:h-12 w-52 sm:w-72 rounded-xl bg-white/[0.06] mb-3"/>
-            <div className="h-3 w-40 rounded bg-white/[0.06] mb-5"/>
-            <div className="h-10 w-32 rounded-xl bg-white/[0.06]"/>
+          <div className="relative z-10 flex flex-col justify-end h-full px-[4%] pb-14">
+            <div className="h-5 w-16 rounded bg-white/[0.06] mb-3"/>
+            <div className="h-10 w-80 rounded-xl bg-white/[0.06] mb-3"/>
+            <div className="h-4 w-56 rounded bg-white/[0.06] mb-5"/>
+            <div className="h-11 w-48 rounded bg-white/[0.06]"/>
           </div>
         </section>
       </>
@@ -1036,69 +1154,72 @@ export default function HeroSection(){
         @keyframes fadeIn{from{opacity:0}to{opacity:1}}
       `}</style>
 
-      {/* The hero was #030007 under a violet wash, with a purple progress bar and
-          purple dots — a colour scheme belonging to nothing else on the site.
-          Neutral ground, white controls: the artwork and the scores carry the
-          colour now. */}
-      <section className="relative w-full overflow-hidden bg-gray-950 rounded-none sm:rounded-2xl"
-        style={{height:"clamp(320px,46vw,520px)"}}>
+      {/* Mobile: same stacked swipe deck as Homepage */}
+      <div className="sm:hidden pt-1 pb-2 overflow-hidden">
+        <MobileHeroDeck slides={mobileSlides} onOpen={handleMobileOpen} onSecondary={handleMobileSecondary} />
+      </div>
+
+      {/* Desktop: AllrounderLive full-bleed hero layout */}
+      <section className="hidden sm:block relative w-full overflow-hidden bg-[#07090d]"
+        style={{height:"clamp(380px,48vw,560px)"}}>
 
         <div className="absolute inset-0 transition-opacity duration-300" style={{opacity:transitioning?0:1}}>
           {isCricket
-            ?<CricketSlide slide={active} onPlay={setPlaying}/>
+            ?<CricketSlide slide={active} onPlay={setPlaying} onHighlightOpen={setHighlightModal}/>
             :<FootballSlide slide={active} onPlay={setPlaying}/>}
-
-          <LiveViewer
-            open={!!playing}
-            title={playing?.playTitle || ""}
-            src={playing?.playSrc || ""}
-            sources={playing?.sources}
-            poster={playing?.heroImage}
-            onClose={()=>setPlaying(null)}
-          />
         </div>
 
-        {/* One arrow style for both ends and both breakpoints. The desktop
-            "next" used to be positioned with calc(0.75rem + 356px) to dodge the
-            thumbnail strip, which put it in mid-air whenever the strip was not
-            there. It now sits at the edge like its twin, under the strip. */}
         {slides.length>1&&(
           <>
             <button onClick={()=>{goPrev();resetTimer();}} aria-label="Previous match"
-              className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full
-                         hidden sm:flex items-center justify-center bg-black/60 backdrop-blur-md
-                         ring-1 ring-white/15 text-white hover:bg-black/80 transition-colors
+              className="absolute left-2 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
+                         flex items-center justify-center text-white/85 hover:text-white
+                         drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:-translate-x-0.5 transition-all
                          focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-              <ChevronLeft className="w-5 h-5"/>
+              <ChevronLeft className="w-7 h-7"/>
             </button>
             <button onClick={()=>{goNext();resetTimer();}} aria-label="Next match"
-              className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full
-                         hidden sm:flex items-center justify-center bg-black/60 backdrop-blur-md
-                         ring-1 ring-white/15 text-white hover:bg-black/80 transition-colors
+              className="absolute right-2 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
+                         flex items-center justify-center text-white/85 hover:text-white
+                         drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:translate-x-0.5 transition-all
                          focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-              <ChevronRight className="w-5 h-5"/>
+              <ChevronRight className="w-7 h-7"/>
             </button>
           </>
         )}
 
-        {/* Mobile dots — white, like every other indicator on the site. */}
+        {/* Bottom-left pill pagination dots matching AllrounderLive */}
         {slides.length>1&&(
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex gap-1.5 sm:hidden">
+          <div className="absolute bottom-5 sm:bottom-6 left-[4%] z-20 flex items-center gap-1.5">
             {slides.map((_,i)=>(
               <button key={i} onClick={()=>handleSelect(i)} aria-label={`Match ${i+1}`}
-                className={`h-1 rounded-full transition-all duration-300 ${
-                  i===activeIdx ? "w-5 bg-white" : "w-1.5 bg-white/30"}`}/>
+                aria-current={i===activeIdx}
+                className="h-8 px-0.5 flex items-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded">
+                <span className={`block h-1.5 rounded-full transition-all duration-300 ${
+                  i===activeIdx ? "w-7 bg-white" : "w-1.5 bg-white/35 hover:bg-white/60"}`}/>
+              </button>
             ))}
           </div>
         )}
-
-        {slides.length>1&&<ThumbnailStrip slides={slides} activeIdx={activeIdx} onSelect={handleSelect}/>}
-
-        {/* No progress bar. A white line crawling across the foot of the hero
-            every eight seconds draws the eye away from the match it sits under
-            and tells nobody anything they wanted — the deck still advances on
-            its own, and the dots and the strip both say where it is. */}
       </section>
+
+      <LiveViewer
+        open={!!playing}
+        title={playing?.playTitle || ""}
+        src={playing?.playSrc || ""}
+        sources={playing?.sources}
+        poster={playing?.heroImage}
+        onClose={()=>setPlaying(null)}
+      />
+
+      {highlightModal && (
+        <HighlightPlayer
+          title={highlightModal.title}
+          page={highlightModal.page}
+          poster={highlightModal.poster}
+          onClose={() => setHighlightModal(null)}
+        />
+      )}
     </>
   );
 }

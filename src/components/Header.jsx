@@ -24,6 +24,7 @@ import { CATEGORY_STUDIOS, hsImg } from "../utils/categories";
 import { readContinueList } from "../utils/continueWatching";
 import { fetchHeroFixtures, splitTeams, heroPlayUrl, fixtureKey, BIGG_BOSS_KANNADA, withBiggBossArt } from "../utils/liveTabs";
 import { fetchHotstarSportsPosters, matchHotstarPoster } from "../utils/hotstarSports";
+import { fetchAllrounderPosters, matchAllrounderPoster } from "../utils/allrounderPosters";
 import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
 import LiveViewer from "./LiveViewer";
@@ -236,8 +237,12 @@ function useLiveSports() {
 
     /* Enrich every home hero match with its matching JSON feed streams (so clicking
        plays the actual JSON match in LiveViewer instead of opening Match Centre),
-       deduplicate matching fixtures, and attach Hotstar cover + mobile posters. */
-    const hsItems = await fetchHotstarSportsPosters().catch(() => []);
+       deduplicate matching fixtures, and attach Hotstar first, then AllrounderLive
+       desktop + mobile posters. */
+    const [hsItems, arItems] = await Promise.all([
+      fetchHotstarSportsPosters().catch(() => []),
+      fetchAllrounderPosters().catch(() => []),
+    ]);
     const words = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const isWomen = (s) => /\b(women'?s?|woman|w)\b/i.test(String(s || ""));
     const matchFixtureFor = (m) => {
@@ -284,6 +289,14 @@ function useLiveSports() {
         m.poster = hs.mobilePoster || hs.cardPoster || hs.coverPoster || m.poster;
         m.cover_poster = hs.coverPoster || hs.cardPoster || m.cover_poster;
         if (hs.titleLogo && !m.title_logo) m.title_logo = hs.titleLogo;
+      } else {
+        const ar = matchAllrounderPoster(m, arItems);
+        if (ar) {
+          const fallbackPoster = /sofascore\.com\/api\/v1\/unique-tournament\//i.test(String(m.poster || "")) ? null : m.poster;
+          const fallbackCover = /sofascore\.com\/api\/v1\/unique-tournament\//i.test(String(m.cover_poster || "")) ? null : m.cover_poster;
+          m.poster = ar.mobilePoster || ar.coverPoster || fallbackPoster;
+          m.cover_poster = ar.coverPoster || ar.mobilePoster || fallbackCover;
+        }
       }
 
       if (m.sport === "cricket") {
@@ -698,12 +711,20 @@ function pickFirstWorking(urls, failedMap, ratioMap) {
   return null;
 }
 
-function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
+const defaultHeroSlug = (m) => m?.slug || m?.id || "";
+
+export function MobileHeroDeck({ slides, art = {}, extra = {}, heroSlug = defaultHeroSlug, onOpen, onSecondary }) {
   const deckRef = useRef(null);
   const [active, setActive] = useState(0);
   const [drag, setDrag] = useState(0);          // px the front card is being dragged
   const [failedSrcs, setFailedSrcs] = useState({});
+  const [imgAspect, setImgAspect] = useState({});
   const markFailed = (u) => { if (u) setFailedSrcs((p) => (p[u] ? p : { ...p, [u]: true })); };
+  const recordAspect = (u, im) => {
+    if (!u || !im?.naturalWidth || !im?.naturalHeight) return;
+    const ratio = im.naturalWidth / im.naturalHeight;
+    setImgAspect((p) => (p[u] ? p : { ...p, [u]: ratio }));
+  };
   const heldRef = useRef(false);
   const releaseRef = useRef(0);
   const touch = useRef(null);
@@ -832,8 +853,8 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
                           WebkitMaskImage: "linear-gradient(to bottom, #000 60%, transparent 100%)",
                           maskImage: "linear-gradient(to bottom, #000 60%, transparent 100%)",
                         }} />
-                    ) : (
-                      /* FanCode/other landscape match poster: shown whole across the card on a blurred wash. */
+                    ) : imgAspect[src] > 1.1 ? (
+                      /* True landscape match poster: shown whole across the card on a blurred wash. */
                       <>
                         <img src={src} alt="" aria-hidden="true" loading="lazy" decoding="async"
                           referrerPolicy="no-referrer" onError={() => markFailed(src)}
@@ -842,8 +863,17 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
                           fetchPriority={i === 0 ? "high" : "auto"}
                           loading={i === 0 ? "eager" : "lazy"} decoding="async"
                           referrerPolicy="no-referrer" onError={() => markFailed(src)}
+                          onLoad={(e) => recordAspect(src, e.currentTarget)}
                           className="absolute inset-x-0 top-12 w-full h-auto object-contain shadow-2xl shadow-black/60" />
                       </>
+                    ) : (
+                      /* Portrait mobile poster (e.g. AllrounderLive 4:5 Sporty / fc-app posters): fill edge-to-edge cleanly. */
+                      <img src={src} alt="" aria-hidden="true"
+                        fetchPriority={i === 0 ? "high" : "auto"}
+                        loading={i === 0 ? "eager" : "lazy"} decoding="async"
+                        referrerPolicy="no-referrer" onError={() => markFailed(src)}
+                        onLoad={(e) => recordAspect(src, e.currentTarget)}
+                        className="absolute inset-0 w-full h-full object-cover object-top" />
                     )
                   ) : src ? (
                     <img src={src} alt="" aria-hidden="true"
@@ -855,7 +885,17 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
 
                   {isLiveSlide && (
                     <span className="absolute top-4 left-4 z-10">
-                      <LivePill />
+                      {movie.status === "finished" ? (
+                        <span className="inline-flex items-center text-[10px] font-black uppercase tracking-[0.2em] text-black bg-white px-3 py-1.5 rounded-full">
+                          Result
+                        </span>
+                      ) : movie.status === "upcoming" ? (
+                        <span className="inline-flex items-center text-[10px] font-black uppercase tracking-[0.2em] text-white bg-[#2563ff] px-3 py-1.5 rounded-full">
+                          Upcoming
+                        </span>
+                      ) : (
+                        <LivePill />
+                      )}
                     </span>
                   )}
                   {/* Deep enough to carry a title logo and a metadata line, and
@@ -893,6 +933,18 @@ function MobileHeroDeck({ slides, art, extra = {}, heroSlug, onOpen }) {
                              flex items-center justify-center active:scale-95 transition-transform">
                   <Download className="w-5 h-5" aria-hidden="true" />
                 </Link>
+                )}
+                {isCricketSlide && onSecondary && movie.secondaryAction && (
+                  <button
+                    type="button"
+                    onClick={() => onSecondary(movie)}
+                    aria-label={movie.secondaryAction.label}
+                    title={movie.secondaryAction.label}
+                    className="w-12 h-12 rounded-full bg-white/20 backdrop-blur-md border border-white/25 text-white
+                               flex items-center justify-center active:scale-95 transition-transform"
+                  >
+                    {movie.secondaryAction.icon}
+                  </button>
                 )}
                 <button type="button" onClick={() => onOpen(movie)}
                   aria-label={`Play ${movie.title}`}

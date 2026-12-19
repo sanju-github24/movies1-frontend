@@ -175,6 +175,7 @@ export function applyHotstarPoster(item, hsItems) {
   if (!hit) return item;
   return {
     ...item,
+    _posterSource: "hotstar",
     coverPoster: hit.coverPoster || hit.cardPoster || item.coverPoster || item.poster || "",
     mobilePoster: hit.mobilePoster || hit.cardPoster || hit.coverPoster || item.mobilePoster || item.poster || "",
     cardPoster: hit.cardPoster || hit.coverPoster || item.cardPoster || item.poster || "",

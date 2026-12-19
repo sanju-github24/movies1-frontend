@@ -2,6 +2,7 @@ import { supabase } from "./supabaseClient";
 import { oneperMatch } from "./langs";
 import { fetchSportlinkCricket, SPORTLINK_CRICKET_URL } from "./sportlink";
 import { fetchHotstarSportsPosters, applyHotstarPoster } from "./hotstarSports";
+import { fetchAllrounderPosters, applyAllrounderPoster } from "./allrounderPosters";
 
 /* The player's tabs, as the site sees them.
  *
@@ -77,26 +78,31 @@ export function sourcesForItem(m, key, base = PLAYER_BASE, label = TAB_DEFS[key]
  * Tabs with feeds (SonyLiv, FanCode, Willow, Prime, Live TV, Hotstar) read
  * live channels and fixtures from the worker. */
 export async function fetchTabFeed(key) {
-  const hsPromise = key !== "live" && key !== "bb"
-    ? fetchHotstarSportsPosters().catch(() => [])
-    : Promise.resolve([]);
-  const enrich = (feed, hs) => {
-    if (!hs || !hs.length) return feed;
+  const needsSportsPosters = key !== "live" && key !== "bb";
+  const hsPromise = needsSportsPosters ? fetchHotstarSportsPosters().catch(() => []) : Promise.resolve([]);
+  const arPromise = needsSportsPosters ? fetchAllrounderPosters().catch(() => []) : Promise.resolve([]);
+  const enrich = (feed, hs, ar) => {
+    const mapOne = (m) => {
+      const withHs = hs?.length ? applyHotstarPoster(m, hs) : m;
+      return withHs._posterSource === "hotstar" || !ar?.length
+        ? withHs
+        : applyAllrounderPoster(withHs, ar);
+    };
     return {
-      live: (feed.live || []).map((m) => applyHotstarPoster(m, hs)),
-      upcoming: (feed.upcoming || []).map((m) => applyHotstarPoster(m, hs)),
+      live: (feed.live || []).map(mapOne),
+      upcoming: (feed.upcoming || []).map(mapOne),
     };
   };
 
   if (key === "sportlink") {
-    const [feed, hs] = await Promise.all([fetchSportlinkCricket(), hsPromise]);
-    return enrich(feed, hs);
+    const [feed, hs, ar] = await Promise.all([fetchSportlinkCricket(), hsPromise, arPromise]);
+    return enrich(feed, hs, ar);
   }
   const def = TAB_DEFS[key];
   if (!def || !def.feed) return { live: [], upcoming: [] };
 
   const url = `${def.feed}${def.feed.includes("?") ? "&" : "?"}_=${Date.now()}`;
-  const [res, hs] = await Promise.all([fetch(url), hsPromise]);
+  const [res, hs, ar] = await Promise.all([fetch(url), hsPromise, arPromise]);
   if (!res.ok) throw new Error(`${def.label} feed: ${res.status}`);
 
   const body = await res.json();
@@ -139,8 +145,8 @@ export async function fetchTabFeed(key) {
   }
 
   // Default feeds (fancode, sonyliv, willow, prime, cricket)
-  if (Array.isArray(body)) return enrich({ live: body, upcoming: [] }, hs);
-  return enrich({ live: body.live || [], upcoming: body.upcoming || [] }, hs);
+  if (Array.isArray(body)) return enrich({ live: body, upcoming: [] }, hs, ar);
+  return enrich({ live: body.live || [], upcoming: body.upcoming || [] }, hs, ar);
 }
 
 /* The picture for a card.
