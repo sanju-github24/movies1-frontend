@@ -2834,7 +2834,7 @@ const WatchHtmlPage = () => {
                                 onPointerDown={(e) => {
                                   if (e.pointerType === "mouse") return;
                                   e.preventDefault();
-                                  try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+                                  try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer capture optional */ }
                                   dragIdRef.current = id;
                                   setTouchDragId(id);
                                 }}
