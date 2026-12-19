@@ -260,7 +260,7 @@ const Navbar = ({ overHero: overHeroProp }) => {
             />
             <div
               aria-hidden="true"
-              className={`hidden sm:pointer-fine:block fixed left-0 top-0 bottom-0 w-[72px] z-[119] pointer-events-none bg-[#070709] border-r border-white/[0.06] transition-opacity duration-200 ease-out motion-reduce:transition-none ${heroScrolledPast ? "opacity-100" : "opacity-0"}`}
+              className={`hidden sm:pointer-fine:block fixed left-0 top-0 bottom-0 w-[72px] z-[119] pointer-events-none bg-[#070709] border-r border-white/[0.06] transition-opacity duration-200 ease-out motion-reduce:transition-none ${heroScrolledPast && !railOpen ? "opacity-100" : "opacity-0"}`}
             />
           </>
         )}
