@@ -2805,7 +2805,7 @@ const WatchHtmlPage = () => {
               3) Bottom edge melt into #070709 over ~40% height */}
           <div
             aria-hidden="true"
-            className="pointer-events-none hidden sm:block touch-land:block absolute inset-y-0 left-0 w-[55%] bg-gradient-to-r from-black/80 via-black/40 to-transparent"
+            className="pointer-events-none hidden sm:block touch-land:block absolute inset-y-0 left-0 w-[55%] bg-gradient-to-r from-black/55 via-black/25 to-transparent"
           />
           <div
             aria-hidden="true"

@@ -256,7 +256,7 @@ const Navbar = ({ overHero: overHeroProp }) => {
             />
             <div
               aria-hidden="true"
-              className="hidden sm:pointer-fine:block fixed left-0 top-0 w-[160px] h-[120px] z-[119] pointer-events-none bg-gradient-to-b from-black/60 to-transparent"
+              className="hidden sm:pointer-fine:block fixed left-0 top-0 w-[72px] h-[120px] z-[119] pointer-events-none bg-gradient-to-b from-black/60 to-transparent"
             />
             <div
               aria-hidden="true"
