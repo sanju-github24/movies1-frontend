@@ -2159,7 +2159,7 @@ const WatchHtmlPage = () => {
   // container, which changes how fixed children behave; `clip` trims the same
   // horizontal overflow without that.
   return (
-    <div className="min-h-screen bg-[#070709] text-white pb-24 font-sans [overflow-x:clip]">
+    <div className="min-h-screen bg-[#070709] text-white pb-[calc(var(--mobile-nav-height)_+_24px_+_env(safe-area-inset-bottom,0px))] sm:pb-24 font-sans [overflow-x:clip]">
       <Helmet>
         <title>{`${seoFull} — Watch Online${dlQuality ? ` & Download ${dlQuality}` : ""}`
           + `${dlLangs.length ? ` (${dlLangs.slice(0, 3).join(", ")})` : ""} | AnchorMovies`}</title>

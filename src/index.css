@@ -132,6 +132,8 @@ input[type="range"]::-moz-range-track {
 :root {
   --blue-filled: #22D3EE;  /* Light Blue/Cyan */
   --blue-empty: #2563EB;   /* Dark Blue */
+  /* Floating phone bottom nav pill (66px tall) + 12px bottom gap */
+  --mobile-nav-height: 78px;
 }
 
 /* Global class for the custom progress bar look */
