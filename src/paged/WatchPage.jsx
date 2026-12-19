@@ -2770,7 +2770,8 @@ const WatchHtmlPage = () => {
       {/* ── HERO ── */}
       <div
         ref={heroRef}
-        className="relative w-full overflow-hidden min-h-[62svh] sm:min-h-[80vh] lg:min-h-[86vh] touch-land:min-h-[78svh] flex flex-col justify-end bg-[#070709]"
+        data-watch-hero="1"
+        className="relative w-full overflow-hidden min-h-[62svh] sm:min-h-[80vh] lg:min-h-[86vh] touch-land:min-h-[78svh] sm:pointer-fine:-ml-[72px] sm:pointer-fine:w-[calc(100%+72px)] sm:pointer-fine:pl-[72px] flex flex-col justify-end bg-[#070709]"
       >
         <div className="absolute inset-0 z-0 overflow-hidden">
           {movieMeta.background && (
