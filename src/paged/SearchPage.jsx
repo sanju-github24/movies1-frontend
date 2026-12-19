@@ -4,6 +4,7 @@ import { supabase } from "../utils/supabaseClient";
 import { MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { Helmet } from "react-helmet";
 import { Loader2, Play, X, TrendingUp, Globe, ListVideo, Volume2, VolumeX, ChevronLeft } from "lucide-react";
+import { vpsBackendUrl } from "../utils/api";
 import { LANDSCAPE_GRID, POSTER_SHELL } from "../utils/posterGrid";
 import { AppContext } from "../context/AppContext";
 import axios from "axios";
@@ -421,7 +422,10 @@ const CardTitleStrip = ({ movie }) => {
 
 /* ====== Main SearchPage ====== */
 const SearchPage = () => {
-  const { backendUrl } = useContext(AppContext);
+  const { backendUrl: ctxBackendUrl } = useContext(AppContext);
+  const backendUrl = /^https?:\/\/[^/]*onrender\.com/i.test(String(ctxBackendUrl || ""))
+    ? vpsBackendUrl
+    : (ctxBackendUrl || vpsBackendUrl);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchType, setSearchType] = useState("all");   // all | movie | tv
   const [searchLang, setSearchLang] = useState("");      // "" = all languages

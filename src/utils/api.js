@@ -10,7 +10,8 @@ const devMode = import.meta.env.DEV;
    If the main one stops answering — a request to it fails outright — that
    request is tried once more on the next copy, and the rest of the visit
    stays there. The next visit starts on the main server again. */
-const BACKENDS = String(import.meta.env.VITE_BACKEND_URLS || import.meta.env.VITE_BACKEND_URL || (devMode ? '' : 'https://movies1-backend.onrender.com'))
+const VPS_BACKEND_URL = 'https://api.1anchormovies.buzz';
+const BACKENDS = String(import.meta.env.VITE_BACKEND_URLS || import.meta.env.VITE_BACKEND_URL || (devMode ? '' : VPS_BACKEND_URL))
   .split(',').map((u) => u.trim().replace(/\/$/, '')).filter((u, i, a) => a.indexOf(u) === i);
 if (!BACKENDS.length) BACKENDS.push('');
 
@@ -20,6 +21,9 @@ const pickBackend = () => BACKENDS[0];
 
 export const backendUrl = pickBackend();
 export const backendUrls = BACKENDS;
+export const vpsBackendUrl = /^https?:\/\/[^/]*onrender\.com/i.test(backendUrl)
+  ? VPS_BACKEND_URL
+  : (backendUrl || VPS_BACKEND_URL);
 
 /* The backend in use this visit: the main one, until it has failed over. A
    link the browser loads itself — a song's audio, a stream — never passes

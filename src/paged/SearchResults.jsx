@@ -24,6 +24,7 @@ import {
   ChevronLeft,
   Star,
 } from "lucide-react";
+import { vpsBackendUrl } from "../utils/api";
 import { LANDSCAPE_GRID, POSTER_SHELL } from "../utils/posterGrid";
 
 /* ====== Helpers ====== */
@@ -413,7 +414,10 @@ const CardTitleStrip = ({ movie }) => {
 
 /* ====== Main SearchResults Page ====== */
 const SearchResults = () => {
-  const { backendUrl } = useContext(AppContext);
+  const { backendUrl: ctxBackendUrl } = useContext(AppContext);
+  const backendUrl = /^https?:\/\/[^/]*onrender\.com/i.test(String(ctxBackendUrl || ""))
+    ? vpsBackendUrl
+    : (ctxBackendUrl || vpsBackendUrl);
   const location = useLocation();
   const navigate = useNavigate();
   const query = new URLSearchParams(location.search).get("query")?.toLowerCase() || "";
