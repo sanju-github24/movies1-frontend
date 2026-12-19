@@ -75,9 +75,10 @@ const labelDelay = (open, i) => ({ transitionDelay: open ? `${50 + i * 22}ms` : 
 // Pages with a phone top bar of their own (the watch page, not its search).
 const OWN_TOP = /^\/watch\/(?!search(?:\/|$))[^/]+/;
 
-const Navbar = () => {
+const Navbar = ({ overHero: overHeroProp }) => {
   const navigate = useNavigate();
   const location = useLocation();
+  const isOverHero = overHeroProp ?? OWN_TOP.test(location.pathname);
   const { isLoggedIn, userData, setIsLoggedIn, setUserData } = useContext(AppContext);
 
   const [session, setSession] = useState(null);
@@ -219,6 +220,21 @@ const Navbar = () => {
           a dimmed page, which is the pattern the big streaming apps settled on
           because it reads as an overlay rather than as a layout shift. */}
       <div className="hidden sm:block" onMouseLeave={() => setRailOpen(false)}>
+        {/* Readability gradients on desktop (fine-pointer) details/watch pages where
+            the hero bleeds under the transparent sidebar from left:0. */}
+        {isOverHero && (
+          <>
+            <div
+              aria-hidden="true"
+              className="hidden sm:pointer-fine:block fixed left-0 top-0 bottom-0 w-[160px] z-[119] pointer-events-none bg-gradient-to-r from-black/70 via-black/30 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="hidden sm:pointer-fine:block fixed left-0 top-0 w-[160px] h-[120px] z-[119] pointer-events-none bg-gradient-to-b from-black/60 to-transparent"
+            />
+          </>
+        )}
+
         {/* The wash that puts the page behind the open rail. Click-through is
             deliberate: it is scenery, and closing is a matter of moving away. */}
         {/* Not a flat wash. A single opacity across the whole window mutes the
@@ -255,7 +271,7 @@ const Navbar = () => {
              over a bright poster with no panel under them. */
           className={`fixed left-0 top-0 bottom-0 z-[120] flex flex-col
                       overflow-y-auto overflow-x-hidden scrollbar-hide
-                      bg-transparent rail-float
+                      bg-transparent ${isOverHero ? "" : "rail-float"}
                       transition-[width] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]
                       ${railOpen ? "w-72" : "w-[72px]"}`}
         >

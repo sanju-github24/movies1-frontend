@@ -263,6 +263,7 @@ const AppContent = () => {
     || /^\/live-cricket\/player\/[^/]+$/.test(location.pathname)
     || location.pathname === "/live-cricket-tv";
   const isAdminPath = location.pathname.startsWith("/admin");
+  const overHero = /^\/watch\/(?!search(?:\/|$))[^/]+/.test(location.pathname);
 
   const hideNavbar =
     authPaths.includes(location.pathname) ||
@@ -297,7 +298,7 @@ const AppContent = () => {
       {/* Single Navbar — handles desktop + mobile internally */}
       {!hideNavbar && (
         <>
-          <Navbar />
+          <Navbar overHero={overHero} />
           <div className="hidden sm:block">
             <CategoryBar onNavigate={handleNavigate} />
           </div>
