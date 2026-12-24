@@ -15,6 +15,9 @@ import PartyHistory from "../components/party/PartyHistory";
 import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
+import { parseThumbsVtt, findThumbCue, spriteBgStyle } from "../utils/thumbSprites";
+
+const thumbsVttCache = new Map();
 import {
   Settings, Zap,
   Volume1, Loader2, Check, Music, Layers, Activity, Languages,
@@ -216,6 +219,7 @@ const PlayerProgressBar = memo(function PlayerProgressBar({
   duration,
   bufferedEnd,
   segmentMarkers,
+  thumbCues = [],
   backdrop,
   poster,
   previewRef,
@@ -229,12 +233,51 @@ const PlayerProgressBar = memo(function PlayerProgressBar({
 }) {
   const progressBarRef = useRef(null);
   const scrubbingRef = useRef(false);
+  const loadedSpritesRef = useRef(new Set());
   const [hoverTime, setHoverTime] = useState(null);
   const [hoverPct, setHoverPct] = useState(0);
+  const [spriteDims, setSpriteDims] = useState({});
 
   useEffect(() => {
     setHoverTime(null);
   }, [src]);
+
+  const hoverCue = useMemo(() => {
+    if (hoverTime == null || !thumbCues.length) return null;
+    return findThumbCue(thumbCues, hoverTime);
+  }, [hoverTime, thumbCues]);
+
+  useEffect(() => {
+    if (!hoverCue?.url) return;
+    const urls = [hoverCue.url];
+    const idx = thumbCues.indexOf(hoverCue);
+    if (idx >= 0) {
+      for (let k = idx + 1; k < Math.min(thumbCues.length, idx + 8); k++) {
+        const u = thumbCues[k]?.url;
+        if (u && !urls.includes(u)) { urls.push(u); break; }
+      }
+    }
+    for (const u of urls) {
+      if (loadedSpritesRef.current.has(u)) continue;
+      loadedSpritesRef.current.add(u);
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          setSpriteDims((prev) => (prev[u]?.w === img.naturalWidth && prev[u]?.h === img.naturalHeight
+            ? prev
+            : { ...prev, [u]: { w: img.naturalWidth, h: img.naturalHeight } }));
+        }
+      };
+      img.onerror = () => { loadedSpritesRef.current.delete(u); };
+      img.src = u;
+    }
+  }, [hoverCue, thumbCues]);
+
+  const hoverSpriteStyle = useMemo(() => {
+    if (!hoverCue) return null;
+    return spriteBgStyle(hoverCue, spriteDims[hoverCue.url]);
+  }, [hoverCue, spriteDims]);
 
   const hoverSegment = useMemo(() => {
     if (hoverTime == null || !segmentMarkers.length || !(duration > 0)) return null;
@@ -255,6 +298,7 @@ const PlayerProgressBar = memo(function PlayerProgressBar({
     const t = pct * duration;
     setHoverPct(pct * 100);
     setHoverTime(t);
+    if (thumbCues.length) return;
     ensurePreview();
     if (previewSeekTimer.current) clearTimeout(previewSeekTimer.current);
     previewSeekTimer.current = setTimeout(() => {
@@ -269,11 +313,21 @@ const PlayerProgressBar = memo(function PlayerProgressBar({
   return (
     <div className="relative mb-2 sm:mb-4 touch-land:mb-1">
       {/* Scrub thumbnail preview (like Netflix/Hotstar) */}
-      <div className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-10 transition-opacity duration-100" style={{ left: `${hoverPct}%`, opacity: hoverTime != null ? 1 : 0 }}>
-        <div className="relative w-28 sm:w-40 aspect-video rounded-lg overflow-hidden border border-white/25 bg-black shadow-2xl">
+      <div
+        className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-10 transition-opacity duration-100"
+        style={{ left: `clamp(4.5rem, ${hoverPct}%, calc(100% - 4.5rem))`, opacity: hoverTime != null ? 1 : 0 }}
+      >
+        <div
+          className={`relative w-32 sm:w-44 ${hoverCue?.w && hoverCue?.h ? "" : "aspect-video"} rounded-lg overflow-hidden border border-white/25 bg-black shadow-2xl`}
+          style={hoverCue?.w && hoverCue?.h ? { aspectRatio: `${hoverCue.w} / ${hoverCue.h}` } : undefined}
+        >
           {(backdrop || poster) && <img src={backdrop || poster} alt="" className="absolute inset-0 w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
-          <video ref={previewRef} muted playsInline className="absolute inset-0 w-full h-full object-cover transition-opacity duration-150" style={{ opacity: previewHasFrame ? 1 : 0 }}
-            onSeeked={onPreviewReady} onLoadedData={onPreviewReady} />
+          {hoverSpriteStyle ? (
+            <div className="absolute inset-0 w-full h-full" style={hoverSpriteStyle} />
+          ) : (
+            <video ref={previewRef} muted playsInline className="absolute inset-0 w-full h-full object-cover transition-opacity duration-150" style={{ opacity: previewHasFrame ? 1 : 0 }}
+              onSeeked={onPreviewReady} onLoadedData={onPreviewReady} />
+          )}
         </div>
         <div className="text-center text-[11px] font-black text-white mt-1 drop-shadow whitespace-nowrap">
           {formatTime(hoverTime || 0)}
@@ -365,6 +419,7 @@ const VideoPlayer = ({
   onRequireLogin = null,      // optional (returnTo) => void when logged-out user clicks Watch together
   openPartyOnMount = false,   // open Watch together panel cleanly after party restart
   subtitles = null,           // optional [{ name, lang, url, isDefault }] for non-HLS sources (Castle / MP4)
+  thumbsVttUrl = "",          // optional WebVTT storyboard URL (e.g. HDPlay4u seek thumbnails)
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -2501,10 +2556,42 @@ const VideoPlayer = ({
     setShowSettings(null);
   };
 
+  const activeThumbsVtt = useMemo(
+    () => thumbsVttUrl || sources.find((s) => s?.url === src && s?.thumbsVttUrl)?.thumbsVttUrl || "",
+    [thumbsVttUrl, sources, src]
+  );
+  const [thumbCues, setThumbCues] = useState([]);
+
+  useEffect(() => {
+    if (!activeThumbsVtt) { setThumbCues([]); return; }
+    let alive = true;
+    const cached = thumbsVttCache.get(activeThumbsVtt);
+    if (Array.isArray(cached)) {
+      setThumbCues(cached);
+      return;
+    }
+    const p = cached instanceof Promise
+      ? cached
+      : fetch(activeThumbsVtt)
+          .then((r) => (r.ok ? r.text() : ""))
+          .then((txt) => (txt ? parseThumbsVtt(txt, activeThumbsVtt) : []))
+          .catch(() => []);
+    if (!(cached instanceof Promise)) thumbsVttCache.set(activeThumbsVtt, p);
+    p.then((cues) => {
+      if (thumbsVttCache.get(activeThumbsVtt) === p) {
+        if (cues.length) thumbsVttCache.set(activeThumbsVtt, cues);
+        else thumbsVttCache.delete(activeThumbsVtt);
+      }
+      if (alive) setThumbCues(cues);
+    });
+    return () => { alive = false; };
+  }, [activeThumbsVtt]);
+
   // ── Scrub thumbnail preview (Netflix/Hotstar style) ──────────────────────
   // A hidden <video> loads the same source (lazily) and is seeked to the hovered
   // position; its frame is shown above the progress bar.
   const ensurePreview = useCallback(() => {
+    if (activeThumbsVtt) return;
     const pv = previewRef.current;
     if (!pv || pv.dataset.ready) return;
     // Phones: skip it. A second HLS instance means a second decoder + a parallel
@@ -2540,7 +2627,7 @@ const VideoPlayer = ({
       pv.addEventListener("loadedmetadata", prime, { once: true });
     }
     pv.dataset.ready = "1";
-  }, [src]);
+  }, [src, activeThumbsVtt]);
 
   // Seek from the memoized progress bar and carry on playing from there.
   const handleSeekTo = useCallback((secs) => {
@@ -4446,6 +4533,7 @@ const VideoPlayer = ({
           duration={duration}
           bufferedEnd={bufferedEnd}
           segmentMarkers={segmentMarkers}
+          thumbCues={thumbCues}
           backdrop={backdrop}
           poster={poster}
           previewRef={previewRef}

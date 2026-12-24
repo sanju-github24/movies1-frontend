@@ -499,6 +499,8 @@ const hdplay4u = (o) => async () => {
         name: `HDPlay4u • ${[label, desc, topQ].filter(Boolean).join(" ")}`.replace(/\s+/g, " ").trim(),
         url: s.url,
         own: true,
+        ...(s.thumbsVttUrl ? { thumbsVttUrl: s.thumbsVttUrl } : {}),
+        ...(s.thumbsSpriteUrl ? { thumbsSpriteUrl: s.thumbsSpriteUrl } : {}),
         ...(fastStart ? { fastStart: true, score: 50 - i / 1000 } : {}),
       };
     });
@@ -738,6 +740,8 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
           fastStart: !!c.fastStart,
           isMoviebox: Boolean(c.isMoviebox || /^MoviBox\b/i.test(c.name || "") || isMovieboxUrl(c.url)),
           ...(c.subtitles?.length ? { subtitles: c.subtitles } : {}),
+          ...(c.thumbsVttUrl ? { thumbsVttUrl: c.thumbsVttUrl } : {}),
+          ...(c.thumbsSpriteUrl ? { thumbsSpriteUrl: c.thumbsSpriteUrl } : {}),
           url: c.own ? c.url : viaWorker(c.url, { ref: c.ref, ua: c.ua }),
         }));
       const scored = await Promise.all(fresh.map(async (c, i) => {
@@ -758,6 +762,8 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
           url: c.url,
           name: c.name,
           ...(c.subtitles?.length ? { subtitles: c.subtitles } : {}),
+          ...(c.thumbsVttUrl ? { thumbsVttUrl: c.thumbsVttUrl } : {}),
+          ...(c.thumbsSpriteUrl ? { thumbsSpriteUrl: c.thumbsSpriteUrl } : {}),
           ...(c.isMoviebox ? { isMoviebox: true } : {}),
         };
       }
@@ -804,7 +810,14 @@ export async function* hdplay4uStreams({ tmdbId, imdbId = "", type = "movie", se
   if (!candidates.length) return;
   // Fast-path: DB-cached or admin-pinned matches play immediately without redundant manifest round-trips
   if (candidates.every((c) => c.fastStart)) {
-    for (const c of candidates) yield { url: c.url, name: c.name };
+    for (const c of candidates) {
+      yield {
+        url: c.url,
+        name: c.name,
+        ...(c.thumbsVttUrl ? { thumbsVttUrl: c.thumbsVttUrl } : {}),
+        ...(c.thumbsSpriteUrl ? { thumbsSpriteUrl: c.thumbsSpriteUrl } : {}),
+      };
+    }
     return;
   }
   const scored = await Promise.all(
@@ -814,7 +827,12 @@ export async function* hdplay4uStreams({ tmdbId, imdbId = "", type = "movie", se
     }))
   );
   for (const c of scored.filter((x) => x.score >= 0).sort((a, b) => b.score - a.score)) {
-    yield { url: c.url, name: c.name };
+    yield {
+      url: c.url,
+      name: c.name,
+      ...(c.thumbsVttUrl ? { thumbsVttUrl: c.thumbsVttUrl } : {}),
+      ...(c.thumbsSpriteUrl ? { thumbsSpriteUrl: c.thumbsSpriteUrl } : {}),
+    };
   }
 }
 
