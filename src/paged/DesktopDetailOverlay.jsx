@@ -417,7 +417,7 @@ const DesktopDetailOverlay = ({ movie, onClose, onNavigate, onSelectMovie, relat
 
               <div className="max-h-[26rem] overflow-y-auto scrollbar-hide divide-y divide-white/5 pr-1">
                 {seasonEpisodes.map((ep) => (
-                  <button key={`${seasonNo(ep)}-${epNo(ep)}`} onClick={() => play(ep)}
+                  <button key={`${seasonNo(ep)}-${epNo(ep)}`} onClick={() => play(ep, { preferEpisode: true })}
                     className="w-full flex items-center gap-5 py-3 text-left group/ep hover:bg-white/[0.04] rounded-xl px-3 transition-colors">
                     <div className="relative w-40 shrink-0 aspect-video rounded-lg overflow-hidden bg-gray-900">
                       <img src={epStill(ep) || cover} alt="" loading="lazy"

@@ -708,12 +708,13 @@ const WatchHtmlPage = () => {
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [progressSlug, showOverlay]);
+  const [directEntered, setDirectEntered] = useState(() => Boolean(location.state?.autoPlay && !location.state?.fromParty));
   /* While the player is open, the floating In-Page Push ad (index.html) is
      hidden: it sat on the player's corner switcher and controls. */
   useEffect(() => {
-    document.body.classList.toggle("player-open", !!showOverlay);
+    document.body.classList.toggle("player-open", !!showOverlay || directEntered);
     return () => document.body.classList.remove("player-open");
-  }, [showOverlay]);
+  }, [showOverlay, directEntered]);
   /* Same for the WatchPage hero bottom-right Mute/Pause buttons while the hero
      is on screen; scrolling below the hero restores the slot. */
   useEffect(() => {
@@ -721,7 +722,7 @@ const WatchHtmlPage = () => {
     return () => document.body.classList.remove("hero-in-view");
   }, [heroInView]);
   const heroShouldPlay = Boolean(
-    heroTrailer && allowTrailerAutoplay && !heroTrailerFailed && heroTrailerOn && heroInView && tabVisible && !showOverlay
+    heroTrailer && allowTrailerAutoplay && !heroTrailerFailed && heroTrailerOn && heroInView && tabVisible && !showOverlay && !directEntered
   );
   useEffect(() => {
     const vid = heroVideoRef.current;
@@ -1053,9 +1054,11 @@ const WatchHtmlPage = () => {
     const link = preferLink || movieMeta?.hls_url || movieMeta?.video_url;
     if (!link) return;
     const seq = ++playSeqRef.current;
+    const stRes = location.state?.resume;
+    const stTime = stRes && !stRes.episode && typeof stRes.time === "number" ? (stRes.nextUp ? 0 : stRes.time) : 0;
     setMxResolving(false);
     setResolvingLabel("");
-    setResumeStart(getResumeTime(movieMeta.slug || routeSlug));   // resume movie
+    setResumeStart(getResumeTime(movieMeta.slug || routeSlug) || stTime);   // resume movie
     setFinalSource("");
     setSourceType("hls");
     setVideoTitle(movieMeta.title || routeSlug);
@@ -1069,11 +1072,15 @@ const WatchHtmlPage = () => {
         setFinalSource(multi || maybeProxy(url));   // signed m3u8 / direct URL / proxied 3rd-party HLS
       } else {
         setShowOverlay(false);
+        setDirectEntered(false);
       }
     } catch {
-      if (seq === playSeqRef.current) setShowOverlay(false);
+      if (seq === playSeqRef.current) {
+        setShowOverlay(false);
+        setDirectEntered(false);
+      }
     }
-  }, [movieMeta, routeSlug, maybeProxy, resolveStreamLink, mkvChoices]);
+  }, [movieMeta, routeSlug, location.state?.resume, maybeProxy, resolveStreamLink, mkvChoices]);
 
   /* ── Play one episode's stream link in our rich VideoPlayer (episode-wise). ── */
   /* Every play request takes a number; an async one that finishes after a
@@ -1088,9 +1095,11 @@ const WatchHtmlPage = () => {
     const saved = readOne(movieMeta?.slug || routeSlug);
     const epNo = ep.episodeNumberInSeason || ep.episode || null;
     const sameEp = saved && String(saved.season) === String(ep.season || 1) && String(saved.episode) === String(epNo);
+    const stRes = location.state?.resume;
+    const sameStateEp = stRes && String(stRes.season || 1) === String(ep.season || 1) && String(stRes.episode) === String(epNo);
     setMxResolving(false);
     setResolvingLabel("");
-    setResumeStart(sameEp ? (saved.time || 0) : 0);
+    setResumeStart(sameEp ? (saved.time || 0) : sameStateEp ? (stRes.nextUp ? 0 : (stRes.time || 0)) : 0);
     setCurrentOverlayEp(ep);
     setFinalSource("");
     setSourceType("hls");               // → the rich VideoPlayer (with episode switcher)
@@ -1100,6 +1109,7 @@ const WatchHtmlPage = () => {
     if (seq !== playSeqRef.current) return false;   // another episode was picked meanwhile
     if (!url) {
       setShowOverlay(false);
+      setDirectEntered(false);
       return false;
     }
     const multi = await mkvChoices(url);   // a multi-audio MKV: a choice per language
@@ -1222,8 +1232,12 @@ const WatchHtmlPage = () => {
        episode then opened at that time. */
     const slug = movieMeta.slug || routeSlug;
     const saved = readOne(slug);
+    const stRes = location.state?.resume;
     const sameEp = !TV || (saved && String(saved.season) === String(s) && String(saved.episode) === String(e));
-    const resumeAt = TV ? (sameEp ? (saved?.time || 0) : 0) : getResumeTime(slug);
+    const sameStateEp = stRes && String(stRes.season || 1) === String(s) && String(stRes.episode) === String(e);
+    const resumeAt = TV
+      ? (sameEp ? (saved?.time || 0) : sameStateEp ? (stRes.nextUp ? 0 : (stRes.time || 0)) : 0)
+      : (getResumeTime(slug) || (stRes && !stRes.episode && typeof stRes.time === "number" ? (stRes.nextUp ? 0 : stRes.time) : 0));
     const search = tmdbSearchFor(ep, kind);   // often already searched — fetched ahead, or watched before
     search.at = -1;
     tmdbIterRef.current = search;
@@ -1252,6 +1266,7 @@ const WatchHtmlPage = () => {
         handlePlayActionRef.current?.(ep, next.id);
       } else {
         setShowOverlay(false);
+        setDirectEntered(false);
       }
       return;
     }
@@ -1601,8 +1616,8 @@ const WatchHtmlPage = () => {
   }, [movieMeta, activeServer, availableServers, currentOverlayEp, episodes, routeSlug, playMx, playOurHls, playEpisodeStream, playAnchorTmdb, maybeProxy]);
   handlePlayActionRef.current = handlePlayAction;
 
-  /* Closing the player: when we were opened straight from the mobile detail
-     sheet, go back to it instead of revealing the watch page underneath. */
+  /* Closing the player reveals WatchPage underneath so pressing Back inside
+     the player always opens WatchPage (servers, episodes, downloads). */
   const closeOverlay = useCallback(() => {
     flushWatch();   // the seconds just watched, before the player goes
     playSeqRef.current++;
@@ -1611,12 +1626,12 @@ const WatchHtmlPage = () => {
     setTmdbSources([]);
     tmdbIterRef.current = null;
     setShowOverlay(false);
+    setDirectEntered(false);
     setOpenPartyInPlayer(false);
     setCurrentOverlayEp(null);
     setShowSettingsPanel(false);
     loadContinue();
-    if (location.state?.autoPlay && !location.state?.fromParty) navigate(-1);
-  }, [location.state, navigate, loadContinue]);
+  }, [loadContinue]);
 
   // Reset per-title auto-play / party refs when navigating between /watch/:slug titles
   useEffect(() => {
@@ -1625,6 +1640,7 @@ const WatchHtmlPage = () => {
     resumedRef.current = false;
     joinedPartyRef.current = "";
     startedNewPartyRef.current = false;
+    setDirectEntered(Boolean(location.state?.autoPlay && !location.state?.fromParty));
     setSessionAudioLang("");
     setShowOverlay(false);
     setFinalSource("");
@@ -1747,15 +1763,17 @@ const WatchHtmlPage = () => {
       return;
     }
 
-    // No copy of ours, but a TMDB id: AnchorHD plays it in our player anyway.
-    if (anchorHd || movieMeta.tmdb_id) {
+    // No copy of ours, but a TMDB id (or embed stream): play directly in overlay.
+    if (anchorHd || movieMeta.tmdb_id || (ep ? (ep.html || ep.html_code) : movieMeta.html_code)) {
       const srv = availableServers.find(s => s.id === "ourhls") ||
-        availableServers.find(s => s.id === "hls");
+        availableServers.find(s => s.id === "hls") ||
+        availableServers[0];
       if (srv) setActiveServer(srv);
       handlePlayAction(ep, srv?.id);
       return;
     }
 
+    setDirectEntered(false);
     setCurrentOverlayEp(ep);
     setActiveTab("cast");
     if (ep) {
@@ -2447,6 +2465,13 @@ const WatchHtmlPage = () => {
         <div className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center gap-4">
           <Loader2 className="animate-spin text-blue-500" size={40} />
           <p className="text-sm text-white/70">{resolvingLabel || "Preparing MX Player stream…"}</p>
+        </div>
+      )}
+
+      {directEntered && !showOverlay && !liveChannel && !mxResolving && (
+        <div className="fixed inset-0 z-[990] bg-[#070709] flex flex-col items-center justify-center gap-4">
+          <Loader2 className="w-9 h-9 animate-spin text-blue-500" />
+          <p className="text-xs font-bold uppercase tracking-[0.25em] text-white/60">Starting player…</p>
         </div>
       )}
 
@@ -3537,7 +3562,7 @@ const WatchHtmlPage = () => {
       />
 
       <LiveViewer open={!!liveChannel} title={liveChannel?.title || ""} src={liveChannel?.src || ""}
-        poster={liveChannel?.poster} onClose={() => setLiveChannel(null)} />
+        poster={liveChannel?.poster} onClose={() => { setLiveChannel(null); setDirectEntered(false); }} />
     </div>
   );
 };

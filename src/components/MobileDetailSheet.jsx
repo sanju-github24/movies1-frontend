@@ -116,7 +116,7 @@ export default function MobileDetailSheet({ movie, onClose, relatedMovies = [], 
       return;
     }
 
-    const state = { autoPlayEpisode: episode, ...intent };
+    const state = { autoPlay: true, autoPlayEpisode: episode, ...intent };
     if (tmdbId || imdbId) {
       state.movie = {
         tmdb_id: tmdbId,
@@ -358,7 +358,7 @@ export default function MobileDetailSheet({ movie, onClose, relatedMovies = [], 
 
             <div className="divide-y divide-white/5">
               {seasonEpisodes.map(ep => (
-                <button key={`${seasonNo(ep)}-${epNo(ep)}`} onClick={() => goWatch(ep)}
+                <button key={`${seasonNo(ep)}-${epNo(ep)}`} onClick={() => goWatch(ep, { preferEpisode: true })}
                   className="w-full flex items-center gap-4 px-5 py-3 text-left active:bg-white/5 transition-colors">
                   <div className="relative w-28 shrink-0 aspect-video rounded-md overflow-hidden bg-gray-900">
                     <img

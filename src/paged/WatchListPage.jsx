@@ -845,9 +845,9 @@ const WatchListPage = () => {
     // Keep any intent flags the sheet sent (today: preferEpisode, set by
     // "Watch Latest Episode"). Rebuilding this object from scratch used to drop
     // them, so during the live window that button played the live feed instead.
-    const { autoPlay: _a, episode: _e, ...intent } = opts;
-    const playState = opts.autoPlay
-      ? { autoPlayEpisode: opts.episode || null, ...intent }
+    const { autoPlay, episode, ...intent } = opts;
+    const playState = autoPlay
+      ? { autoPlay: true, autoPlayEpisode: episode || null, ...intent }
       : {};
 
     // MX Player hero slides open the in-SPA MX watch page (VideoPlayer.jsx).
@@ -1234,7 +1234,18 @@ const WatchListPage = () => {
                     const next = cwHasNext(r);   // finished episode with a next one queued
                     const goPlay = () => {
                       const resume = next ? { ...r, season: r.next.season, episode: r.next.episode, time: 0 } : r;
-                      navigate(`/watch/${r.slug}`, { state: { movie: { ...r, source: r.source || "tmdb" }, resume, resumeAudioLang: r.audioLang || "" } });
+                      const isTv = (r.content_type === "tv" || r.type === "tv") && resume.episode;
+                      navigate(`/watch/${r.slug}`, {
+                        state: {
+                          movie: { ...r, source: r.source || "tmdb" },
+                          autoPlay: true,
+                          autoPlayEpisode: isTv ? { season: resume.season || 1, episode: resume.episode } : undefined,
+                          preferEpisode: Boolean(isTv),
+                          resume,
+                          resumeAudioLang: r.audioLang || "",
+                          fromContinue: true,
+                        },
+                      });
                     };
                     const minsLeft = Math.ceil(cwTimeLeft(r) / 60);
                     return (

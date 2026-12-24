@@ -73,7 +73,17 @@ function ContinueCard({ r, editing, onRemove }) {
   return editing ? (
     <div className="group block w-[260px] sm:w-[330px] shrink-0">{body}</div>
   ) : (
-    <Link to={`/watch/${r.slug}`} state={{ movie: { ...r, source: r.source || "tmdb" }, resume: r, resumeAudioLang: r.audioLang || "" }}
+    <Link
+      to={`/watch/${r.slug}`}
+      state={{
+        movie: { ...r, source: r.source || "tmdb" },
+        autoPlay: true,
+        autoPlayEpisode: tv ? { season: r.season || 1, episode: r.episode } : undefined,
+        preferEpisode: Boolean(tv),
+        resume: r,
+        resumeAudioLang: r.audioLang || "",
+        fromContinue: true,
+      }}
       aria-label={`${r.title}${hasVisibleAudioLabel(r) ? `, ${englishLangName(r.audioLang, r.audioLabel)} audio` : ""}`}
       className="group block w-[260px] sm:w-[330px] shrink-0 focus:outline-none">{body}</Link>
   );

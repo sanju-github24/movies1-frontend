@@ -1908,22 +1908,18 @@ const Header = () => {
      itself: our own watch page when the title is resolvable, and the
      admin-supplied embed only when it is not. */
   const playFromDetail = (movie, opts = {}) => {
-    const { autoPlay: _a, episode, ...intent } = opts;
+    const { autoPlay, episode, ...intent } = opts;
     const canPlayInternally = !!(movie.tmdb_id || movie.imdb_id || movie.has_watch_html);
     if (!canPlayInternally && movie.watchUrl) {
       window.location.href = ownUrl(movie.watchUrl);
       return;
     }
-    /* The watch page, not the player. Pressing play used to drop straight
-       into playback with the page never shown, so the servers, the qualities,
-       the downloads and the episode list were all things a viewer had to back
-       out to find. The page loads with the episode they chose selected; the
-       play button there is one more click, and it is theirs to press. */
-    /* A fresh title we have not uploaded is not in our tables, so the watch
-       page is handed its TMDB details, as search does for a TMDB pick. */
+    /* Clicking Play or an episode from the detail overlay launches straight into
+       the player; clicking Back inside the player reveals WatchPage. */
     const tmdbOnly = movie._fresh && !movie.has_watch_html;
     navigate(`/watch/${movie.watch_slug || movie.slug}`, {
       state: {
+        autoPlay: autoPlay !== false,
         autoPlayEpisode: episode || null, ...intent,
         ...(tmdbOnly ? { movie: {
           tmdb_id: movie.tmdb_id, imdb_id: movie.imdb_id || null, title: movie.title, slug: movie.slug,
