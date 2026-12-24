@@ -17,6 +17,7 @@ import { POSTER_GRID } from "../utils/posterGrid";
 import ScrollRow from "./ScrollRow";
 import ContinueWatchingRow from "./ContinueWatchingRow";
 import TrendingNumbersRow from "./TrendingNumbersRow";
+import UpcomingOttRow from "./UpcomingOttRow";
 import { fetchTrending } from "../utils/trending";
 import { enrichMovies, buildShelves, mxRowName } from "../utils/homeShelves";
 import { STUDIOS } from "../utils/studios";
@@ -2286,6 +2287,9 @@ const Header = () => {
                 </ScrollRow>
               )}
             </div>
+            {r === 0 && (
+              <UpcomingOttRow apiBase={API_BASE} onSelect={openMobileSheet} />
+            )}
             {r === 1 && trending.length >= 4 && (
               <TrendingNumbersRow movies={trending} onSelect={openMobileSheet} title="Top 10 Today" />
             )}
