@@ -424,18 +424,19 @@ const india4movies = (o) => async () => {
    and the one offering the most languages goes first, the rest after it in
    the same way; on a tie, India4Movies, then HDHub4u, then 1TamilMV. Three
    slots of the provider list, sharing one lookup. */
+const langCount = (list) => new Set((list || []).map((c) => c.lang).filter(Boolean)).size;
 const tamilmv = (o) => async () => {
   if (!o.backendUrl || !MKV_OK()) return null;           // MKV: not on Safari/iPhone
   const { out } = await tamilmvFiles(o);
   return out.length ? out.map((c) => ({ ...c, own: true, file: true })) : null;
 };
 const byLanguages = (o) => {
+  let all = null;
   const ask = (provider, ms) => withTimeout(Promise.resolve().then(provider(o)).catch(() => null), ms);
-  return [
-    () => ask(hdhub4u, 8000),
-    () => ask(india4movies, 8000),
-    () => ask(tamilmv, 8000),
-  ];
+  const ranked = () => all || (all = Promise.all([ask(india4movies, 25000), ask(hdhub4u, 20000), ask(tamilmv, 25000)])
+    // Array.sort is stable, so a tie keeps the order asked in.
+    .then((lists) => lists.map((list, i) => ({ list, i })).sort((a, b) => langCount(b.list) - langCount(a.list) || a.i - b.i).map((x) => x.list)));
+  return [0, 1, 2].map((k) => () => ranked().then((r) => r[k]));
 };
 
 /* Each provider returns a candidate, a list of them, or null. In FilmU's own
@@ -608,7 +609,7 @@ const manifestScore = async (url, { isMoviebox = false, skipShort = true } = {})
   try {
     const enforceSkip = !isMoviebox || skipShort;
     if (enforceSkip && isNoticeUrl(url)) return -1;
-    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(4500) });
+    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(20000) });
     if (!r.ok) return -1;
     const m = await r.text();
     if (!m.trimStart().startsWith("#EXTM3U")) return -1;
@@ -641,7 +642,7 @@ const manifestScore = async (url, { isMoviebox = false, skipShort = true } = {})
           const variantUrl = firstUri.startsWith("http") ? firstUri : new URL(firstUri, url).href;
           // Notice URLs hiding inside a variant
           if (enforceSkip && isNoticeUrl(variantUrl)) return -1;
-          const vr = await fetch(variantUrl, { cache: "no-store", signal: AbortSignal.timeout(3500) });
+          const vr = await fetch(variantUrl, { cache: "no-store", signal: AbortSignal.timeout(15000) });
           if (vr.ok) {
             const vm = await vr.text();
             const segDurs = [...vm.matchAll(/#EXTINF:\s*(-?[\d.]+)/g)].map((x) => Number(x[1]) || 0);
@@ -713,41 +714,22 @@ export function signalAnchorProvider({ tmdbId, type = "movie", title = "", year 
 export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", original = "", backendUrl }) {
   const seen = new Set();
   const base = { tmdbId, imdbId: /^tt\d+$/.test(imdbId || "") ? imdbId : "", type, season, episode, year: String(year || "").slice(0, 4), original, backendUrl };
-  // Fire warmAnchor non-blocking so startup never wastes 2.5s waiting before probing providers.
-  const warmPromise = withTimeout(
-    warmAnchor({ tmdbId, type, title, year: base.year, season, episode, onlyIfCached: true, backendUrl }),
-    700
-  );
   const [{ order }, warm] = await Promise.all([
-    fetchAnchorConfig(backendUrl),
-    warmPromise,
+    fetchAnchorConfig(backendUrl),   // admin saved order, else the default
+    withTimeout(warmAnchor({ tmdbId, type, title, year: base.year, season, episode, onlyIfCached: true, backendUrl }), 2500),
   ]);
   const effectiveOrder = prioritizePinnedOrder(order, warm?.pinned);
 
-  /* Ask every provider at once. Emit higher-priority providers in order while
-     they answer within ~2.8s; if a slow upstream provider stalls past 2.8s and
-     a faster provider is already ready, yield the ready stream immediately so
-     first playback always starts under 5s! */
+  /* Ask every provider for one title, best first. Shared across the title
+     fallbacks so a stream already seen is never offered twice. */
   async function* askFor(o) {
     const mbSkipShort = await getMovieboxSkipShort(o.backendUrl);
-    const list = providers(o, effectiveOrder);
-    const results = new Array(list.length);
-    const done = new Array(list.length).fill(false);
-    let notify = null;
-    const wake = () => { if (notify) { const fn = notify; notify = null; fn(); } };
-
-    list.forEach(({ key, fn }, idx) => {
+    const asked = providers(o, effectiveOrder).map(({ key, fn }) => {
       const p = Promise.resolve().then(fn).catch(() => null);
-      const bounded = key === "own" ? withTimeout(p, OWN_TIMEOUT) : withTimeout(p, 15000);
-      bounded.then((got) => {
-        results[idx] = got;
-        done[idx] = true;
-        wake();
-      });
+      return key === "own" ? withTimeout(p, OWN_TIMEOUT) : p;
     });
-
-    const emitted = new Array(list.length).fill(false);
-    const scoreAndYield = async (got) => {
+    for (const pending of asked) {
+      const got = await pending;
       const fresh = (Array.isArray(got) ? got : [got])
         .filter((c) => c?.url && !seen.has(c.url) && seen.add(c.url))
         .slice(0, 16)
@@ -762,77 +744,29 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
           ...(c.thumbsSpriteUrl ? { thumbsSpriteUrl: c.thumbsSpriteUrl } : {}),
           url: c.own ? c.url : viaWorker(c.url, { ref: c.ref, ua: c.ua }),
         }));
-      if (!fresh.length) return [];
       const scored = await Promise.all(fresh.map(async (c, i) => {
         const enforceSkip = !c.isMoviebox || mbSkipShort;
         if (enforceSkip && isNoticeUrl(c.url)) return { ...c, score: -1 };
-        if (c.fastStart && c.score != null) return c;
+        if (c.fastStart && c.score != null) return c; // play-first for verified DB-cached mappings
         if (c.file) {
           if (enforceSkip) {
-            const dur = await probeMediaDuration(c.url, 3000);
+            const dur = await probeMediaDuration(c.url, 4000);
             if (dur !== null && dur < 30) return { ...c, score: -1 };
           }
           return { ...c, score: c.score ?? (100 - i) };
         }
         return { ...c, score: c.score ?? (await manifestScore(c.url, { isMoviebox: c.isMoviebox, skipShort: mbSkipShort })) };
       }));
-      return scored.filter((c) => c.score >= 0).sort((a, b) => b.score - a.score);
-    };
-
-    const startAt = Date.now();
-    const FAST_DEADLINE = 2800;
-    let firstEmitted = false;
-    let nextInOrder = 0;
-
-    for (;;) {
-      let pickedIdx = -1;
-      // Consume prefix in strict priority order while those providers are settled.
-      while (nextInOrder < list.length && done[nextInOrder]) {
-        if (!emitted[nextInOrder] && results[nextInOrder]) { pickedIdx = nextInOrder; break; }
-        emitted[nextInOrder] = true;
-        nextInOrder += 1;
+      for (const c of scored.filter((c) => c.score >= 0).sort((a, b) => b.score - a.score)) {
+        yield {
+          url: c.url,
+          name: c.name,
+          ...(c.subtitles?.length ? { subtitles: c.subtitles } : {}),
+          ...(c.thumbsVttUrl ? { thumbsVttUrl: c.thumbsVttUrl } : {}),
+          ...(c.thumbsSpriteUrl ? { thumbsSpriteUrl: c.thumbsSpriteUrl } : {}),
+          ...(c.isMoviebox ? { isMoviebox: true } : {}),
+        };
       }
-      // Once past the fast-start deadline, if a higher-priority provider is still hanging,
-      // yield the highest-priority settled provider that already returned streams!
-      if (pickedIdx < 0 && !firstEmitted && (Date.now() - startAt >= FAST_DEADLINE)) {
-        for (let j = 0; j < list.length; j++) {
-          if (done[j] && !emitted[j] && results[j]) { pickedIdx = j; break; }
-        }
-      }
-      // After the first stream is already playing, yield remaining settled providers as they arrive.
-      if (pickedIdx < 0 && firstEmitted) {
-        for (let j = 0; j < list.length; j++) {
-          if (done[j] && !emitted[j]) {
-            emitted[j] = true;
-            if (results[j]) { pickedIdx = j; break; }
-          }
-        }
-      }
-
-      if (pickedIdx >= 0) {
-        emitted[pickedIdx] = true;
-        const candidates = await scoreAndYield(results[pickedIdx]);
-        for (const c of candidates) {
-          firstEmitted = true;
-          yield {
-            url: c.url,
-            name: c.name,
-            ...(c.subtitles?.length ? { subtitles: c.subtitles } : {}),
-            ...(c.thumbsVttUrl ? { thumbsVttUrl: c.thumbsVttUrl } : {}),
-            ...(c.thumbsSpriteUrl ? { thumbsSpriteUrl: c.thumbsSpriteUrl } : {}),
-            ...(c.isMoviebox ? { isMoviebox: true } : {}),
-          };
-        }
-        continue;
-      }
-
-      if (done.every(Boolean)) break;
-      const remainingFastMs = !firstEmitted ? Math.max(50, FAST_DEADLINE - (Date.now() - startAt)) : 15000;
-      await new Promise((res) => {
-        const timer = setTimeout(() => { if (notify === onWake) notify = null; res(); }, remainingFastMs);
-        const onWake = () => { clearTimeout(timer); res(); };
-        notify = onWake;
-      });
     }
   }
 
@@ -934,9 +868,9 @@ const PLAYABLE_AUDIO = /^A_(AAC|OPUS|VORBIS|MPEG\/L3|FLAC)/i;
 /* opts: quality ("720p", else read from the link), original (the title's
    ISO 639-1 language, e.g. "ta" — that track is named "(original)" and
    listed first, as MoviBox's are), min (fewest languages worth listing). */
-export async function mkvLanguages(link, label = "AnchorHD", quality = "", { original = "", min = 2, timeoutMs = 8000 } = {}) {
+export async function mkvLanguages(link, label = "AnchorHD", quality = "", { original = "", min = 2 } = {}) {
   if (!RELAY || !link) return null;
-  const d = await getJson(`${RELAY}?u=${encodeURIComponent(link)}&play=1&tracks=1`, timeoutMs).catch(() => null);
+  const d = await getJson(`${RELAY}?u=${encodeURIComponent(link)}&play=1&tracks=1`, 20000).catch(() => null);
   if ((d?.video || []).some((c) => /HEVC|MPEGH|V_AV1/i.test(c))) return null;
   const q = quality || (decodeURIComponent(link).match(/\b(2160|1080|720|576|480)p\b/i) || [])[0] || "";
   const orig = MKV_LANG[String(original || "").toLowerCase()] || "";
@@ -966,14 +900,14 @@ const HD_RANK = { "720p": 4, "1080p": 3, "540p": 2, "480p": 1 };
 const hdhub4u = (o) => async () => {
   if (!o.backendUrl || !RELAY || !o.title || o.type === "tv" || !MKV_OK()) return null;
   const qs = new URLSearchParams({ q: o.title, year: o.year || "", ...(o.imdbId ? { imdb: o.imdbId } : {}) });
-  const d = await getJson(`${o.backendUrl}/api/hdhub/files?${qs}`, 8000);
+  const d = await getJson(`${o.backendUrl}/api/hdhub/files?${qs}`, 30000);
   const files = (d?.files || [])
     .filter((f) => !f.series && f.links?.[0]?.url && !/HEVC|x265|10\s*bit|HQ-?Rip|REMUX|\b4K\b|2160p/i.test(f.label || ""))
     .sort((a, b) => (HD_RANK[b.quality] || 0) - (HD_RANK[a.quality] || 0))
-    .slice(0, 2);
+    .slice(0, 3);
   const lists = await Promise.all(files.map((f) => mkvLanguages(
     `${o.backendUrl}/api/hdhub/play?link=${encodeURIComponent(f.links[0].url)}`, "HDHub4u", f.quality || "",
-    { original: o.original, min: 1, timeoutMs: 8000 }).catch(() => null)));
+    { original: o.original, min: 1 }).catch(() => null)));
   const out = lists.flatMap((l) => l || []);
   return out.length ? out.map((c) => ({ ...c, own: true, file: true })) : null;
 };

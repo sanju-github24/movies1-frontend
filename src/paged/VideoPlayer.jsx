@@ -17,13 +17,6 @@ import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import { parseThumbsVtt } from "../utils/thumbSprites";
-import {
-  getSavedQualityPref,
-  saveQualityPref,
-  pickPreferredLevelIndex,
-  pickPreferredStreamVersion,
-  pickAudioSwitchRecoveryTime,
-} from "../utils/playerQuality";
 
 const thumbsVttCache = new Map();
 import {
@@ -213,11 +206,10 @@ const playingAudioIndex = (h, list) => {
   return cur ? list.findIndex((t) => audioKey(t) === audioKey(cur)) : -1;
 };
 const pickAudio = (h, t) => {
-  if (!h || !t) return false;
-  if (typeof h.setAudioOption === "function" && h.setAudioOption(t)) return true;
+  if (!h || !t) return;
+  if (typeof h.setAudioOption === "function" && h.setAudioOption(t)) return;
   const i = (h.audioTracks || []).findIndex((x) => audioKey(x) === audioKey(t));
-  if (i >= 0) { h.audioTrack = i; return true; }
-  return false;
+  if (i >= 0) h.audioTrack = i;
 };
 
 const VideoPlayer = ({ 
@@ -295,12 +287,6 @@ const VideoPlayer = ({
   getNextSourceRef.current = getNextSource;
   const pausedSinceRef = useRef(0);
   const lastPrefetchCheckTimeRef = useRef(0);
-  const audioSwitchGuardRef = useRef({ active: false, at: 0, wasPlaying: false, timers: [] });
-  const clearAudioSwitchGuard = useCallback(() => {
-    const g = audioSwitchGuardRef.current;
-    if (g?.timers?.length) g.timers.forEach((id) => clearTimeout(id));
-    audioSwitchGuardRef.current = { active: false, at: 0, wasPlaying: false, timers: [] };
-  }, []);
   const internalParty = useWatchParty();
   const party = watchParty || internalParty;
   const partyRef = useRef(party);
@@ -446,11 +432,6 @@ const VideoPlayer = ({
   const [levels, setLevels] = useState([]);
   const [currentLevel, setCurrentLevel] = useState(-1);
   const [playingLevel, setPlayingLevel] = useState(-1);
-  const [qualityPref, setQualityPref] = useState(getSavedQualityPref);
-  const qualityPrefRef = useRef(qualityPref);
-  qualityPrefRef.current = qualityPref;
-  const userPinnedQualityRef = useRef(false);
-  const streamQualityAppliedRef = useRef("");
   const [audioTracks, setAudioTracks] = useState([]);
   const [currentAudioTrackId, setCurrentAudioTrackId] = useState(-1);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
@@ -684,9 +665,8 @@ const VideoPlayer = ({
     for (const v of versions) {
       if (langOptions.some((o) => o.lang === v.lang)) continue;
       const same = versions.filter((x) => x.lang === v.lang);
-      // Same quality as what is playing, else the best matching saved quality this language has.
+      // Same quality as what is playing, else the best this language has.
       langOptions.push(same.find((x) => x.height === playingVersion.height)
-        || pickPreferredStreamVersion(same, qualityPrefRef.current)
         || same.reduce((a, b) => (b.height > a.height ? b : a)));
     }
   }
@@ -968,13 +948,7 @@ const VideoPlayer = ({
       let frags = 0;
       nh.on(Hls.Events.MANIFEST_PARSED, () => {
         if (state.aborted) return;
-        try {
-          let sd = false;
-          try { sd = Boolean(navigator.connection?.saveData); } catch { /* ignore */ }
-          const prefIdx = pickPreferredLevelIndex(nh.levels, qualityPrefRef.current, { saveData: sd });
-          nh.currentLevel = prefIdx >= 0 ? prefIdx : -1;
-          nh.startLoad(0);
-        } catch { /* ignore */ }
+        try { nh.currentLevel = 0; nh.startLoad(0); } catch { /* ignore */ }
       });
       nh.on(Hls.Events.FRAG_BUFFERED, () => {
         frags += 1;
@@ -1631,8 +1605,6 @@ const VideoPlayer = ({
     setBufferedEnd(0);
     setPlayingLevel(-1);
     setCurrentLevel(-1);
-    userPinnedQualityRef.current = typeof qualityPrefRef.current === "number";
-    clearAudioSwitchGuard();
     setAudioTracks([]);
     setCurrentAudioTrackId(-1);
     setDuration(0);
@@ -1671,16 +1643,16 @@ const VideoPlayer = ({
       // Remember what this device actually sustained last time (separate direct vs proxy).
       const bwKey = proxied ? BW_KEY_PROXIED : BW_KEY;
       const remembered = Number(localStorage.getItem(bwKey)) || 0;
-      const fallbackEst = proxied ? (smallScreen ? 1.1e6 : 2.0e6) : (smallScreen ? 1.5e6 : 3.2e6);
+      const fallbackEst = proxied ? (smallScreen ? 900e3 : 1.8e6) : (smallScreen ? 900e3 : 3e6);
       const estimate = remembered > 300e3
-        ? (proxied ? Math.min(remembered, 4.5e6) : remembered)
-        : (link.downlink ? Math.max(600e3, Math.min(proxied ? 3.0e6 : Infinity, link.downlink * 1e6 * 0.75))
+        ? (proxied ? Math.min(remembered, 4e6) : remembered)
+        : (link.downlink ? Math.max(500e3, Math.min(proxied ? 2.5e6 : Infinity, link.downlink * 1e6 * 0.7))
                          : fallbackEst);
 
       const tier = saveData ? "saveData" : proxied ? "proxied" : "direct";
-      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 35 : 50) : (smallScreen ? 120 : 300);
-      const maxMaxBufLen = saveData ? 30 : proxied ? (smallScreen ? 70 : 100) : (smallScreen ? 300 : 900);
-      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 40 : 65) : (smallScreen ? 90 : 220);
+      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 20 : 30) : (smallScreen ? 90 : 300);
+      const maxMaxBufLen = saveData ? 30 : proxied ? (smallScreen ? 40 : 60) : (smallScreen ? 300 : 900);
+      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 24 : 45) : (smallScreen ? 60 : 180);
 
       const partyStartAt = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -1693,20 +1665,21 @@ const VideoPlayer = ({
         startFragPrefetch: true,           // fetch the first fragment during manifest parse
         testBandwidth: !proxied,
 
-        // Rendition selection — default to Auto (fast start, climb as playing), or carry user's manual quality pick
+        // Rendition selection
         startLevel: -1,
         abrEwmaDefaultEstimate: estimate,
         abrBandWidthFactor: proxied ? 0.85 : 0.9,
-        abrBandWidthUpFactor: proxied ? 0.65 : 0.75,   // scale upward smoothly once buffer/bandwidth is proven
-        capLevelOnFPSDrop: typeof qualityPrefRef.current !== "number",
+        abrBandWidthUpFactor: proxied ? 0.5 : 0.6,   // climb carefully over proxies, avoid 1080p overshoot stalls
+        capLevelOnFPSDrop: true,           // auto-quality is capped to 720p on phones
+                                           // in MANIFEST_PARSED (see autoLevelCapping)
 
-        // Tiered forward buffer: ample buffer so highest quality plays smoothly without stalling
+        // Tiered forward buffer: big aggressive buffer for direct CDN streams, nimble for proxied/saveData
         maxBufferLength: maxBufLen,
         maxMaxBufferLength: maxMaxBufLen,
         maxBufferSize: maxBufSizeMb * 1000 * 1000,
-        backBufferLength: smallScreen ? 25 : 60,
-        maxBufferHole: 0.8,
-        maxFragLookUpTolerance: 0.25,
+        backBufferLength: smallScreen ? 20 : 60,
+        maxBufferHole: 0.5,
+        maxFragLookUpTolerance: 0.2,
         maxStarvationDelay: 4,
         maxLoadingDelay: 4,
 
@@ -1715,117 +1688,26 @@ const VideoPlayer = ({
         levelLoadingMaxRetry: 6,
         fragLoadingMaxRetry: 8,
         fragLoadingRetryDelay: 400,
-        fragLoadingMaxRetryTimeout: proxied ? 35000 : 25000,
+        fragLoadingMaxRetryTimeout: proxied ? 25000 : 15000,
         fragLoadPolicy: {
           default: {
-            maxTimeToFirstByteMs: proxied ? 8000 : 6000,
-            maxLoadTimeMs: proxied ? 25000 : 20000,
-            timeoutRetry: { maxNumRetry: 4, retryDelayMs: 400, maxRetryDelayMs: 2500 },
-            errorRetry: { maxNumRetry: 6, retryDelayMs: 400, maxRetryDelayMs: 5000 },
+            maxTimeToFirstByteMs: proxied ? 15000 : 10000,
+            maxLoadTimeMs: proxied ? 30000 : 20000,
+            timeoutRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4000 },
+            errorRetry: { maxNumRetry: 6, retryDelayMs: 500, maxRetryDelayMs: 8000 },
           },
         },
-        nudgeOffset: 0.15,
-        nudgeMaxRetry: 16,
+        nudgeOffset: 0.1,
+        nudgeMaxRetry: 12,
       };
-      // Parallel lookahead segment cache for proxied VOD streams (e.g. HDPlay4u via workers.dev):
-      // pre-fetches 2 video segments + 1 audio segment concurrently so playback stops stalling
-      // behind single-connection CDN throttling on both 1080p and low resolutions.
-      const prefetchMap = new Map();
-      let videoFrags = [];
-      let audioFrags = [];
-      let initialStartTimer = null;
-      let initialStartDone = false;
-      let startKickTimer = null;
-      let startFailTimer = null;
-
-      // Guarantee HLS never hangs >5s on dead/throttled sources before stepping down or failing over.
-      startKickTimer = setTimeout(() => {
-        if (initialStartDone) return;
-        const v = videoRef.current;
-        if (v && (v.readyState >= 2 || v.buffered?.length > 0)) return;
-        try {
-          if (!userPinnedQualityRef.current && hls.levels?.length > 1) hls.nextLevel = 0;
-          hls.startLoad(v?.currentTime || startTimeRef.current || 0);
-        } catch { /* ignore */ }
-      }, 4200);
-      startFailTimer = setTimeout(() => {
-        if (initialStartDone) return;
-        const v = videoRef.current;
-        if (v && (v.readyState >= 2 || v.buffered?.length > 0)) return;
-        if (refreshRef.current) {
-          setReconnecting(true);
-          refreshRef.current(v?.currentTime || startTimeRef.current || 0);
-        }
-      }, 6500);
-
-      const dropStalePrefetches = (currentSn) => {
-        for (const [k, entry] of prefetchMap) {
-          if (prefetchMap.size <= 6 && (entry.sn == null || entry.sn >= currentSn - 1)) continue;
-          try { entry.ctrl.abort(); } catch { /* ignore */ }
-          prefetchMap.delete(k);
-        }
-      };
-
-      const warmFrag = (frag) => {
-        if (!proxied || saveData || !frag?.url || frag.byteRange?.length) return;
-        const raw = frag.url;
-        const fullUrl = q && !raw.includes("?") ? `${raw}?${q}` : raw;
-        if (prefetchMap.has(fullUrl)) return;
-        dropStalePrefetches(frag.sn ?? 0);
-        const ctrl = new AbortController();
-        const start = performance.now();
-        const promise = fetch(fullUrl, { signal: ctrl.signal })
-          .then(async (r) => {
-            if (!r.ok) return null;
-            const firstByteAt = performance.now();
-            const buffer = await r.arrayBuffer();
-            if (!buffer || !buffer.byteLength) return null;
-            return { url: r.url || fullUrl, buffer, firstByteAt, endAt: performance.now() };
-          })
-          .catch(() => null);
-        prefetchMap.set(fullUrl, { ctrl, start, sn: frag.sn, promise });
-      };
-
-      const warmAhead = (list, currentSn, count = 2) => {
-        if (!proxied || saveData || !Array.isArray(list) || !list.length) return;
-        const idx = list.findIndex((f) => f && f.sn === currentSn);
-        if (idx < 0) return;
-        for (let step = 1; step <= count; step++) {
-          const nxt = list[idx + step];
-          if (nxt) warmFrag(nxt);
-        }
-      };
-
-      if (q || (proxied && !saveData)) {
-        class SmartHlsLoader extends Hls.DefaultConfig.loader {
+      if (q) {
+        class TokenLoader extends Hls.DefaultConfig.loader {
           load(context, config, callbacks) {
-            if (q && context?.url && !context.url.includes("?")) context.url += "?" + q;
-            const canUsePrefetch = context?.responseType === "arraybuffer"
-              && context.rangeStart == null && context.rangeEnd == null;
-            const hit = canUsePrefetch ? prefetchMap.get(context.url) : null;
-            if (!hit) {
-              super.load(context, config, callbacks);
-              return;
-            }
-            prefetchMap.delete(context.url);
-            hit.promise.then((res) => {
-              if (this.stats.aborted) return;
-              if (res?.buffer) {
-                this.stats.loading = {
-                  start: hit.start,
-                  first: res.firstByteAt,
-                  end: res.endAt,
-                };
-                this.stats.loaded = res.buffer.byteLength;
-                this.stats.total = res.buffer.byteLength;
-                callbacks.onSuccess({ url: res.url, data: res.buffer }, this.stats, context, null);
-                return;
-              }
-              super.load(context, config, callbacks);
-            });
+            if (context?.url && !context.url.includes("?")) context.url += "?" + q;
+            super.load(context, config, callbacks);
           }
         }
-        cfg.loader = SmartHlsLoader;
+        cfg.loader = TokenLoader;
       }
       const hls = new Hls(cfg);
       hlsRef.current = hls;
@@ -1923,29 +1805,14 @@ const VideoPlayer = ({
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         applyPreferredAudio(hls);
-        const lvls = hls.levels || [];
-        if (lvls.length > 0) {
-          const targetIdx = pickPreferredLevelIndex(lvls, qualityPrefRef.current, { saveData });
-          hls.autoLevelCapping = saveData
-            ? lvls.reduce((best, l, i) => (l.height && l.height <= 720 && (best < 0 || l.height >= lvls[best].height) ? i : best), -1)
-            : -1;
-          if (targetIdx >= 0) {
-            // User manually chose a specific quality — apply immediately so it carries through.
-            hls.startLevel = targetIdx;
-            hls.currentLevel = targetIdx;
-            hls.nextLevel = targetIdx;
-            hls.loadLevel = targetIdx;
-            setCurrentLevel(targetIdx);
-            setPlayingLevel(targetIdx);
-          } else {
-            // Default Auto mode: let ABR start fast right away and climb up smoothly as playing.
-            hls.startLevel = -1;
-            hls.currentLevel = -1;
-            setCurrentLevel(-1);
-          }
-        }
         if (resumeAt > 1 && (videoRef.current?.currentTime || 0) < resumeAt - 2) {
           try { hls.startLoad(resumeAt); } catch { /* ignore */ }
+        }
+        if (smallScreen) {
+          const cap = (hls.levels || []).reduce(
+            (best, l, i) => (l.height && l.height <= 720 &&
+              (best < 0 || l.height >= hls.levels[best].height) ? i : best), -1);
+          if (cap >= 0) hls.autoLevelCapping = cap;
         }
         syncTracks();
         /* Stay on the spinner — LEVEL_LOADED will unlock once duration is
@@ -1963,31 +1830,11 @@ const VideoPlayer = ({
           refreshRef.current?.(0);
           return;
         }
-        /* Duration confirmed real, or it's a live stream — unlock playback fast in Auto mode;
-           if user manually pinned a specific high quality on a proxied stream, wait briefly for segment 0. */
+        /* Duration confirmed real, or it's a live stream — unlock playback. */
         if (!durationConfirmed) {
           durationConfirmed = true;
-          if (!proxied || live || !userPinnedQualityRef.current) {
-            initialStartDone = true;
-            setIsBuffering(false);
-            tryAutoplay();
-          } else {
-            clearTimeout(initialStartTimer);
-            initialStartTimer = setTimeout(() => {
-              if (initialStartDone) return;
-              initialStartDone = true;
-              setIsBuffering(false);
-              tryAutoplay();
-            }, 2000);
-          }
-        }
-        if (Array.isArray(data?.details?.fragments) && data.details.fragments.length) {
-          videoFrags = data.details.fragments;
-        }
-      });
-      hls.on(Hls.Events.AUDIO_TRACK_LOADED, (_, data) => {
-        if (Array.isArray(data?.details?.fragments) && data.details.fragments.length) {
-          audioFrags = data.details.fragments;
+          setIsBuffering(false);
+          tryAutoplay();
         }
       });
       // Subtitle & audio track lists often arrive AFTER manifest parse — keep them fresh.
@@ -1996,20 +1843,6 @@ const VideoPlayer = ({
       // data.id counts within the group now playing; the menu counts all languages.
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
         setCurrentAudioTrackId(playingAudioIndex(hls, allAudio(hls)));
-        const g = audioSwitchGuardRef.current;
-        const v = videoRef.current;
-        if (g.active && v) {
-          const jumpTo = pickAudioSwitchRecoveryTime(v.buffered, v.currentTime);
-          if (jumpTo != null) {
-            try { v.currentTime = jumpTo; } catch { /* ignore */ }
-          }
-          try { hls.startLoad(Math.max(0, v.currentTime - 0.05)); } catch { /* ignore */ }
-          if (v.readyState >= 3) {
-            setIsBuffering(false);
-            if (g.wasPlaying && v.paused) v.play().catch(() => {});
-            clearAudioSwitchGuard();
-          }
-        }
         if (partyActiveRef.current && partyRef.current?.state) {
           needsPartySnapRef.current = true;
           localLangSwitchRef.current = true;
@@ -2019,7 +1852,7 @@ const VideoPlayer = ({
       hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_, data) => setCurrentSubtitleId(data.id));
       // Keep the quality menu honest about what's actually playing (-1 = Auto).
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
-        setCurrentLevel(hls.autoLevelEnabled ? -1 : (hls.nextLoadLevel >= 0 ? hls.nextLoadLevel : data.level));
+        setCurrentLevel(hls.autoLevelEnabled ? -1 : data.level);
         setPlayingLevel(data.level);
       });
 
@@ -2028,7 +1861,6 @@ const VideoPlayer = ({
          open, backing off so a long outage doesn't hammer the network, and
          report "Reconnecting…" instead of an endless silent spinner. */
       let mediaRetries = 0, backoff = 500, pending = null;
-      let autoStallTimes = [];
       const reload = (at) => {
         if (pending) return;                       // one recovery in flight
         if (backoff > 900) setReconnecting(true);  // stay quiet for a one-off blip
@@ -2044,36 +1876,7 @@ const VideoPlayer = ({
 
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data?.fatal) {
-          if (data?.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
-            const v = videoRef.current;
-            const now = Date.now();
-            // Avoid flashing loading spinner on micro-gaps when the video has playable data ahead.
-            let hasAhead = false;
-            try {
-              if (v?.buffered?.length) {
-                hasAhead = Array.from({ length: v.buffered.length }, (_, k) => k)
-                  .some((k) => v.buffered.start(k) <= v.currentTime + 0.35 && v.buffered.end(k) > v.currentTime + 0.3);
-              }
-            } catch { /* ignore */ }
-            if (hasAhead && v) {
-              try { v.currentTime = v.currentTime + 0.12; } catch { /* ignore */ }
-            } else if (!v || v.readyState < 3) {
-              setIsBuffering(true);
-            }
-            // If default automatic highest quality stalls twice in 15s on a slow connection,
-            // seamlessly hand off via nextLevel ABR without dropping buffer or flashing spinners.
-            if (!userPinnedQualityRef.current && qualityPrefRef.current === "highest" && !hls.autoLevelEnabled) {
-              autoStallTimes = [...autoStallTimes.filter((t) => now - t < 15000), now];
-              if (autoStallTimes.length >= 2) {
-                autoStallTimes = [];
-                try {
-                  hls.nextLevel = -1;
-                  hls.loadLevel = -1;
-                  setCurrentLevel(-1);
-                } catch { /* ignore */ }
-              }
-            }
-          }
+          if (data?.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) setIsBuffering(true);
           return;
         }
         const status = data.response?.code;
@@ -2099,40 +1902,13 @@ const VideoPlayer = ({
       // throughput for the next session's start level.
       let bwSaved = 0;
       let fragInFlight = false;
-      hls.on(Hls.Events.FRAG_LOADING, (_, data) => {
-        fragInFlight = true;
-        const frag = data?.frag;
-        if (!proxied || saveData || !frag) return;
-        if (frag.type === "main" && videoFrags.length) warmAhead(videoFrags, frag.sn, 2);
-        else if (frag.type === "audio" && audioFrags.length) warmAhead(audioFrags, frag.sn, 1);
-      });
+      hls.on(Hls.Events.FRAG_LOADING, () => { fragInFlight = true; });
       hls.on(Hls.Events.FRAG_LOADED, () => { fragInFlight = false; });
-      hls.on(Hls.Events.FRAG_BUFFERED, (_, data) => {
+      hls.on(Hls.Events.FRAG_BUFFERED, () => {
         fragInFlight = false;
         mediaRetries = 0; backoff = 500;
         setReconnecting(false);
-        const v = videoRef.current;
-        syncBuffered(v);
-        if (!initialStartDone && data?.frag?.type !== "subtitle" && v && v.readyState >= 2) {
-          initialStartDone = true;
-          clearTimeout(initialStartTimer);
-          clearTimeout(startKickTimer);
-          clearTimeout(startFailTimer);
-          setIsBuffering(false);
-          tryAutoplay();
-        }
-        if (audioSwitchGuardRef.current.active && v) {
-          const g = audioSwitchGuardRef.current;
-          const jumpTo = pickAudioSwitchRecoveryTime(v.buffered, v.currentTime);
-          if (jumpTo != null) {
-            try { v.currentTime = jumpTo; } catch { /* ignore */ }
-          }
-          if (v.readyState >= 3) {
-            setIsBuffering(false);
-            if (g.wasPlaying && v.paused) v.play().catch(() => {});
-            clearAudioSwitchGuard();
-          }
-        }
+        syncBuffered(videoRef.current);
         if (needsPartySnapRef.current && partyActiveRef.current && partyRef.current?.state) {
           syncVideoToPartyRef.current?.();
         }
@@ -2149,28 +1925,23 @@ const VideoPlayer = ({
       const onOnline = () => { backoff = 500; if (pending) { clearTimeout(pending); pending = null; } reload(); };
       window.addEventListener("online", onOnline);
 
-      /* Watchdog: restart stalled segments quickly without waiting 14s so
-         mid-movie buffering breaks instead of spinning indefinitely. */
+      /* Watchdog: never abort a 1080p segment that is still actively downloading;
+         only restart the loader if idle-stalled or stalled beyond 14 s. */
       let lastT = 0, stuck = 0;
       const watchdog = setInterval(() => {
         const v = videoRef.current;
         if (!v || v.paused || v.seeking || v.ended) { stuck = 0; return; }
         if (v.currentTime > lastT + 0.05) { lastT = v.currentTime; stuck = 0; return; }
         stuck += 1;
-        const kickAt = fragInFlight ? 4 : 2; // 8 s while downloading 1080p, 4 s if idle
+        const kickAt = fragInFlight ? 7 : 3; // 14 s while downloading 1080p, 6 s if idle
         if (stuck === kickAt) { try { hls.startLoad(v.currentTime); } catch { /* ignore */ } }
-        if (stuck >= kickAt + 2) {
+        if (stuck >= kickAt + 3) {
           stuck = 0;
           try {
             const b = v.buffered;
-            const jumpTo = pickAudioSwitchRecoveryTime(b, v.currentTime);
-            if (jumpTo != null) {
-              v.currentTime = jumpTo;
-            } else {
-              const hasAhead = Array.from({ length: b.length }, (_, k) => k)
-                .some((k) => b.start(k) <= v.currentTime + 0.3 && b.end(k) > v.currentTime + 0.25);
-              if (hasAhead) v.currentTime = v.currentTime + 0.2;
-            }
+            const hasAhead = Array.from({ length: b.length }, (_, k) => k)
+              .some((k) => b.start(k) <= v.currentTime + 0.3 && b.end(k) > v.currentTime + 0.25);
+            if (hasAhead) v.currentTime = v.currentTime + 0.2;
           } catch { /* ignore */ }
         }
       }, 2000);
@@ -2189,14 +1960,6 @@ const VideoPlayer = ({
       window.addEventListener("pageshow", onWake);
 
       return () => {
-        clearAudioSwitchGuard();
-        clearTimeout(initialStartTimer);
-        clearTimeout(startKickTimer);
-        clearTimeout(startFailTimer);
-        for (const entry of prefetchMap.values()) {
-          try { entry.ctrl.abort(); } catch { /* ignore */ }
-        }
-        prefetchMap.clear();
         clearTimeout(pauseT);
         video.removeEventListener("pause", onPause);
         video.removeEventListener("play", onPlay);
@@ -2243,8 +2006,8 @@ const VideoPlayer = ({
         setReconnecting(false);
       };
     } else {
-      // Native HLS / direct MKV / MP4 (iPhone Safari, HDHub4u, India4Movies, 1TamilMV):
-      // prefetch proactively, guard initial startup to <=5s, and watch mid-stream stalls.
+      // Native HLS (iPhone Safari): let the OS player prefetch, and start at the
+      // resume point (or live Watch Party clock) via the media fragment.
       video.preload = "auto";
       const nativeStart = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -2253,19 +2016,10 @@ const VideoPlayer = ({
         ? `${src}${src.includes("#") ? "" : `#t=${Math.floor(nativeStart)}`}`
         : src;
       /* The OS player has no loader we can restart, so recover by re-attaching
-         the source at the current position — on a media error, stall watchdog,
-         network return, and when the app comes back to the foreground. */
-      let nativeAt = nativeStart > 1 ? nativeStart : 0;
+         the source at the current position — on a media error, when the network
+         returns, and when the app comes back to the foreground. */
+      let nativeAt = 0;
       let nativeRetries = 0;
-      let nativeReady = false;
-      let lastNativeT = 0;
-      let nativeStallTicks = 0;
-      let nativeStallTimes = [];
-      let nativeWatchdog = null;
-      let nativeStartKickTimer = null;
-      let nativeStartFailTimer = null;
-      let nativeFailoverDone = false;
-
       const reattach = () => {
         const at = video.currentTime || nativeAt || 0;
         setReconnecting(true);
@@ -2273,22 +2027,10 @@ const VideoPlayer = ({
         video.load();
         video.play().catch(() => {});
       };
-      const markNativeReady = () => {
-        if (nativeReady) return;
-        nativeReady = true;
-        clearTimeout(nativeStartKickTimer);
-        clearTimeout(nativeStartFailTimer);
-        setReconnecting(false);
-        setIsBuffering(false);
-      };
       const nativeError = () => {
         nativeRetries += 1;
-        if (nativeRetries >= 2 && refreshRef.current && !nativeFailoverDone) {
-          nativeFailoverDone = true;
+        if (nativeRetries >= 2 && refreshRef.current) {
           nativeRetries = 0;
-          clearTimeout(nativeStartKickTimer);
-          clearTimeout(nativeStartFailTimer);
-          clearInterval(nativeWatchdog);
           refreshRef.current(video.currentTime || nativeAt || 0);
           return;
         }
@@ -2299,82 +2041,16 @@ const VideoPlayer = ({
         if (video.error || video.readyState < 2) reattach();
         else if (!video.paused) video.play().catch(() => {});
       };
-      const nativeTimeUpdate = () => {
-        nativeAt = video.currentTime;
-        if (video.currentTime > 0.05) markNativeReady();
-      };
-      const nativePlaying = () => {
-        markNativeReady();
-        setReconnecting(false);
-      };
-
-      // Fail fast on dead/throttled direct MP4/MKV mirrors so playback starts within ~5s.
-      nativeStartKickTimer = setTimeout(() => {
-        if (nativeReady || video.readyState >= 2 || video.error || nativeFailoverDone) return;
-        reattach();
-      }, 2800);
-      nativeStartFailTimer = setTimeout(() => {
-        if (nativeReady || video.readyState >= 2 || nativeFailoverDone) return;
-        if (video.buffered?.length > 0) return;
-        if (refreshRef.current) {
-          nativeFailoverDone = true;
-          clearInterval(nativeWatchdog);
-          setReconnecting(true);
-          refreshRef.current(video.currentTime || nativeAt || 0);
-        }
-      }, 5200);
-
-      // Continuous stall watchdog for direct MKV/MP4 playback (bridges gaps, reattaches HTTP Range,
-      // and fails over to a healthy mirror if the upstream stalls repeatedly within 30s).
-      nativeWatchdog = setInterval(() => {
-        if (!nativeReady || nativeFailoverDone || video.paused || video.seeking || video.ended) {
-          nativeStallTicks = 0;
-          return;
-        }
-        if (video.currentTime > lastNativeT + 0.05) {
-          lastNativeT = video.currentTime;
-          nativeStallTicks = 0;
-          return;
-        }
-        nativeStallTicks += 1;
-        if (nativeStallTicks === 1) {
-          const jumpTo = pickAudioSwitchRecoveryTime(video.buffered, video.currentTime);
-          if (jumpTo != null) {
-            try { video.currentTime = jumpTo; } catch { /* ignore */ }
-          }
-          return;
-        }
-        if (nativeStallTicks >= 2) {
-          nativeStallTicks = 0;
-          const now = Date.now();
-          nativeStallTimes = [...nativeStallTimes.filter((t) => now - t < 30000), now];
-          setIsBuffering(true);
-          if (nativeStallTimes.length >= 2 && refreshRef.current) {
-            nativeFailoverDone = true;
-            clearInterval(nativeWatchdog);
-            setReconnecting(true);
-            refreshRef.current(video.currentTime || nativeAt || 0);
-            return;
-          }
-          reattach();
-        }
-      }, 1500);
-
+      const nativeTimeUpdate = () => { nativeAt = video.currentTime; };
+      const nativePlaying = () => setReconnecting(false);
       video.addEventListener("error", nativeError);
-      video.addEventListener("loadeddata", markNativeReady);
-      video.addEventListener("canplay", markNativeReady);
       video.addEventListener("timeupdate", nativeTimeUpdate);
       video.addEventListener("playing", nativePlaying);
       window.addEventListener("online", reattach);
       document.addEventListener("visibilitychange", nativeWake);
       window.addEventListener("pageshow", nativeWake);
       nativeCleanupRef.current = () => {
-        clearTimeout(nativeStartKickTimer);
-        clearTimeout(nativeStartFailTimer);
-        clearInterval(nativeWatchdog);
         video.removeEventListener("error", nativeError);
-        video.removeEventListener("loadeddata", markNativeReady);
-        video.removeEventListener("canplay", markNativeReady);
         video.removeEventListener("timeupdate", nativeTimeUpdate);
         video.removeEventListener("playing", nativePlaying);
         window.removeEventListener("online", reattach);
@@ -2431,72 +2107,14 @@ const VideoPlayer = ({
   // first fragment loads — see applyPreferredAudio.)
 
   // Switch audio track + remember the choice (used by the menu and the language bar).
-  // In highest quality (1080p) with deep video buffers ahead, keep quality intact and ensure
-  // hls.js starts fetching the new audio track immediately without getting stuck buffering.
   const changeAudio = (i) => {
-    const h = hlsRef.current;
-    const v = videoRef.current;
-    const target = audioTracks[i];
-    if (!target) return;
     if (partyActiveRef.current) {
       needsPartySnapRef.current = true;
       localLangSwitchRef.current = true;
     }
-    const at = v?.currentTime ?? 0;
-    const wasPlaying = Boolean(v && !v.paused);
-    clearAudioSwitchGuard();
-
-    pickAudio(h, target);
+    pickAudio(hlsRef.current, audioTracks[i]);
     setCurrentAudioTrackId(i);
-    try { localStorage.setItem(AUDIO_PREF_KEY, target.lang || target.name || ""); } catch { /* ignore */ }
-
-    if (h) {
-      // Re-preserve saved/selected quality cleanly in case setAudioOption switched variant groups.
-      let sd = false;
-      try { sd = Boolean(navigator.connection?.saveData); } catch { /* ignore */ }
-      if (h.levels?.length) {
-        const qIdx = pickPreferredLevelIndex(h.levels, qualityPrefRef.current, { saveData: sd });
-        h.autoLevelCapping = -1;
-        h.nextLevel = qIdx;
-        h.loadLevel = qIdx;
-      }
-      try { h.startLoad(Math.max(0, at - 0.1)); } catch { /* ignore */ }
-    }
-
-    if (!v) return;
-    const t1 = setTimeout(() => {
-      if (!audioSwitchGuardRef.current.active || hlsRef.current !== h) return;
-      const jumpTo = pickAudioSwitchRecoveryTime(v.buffered, v.currentTime);
-      if (jumpTo != null) {
-        try { v.currentTime = jumpTo; } catch { /* ignore */ }
-      } else if (v.readyState < 3 && h) {
-        try { h.startLoad(Math.max(0, v.currentTime)); } catch { /* ignore */ }
-      }
-      if (wasPlaying && v.paused) v.play().catch(() => {});
-    }, 450);
-
-    // If MSE still stalls merging the new audio track into the old 1080p video buffer,
-    // trigger a tiny 0.2s keyframe re-mux at currentTime cleanly without losing quality.
-    const t2 = setTimeout(() => {
-      const g = audioSwitchGuardRef.current;
-      if (!g.active || !h || hlsRef.current !== h) return;
-      const moved = Math.abs((v.currentTime || 0) - g.at) > 0.25 && v.readyState >= 3;
-      if (moved) {
-        setIsBuffering(false);
-        clearAudioSwitchGuard();
-        return;
-      }
-      try {
-        const targetAt = Math.max(0, g.at - 0.2);
-        h.stopLoad();
-        h.startLoad(targetAt);
-        v.currentTime = targetAt;
-        if (g.wasPlaying) v.play().catch(() => {});
-      } catch { /* ignore */ }
-      clearAudioSwitchGuard();
-    }, 1800);
-
-    audioSwitchGuardRef.current = { active: true, at, wasPlaying, timers: [t1, t2] };
+    try { localStorage.setItem(AUDIO_PREF_KEY, audioTracks[i]?.lang || audioTracks[i]?.name || ""); } catch { /* ignore */ }
   };
   // End the intro: fade the language bar out, then let the player controls slide in.
   const endLangIntro = () => {
@@ -2578,20 +2196,6 @@ const VideoPlayer = ({
     }
     scheduleEndLangIntro(5000);
   }, [streamLangKey]);
-
-  // Carry saved / default highest quality across multi-stream quality sources (e.g. Bastion / HDPlay4u versions).
-  const streamQualKey = streamQualities.length > 1
-    ? `${playingVersion?.lang || ""}|${streamQualities.map((v) => v.url).join("|")}`
-    : "";
-  useEffect(() => {
-    if (!streamQualKey || streamQualityAppliedRef.current === streamQualKey) return;
-    streamQualityAppliedRef.current = streamQualKey;
-    if (partyActiveRef.current) return;
-    const preferred = pickPreferredStreamVersion(streamQualities, qualityPrefRef.current);
-    if (preferred && preferred.url !== src) {
-      switchVersion(preferred, false);
-    }
-  }, [streamQualKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Report active audio language & multi-language availability to parent once known or changed.
   const playingVersionLang = playingVersion?.lang || "";
@@ -3437,12 +3041,6 @@ const VideoPlayer = ({
             return;
           }
           setCurrentTime(v.currentTime);
-          if (!v.paused && v.readyState >= 3) {
-            setIsBuffering(false);
-            if (audioSwitchGuardRef.current.active && Math.abs(v.currentTime - audioSwitchGuardRef.current.at) > 0.25) {
-              clearAudioSwitchGuard();
-            }
-          }
           syncBuffered(v);
           if (onProgress) onProgress(v.currentTime, v.duration, { immediate: false });
         }}
@@ -3964,57 +3562,21 @@ const VideoPlayer = ({
                 </>
               )}
               {showSettings === 'quality' && streamQualities.length > 1 && levels.length <= 1 && streamQualities.map((v) => (
-                <button key={v.url} onClick={() => {
-                  const saved = saveQualityPref(v.height || "auto");
-                  setQualityPref(saved);
-                  userPinnedQualityRef.current = typeof saved === "number";
-                  switchVersion(v, false);
-                  setShowSettings(null);
-                }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${v.url === src ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                <button key={v.url} onClick={() => { switchVersion(v, false); setShowSettings(null); }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${v.url === src ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
                   <span className="text-sm font-medium">{v.height ? `${v.height}p` : "Auto"}</span>{v.url === src && <Check size={16} className="text-blue-400"/>}
                 </button>
               ))}
               {showSettings === 'quality' && !(streamQualities.length > 1 && levels.length <= 1) && levels.length > 0 && (
-                <button onClick={() => {
-                  const h = hlsRef.current;
-                  const saved = saveQualityPref("auto");
-                  setQualityPref(saved);
-                  userPinnedQualityRef.current = false;
-                  if (h) {
-                    h.autoLevelCapping = -1;
-                    h.nextLevel = -1;
-                    h.loadLevel = -1;
-                  }
-                  setCurrentLevel(-1);
-                  setShowSettings(null);
-                }}
+                <button onClick={() => { hlsRef.current.currentLevel = -1; setShowSettings(null); }}
                   className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentLevel === -1 ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
-                  <span className="text-sm font-medium">Auto{playingHeight ? ` · ${playingHeight}p` : ""}</span>
-                  {currentLevel === -1 && <Check size={16} className="text-blue-400"/>}
+                  <span className="text-sm font-medium">Auto</span>{currentLevel === -1 && <Check size={16} className="text-blue-400"/>}
                 </button>
               )}
-              {showSettings === 'quality' && !(streamQualities.length > 1 && levels.length <= 1) && (levels.length ? levels
-                .map((l, i) => ({ l, i }))
-                .sort((a, b) => (b.l.height - a.l.height) || (b.l.bitrate - a.l.bitrate))
-                .filter((item, idx, arr) => !item.l?.height || arr.findIndex((x) => x.l?.height === item.l.height) === idx)
-                .map(({ l, i }) => (
-                  <button key={i} onClick={() => {
-                    const h = hlsRef.current;
-                    const saved = saveQualityPref(l.height || "auto");
-                    setQualityPref(saved);
-                    userPinnedQualityRef.current = typeof saved === "number";
-                    if (h) {
-                      // Use nextLevel + loadLevel so quality changes cleanly at the next chunk without clearing the current buffer.
-                      h.autoLevelCapping = -1;
-                      h.nextLevel = i;
-                      h.loadLevel = i;
-                    }
-                    setCurrentLevel(i);
-                    setShowSettings(null);
-                  }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentLevel === i ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
-                    <span className="text-sm font-medium">{l.height}p</span>{currentLevel === i && <Check size={16} className="text-blue-400"/>}
-                  </button>
-                )) : <p className="px-4 py-3 text-sm text-white/40">Not available</p>)}
+              {showSettings === 'quality' && !(streamQualities.length > 1 && levels.length <= 1) && (levels.length ? levels.map((l, i) => (
+                <button key={i} onClick={() => { hlsRef.current.currentLevel = i; setShowSettings(null); }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentLevel === i ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                  <span className="text-sm font-medium">{l.height}p</span>{currentLevel === i && <Check size={16} className="text-blue-400"/>}
+                </button>
+              )) : <p className="px-4 py-3 text-sm text-white/40">Not available</p>)}
               {showSettings === 'audio' && !streamLangs && (audioTracks.length ? audioTracks.map((t, i) => (
                 <button key={i} onClick={() => { changeAudio(i); setShowSettings(null); }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentAudioTrackId === i ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
                   <span className="text-sm font-medium">{formatAudioLabel(t, audioTracks)}</span>{currentAudioTrackId === i && <Check size={16} className="text-blue-400"/>}
