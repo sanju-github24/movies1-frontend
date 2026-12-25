@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Smartphone, Tv, Download, X, Copy, Check } from "lucide-react";
+import { Smartphone, Tv, Download, X, Copy, Check, RefreshCw } from "lucide-react";
 import { APK_DOWNLOADS, OPEN_APP_DOWNLOAD_EVENT } from "../utils/appDownloads";
+import { getInstalledApkInfo, triggerAppUpdateCheck } from "../utils/appUpdate";
 
 const DISMISS_KEY = "anchor_apk_prompt_dismissed_at";
 const DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -13,6 +14,7 @@ const AppDownloadPrompt = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [playerOpen, setPlayerOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState("");
+  const installedApk = getInstalledApkInfo();
 
   useEffect(() => {
     const syncPlayer = () => setPlayerOpen(document.body.classList.contains("player-open"));
@@ -203,6 +205,15 @@ const AppDownloadPrompt = () => {
             <p className="mt-4 text-[11px] text-gray-400 leading-relaxed">
               On Android or Android TV, open the downloaded <code className="text-gray-200">.apk</code> file and allow <span className="text-gray-200">Install unknown apps</span> if prompted.
             </p>
+            {installedApk && (
+              <button
+                type="button"
+                onClick={() => { setModalOpen(false); triggerAppUpdateCheck(); }}
+                className="mt-3 w-full inline-flex items-center justify-center gap-2 h-10 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-bold text-sky-300 transition"
+              >
+                <RefreshCw size={14} /> Check for App Update (Current: v{installedApk.versionName})
+              </button>
+            )}
           </div>
         </div>
       )}

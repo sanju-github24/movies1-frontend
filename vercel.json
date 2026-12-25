@@ -24,6 +24,13 @@
       ]
     },
     {
+      "source": "/downloads/version.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/json; charset=utf-8" },
+        { "key": "Cache-Control", "value": "no-cache, max-age=0, must-revalidate" }
+      ]
+    },
+    {
       "source": "/downloads/:file*.apk",
       "headers": [
         { "key": "Content-Type", "value": "application/vnd.android.package-archive" },
