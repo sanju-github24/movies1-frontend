@@ -1730,9 +1730,9 @@ const VideoPlayer = ({
 
       const tier = saveData ? "saveData" : proxied ? "proxied" : "direct";
       // Deep lookahead buffer (up to 5-10 min like Bingr) so temporary CDNs dips never stall playback.
-      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 25 : 30) : (smallScreen ? 90 : 300);
-      const maxMaxBufLen = saveData ? 30 : (smallScreen ? 300 : 600);
-      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 60 : 120) : (smallScreen ? 90 : 220);
+      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 20 : 30) : (smallScreen ? 90 : 300);
+      const maxMaxBufLen = saveData ? 30 : proxied ? (smallScreen ? 60 : 120) : (smallScreen ? 300 : 600);
+      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 36 : 60) : (smallScreen ? 90 : 220);
 
       const partyStartAt = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -1988,7 +1988,10 @@ const VideoPlayer = ({
 
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data?.fatal) {
-          if (data?.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) setIsBuffering(true);
+          if (data?.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
+            const v = videoRef.current;
+            if (!v || v.readyState < 3) setIsBuffering(true);
+          }
           return;
         }
         const status = data.response?.code;
@@ -2380,16 +2383,21 @@ const VideoPlayer = ({
     scheduleEndLangIntro(5000);
   }, [streamLangKey]);
 
-  // Pre-warm sibling language HLS manifests once playing so language switching is instant (solo & Watch Party).
+  // Pre-warm sibling language HLS manifests once playback stabilizes so language switching doesn't choke startup.
   const siblingLangUrlsKey = collectWarmableLangUrls([...langOptions, ...extraLangs], src, 4).join("|");
   useEffect(() => {
     if (!isPlaying || !siblingLangUrlsKey) return;
     try { if (navigator.connection?.saveData) return; } catch { /* ignore */ }
-    for (const u of siblingLangUrlsKey.split("|")) {
-      if (!u || warmedSiblingUrlsRef.current.has(u)) continue;
-      warmedSiblingUrlsRef.current.add(u);
-      fetch(u, { mode: "cors" }).then((r) => r.text()).catch(() => {});
-    }
+    const tid = setTimeout(() => {
+      const v = videoRef.current;
+      if (!v || v.paused || v.readyState < 3 || v.currentTime < 2) return;
+      for (const u of siblingLangUrlsKey.split("|")) {
+        if (!u || warmedSiblingUrlsRef.current.has(u)) continue;
+        warmedSiblingUrlsRef.current.add(u);
+        fetch(u, { mode: "cors" }).then((r) => r.text()).catch(() => {});
+      }
+    }, 3500);
+    return () => clearTimeout(tid);
   }, [isPlaying, siblingLangUrlsKey]);
 
   const hasMultiLang = audioTracks.length > 1 || streamLangs || extraLangs.length > 0;
@@ -3236,9 +3244,11 @@ const VideoPlayer = ({
             syncVideoToPartyRef.current?.();
           }
         }}
+        onCanPlayThrough={() => setIsBuffering(false)}
         onSeeked={() => { setIsBuffering(false); syncBuffered(videoRef.current); }}
         onTimeUpdate={() => {
           const v = videoRef.current; if (!v) return;
+          if (!v.paused && v.readyState >= 3) setIsBuffering((prev) => (prev ? false : prev));
           if (shouldBlockNoticeDuration(v.duration)) {
             console.warn('[VideoPlayer] Blocked short notice video (' + Math.round(v.duration) + 's) via onTimeUpdate');
             try { v.pause(); } catch { /* ignore */ }
@@ -3283,7 +3293,7 @@ const VideoPlayer = ({
           v.playbackRate = playbackRate;   // keep chosen speed across episodes
           applyInitialResumeSeek(v);
         }}
-        onWaiting={() => setIsBuffering(true)}
+        onWaiting={(e) => { if (e.currentTarget.readyState < 3) setIsBuffering(true); }}
         onPlaying={() => {
           const v = videoRef.current;
           if (v && shouldBlockNoticeDuration(v.duration)) {

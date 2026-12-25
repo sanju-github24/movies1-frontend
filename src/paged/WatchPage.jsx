@@ -1153,7 +1153,7 @@ const WatchHtmlPage = () => {
         .then(({ value, done }) => {
           if (done || !value) { search.done = true; return null; }
           search.items.push(value);
-          if (value.url) warmPlaylist(value.url);
+          if (search.items.length === 1 && value.url) warmPlaylist(value.url);
           return value;
         })
         .catch(() => { search.done = true; return null; })
