@@ -17,6 +17,7 @@ import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import { parseThumbsVtt } from "../utils/thumbSprites";
+import { isTvDevice } from "../utils/tvMode";
 
 const thumbsVttCache = new Map();
 import {
@@ -288,6 +289,8 @@ const VideoPlayer = ({
   const pausedSinceRef = useRef(0);
   const lastPrefetchCheckTimeRef = useRef(0);
   const preloadedNextEpRef = useRef("");
+  const playBtnRef = useRef(null);
+  const tvMode = useMemo(() => isTvDevice(), []);
   const internalParty = useWatchParty();
   const party = watchParty || internalParty;
   const partyRef = useRef(party);
@@ -1328,6 +1331,21 @@ const VideoPlayer = ({
       return;
     }
     if (showSettings || showMoreLike) return;
+    if (tvMode) {
+      const ae = document.activeElement;
+      const onControl = ae && /^(BUTTON|A|INPUT|SELECT)$/i.test(ae.tagName);
+      if (!showControlsRef.current && (k === "arrowup" || k === "arrowdown" || k === "enter")) {
+        e.preventDefault();
+        bumpControls(true);
+        setTimeout(() => playBtnRef.current?.focus?.(), 60);
+        return;
+      }
+      // Let TV D-pad move focus freely across player buttons once the HUD is open.
+      if (showControlsRef.current && onControl && (k === "arrowup" || k === "arrowdown" || k === "arrowleft" || k === "arrowright")) {
+        bumpControls(true);
+        return;
+      }
+    }
     const v = videoRef.current;
     if (!v) return;
     if (/^[0-9]$/.test(k) && v.duration) {          // 0-9 → jump to 0%…90%
@@ -1353,7 +1371,7 @@ const VideoPlayer = ({
       default: break;
     }
     bumpControls();
-  }, [locked, showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, prevEpData, isPartyGuest,
+  }, [locked, showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, prevEpData, isPartyGuest, tvMode,
       partyReactions, bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
@@ -4144,7 +4162,8 @@ const VideoPlayer = ({
 
       {/* --- HUD: TOP --- */}
       <div
-        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute top-0 inset-x-0 py-3 sm:py-5 md:py-8 touch-land:py-1.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails && !locked ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}
+        onFocusCapture={() => { if (tvMode) bumpControls(true); }}
+        className={`player-hud [--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute top-0 inset-x-0 py-3 sm:py-5 md:py-8 touch-land:py-1.5 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails && !locked ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'}`}
         style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
       >
         <div className="flex items-center gap-2 sm:gap-4 md:gap-5 flex-1 min-w-0">
@@ -4398,7 +4417,8 @@ const VideoPlayer = ({
 
       {/* --- HUD: BOTTOM (CLEAN HUD) --- */}
       <div
-        className={`[--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/85 via-black/50 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails && !locked ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
+        onFocusCapture={() => { if (tvMode) bumpControls(true); }}
+        className={`player-hud [--hud-px:0.75rem] sm:[--hud-px:1.25rem] md:[--hud-px:2rem] touch-land:[--hud-px:0.75rem] absolute bottom-0 inset-x-0 py-3 pt-16 sm:py-5 sm:pt-24 md:py-8 md:pt-28 touch-land:py-2 touch-land:pt-8 bg-gradient-to-t from-black/85 via-black/50 to-transparent transition-all duration-500 z-50 ${showControls && !langIntro && !pausedDetails && !locked ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'}`}
         style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
       >
         <PlayerProgressBar
@@ -4436,7 +4456,7 @@ const VideoPlayer = ({
             <button onClick={() => nudgeSeek(-10, "back")} aria-label="Back 10 seconds"
               className="hidden sm:inline-flex items-center gap-1 text-white hover:text-blue-400 active:scale-90 transition-all">
               <ChevronsLeft className="w-7 h-7" /><span className="text-lg font-medium tabular-nums">10</span></button>
-            <button onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"}
+            <button ref={playBtnRef} onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"}
               className="hover:scale-110 transition-transform active:scale-90 shrink-0">
               {isPlaying ? <Pause className="w-8 h-8 text-white" /> : <Play className="w-8 h-8 text-white ml-0.5" fill="white" />}
             </button>
@@ -4556,10 +4576,12 @@ const VideoPlayer = ({
                 {sleepTimer && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" aria-label="Sleep timer active" />}
               </button>
             )}
-            <button onClick={handleFullscreen} aria-label={isFullScreen || cssFullScreen ? "Exit fullscreen" : "Fullscreen"}
-              className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
-                ? <Minimize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
-                : <Maximize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />}</button>
+            {!tvMode && (
+              <button onClick={handleFullscreen} aria-label={isFullScreen || cssFullScreen ? "Exit fullscreen" : "Fullscreen"}
+                className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen
+                  ? <Minimize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+                  : <Maximize className="w-[18px] h-[18px] sm:w-5 sm:h-5" />}</button>
+            )}
           </div>
         </div>
       </div>

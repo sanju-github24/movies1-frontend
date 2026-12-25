@@ -24,6 +24,37 @@
   scrollbar-width: none;
 }
 
+/* ── Android TV / Smart TV (D-Pad 10-foot UI) ──────────────────────────── */
+html.is-tv {
+  scroll-padding: 72px;
+}
+
+html.is-tv a:focus,
+html.is-tv button:focus,
+html.is-tv input:focus,
+html.is-tv select:focus,
+html.is-tv [tabindex]:focus {
+  outline: 3px solid #38bdf8 !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.25) !important;
+}
+
+html.is-tv article:focus-within {
+  transform: scale(1.04);
+  z-index: 20;
+  box-shadow: 0 0 0 3px #38bdf8, 0 18px 40px rgba(0, 0, 0, 0.75) !important;
+}
+
+/* Skip mouse-only poster hover buttons on TV so D-pad glides cleanly card-to-card */
+html.is-tv article .group-hover\:translate-y-0 {
+  display: none !important;
+}
+
+html.is-tv .player-hud button:focus {
+  background-color: rgba(255, 255, 255, 0.18) !important;
+  border-radius: 9999px;
+}
+
 @keyframes fadeIn {
   from { opacity: 0; transform: scale(0.95); }
   to { opacity: 1; transform: scale(1); }

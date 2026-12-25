@@ -83,6 +83,7 @@ const AdminStories = safeLazy(() => import('./paged/AdminStories'));
 import AdScriptLoader from './components/AdScriptLoader';
 import AdPopup from './components/AdPopup';
 import AppDownloadPrompt from './components/AppDownloadPrompt';
+import { syncTvDocumentClass } from './utils/tvMode';
 import { ConfirmDialogHost } from './components/ConfirmDialog';
 import PopAdsScript from './components/PopAdsScript';
 import MbidadmBanner from './components/MbidadmBanner';
@@ -200,7 +201,7 @@ const AppContent = () => {
   const { invites, dismissInvite } = usePartyInvites(Boolean(session || isLoggedIn));
 
   // What the admin has on air, and the nightly shows' times — before anything asks "is this live".
-  useEffect(() => { loadLiveNow(); }, []);
+  useEffect(() => { syncTvDocumentClass(); loadLiveNow(); }, []);
 
   // Every page a visitor opens, for Admin → Analytics.
   useEffect(() => { trackPage(); }, [location.pathname, location.search]);

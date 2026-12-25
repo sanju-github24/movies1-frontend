@@ -9,6 +9,7 @@ import { useMusicPlayer } from "../context/MusicPlayerContext";
 import { X, LogOut, Settings, Download } from "lucide-react";
 import { Avatar } from "../utils/avatars";
 import { openAppDownloadModal } from "../utils/appDownloads";
+import { isTvDevice } from "../utils/tvMode";
 import { readProfiles } from "../utils/profiles";
 /* The rail runs on Material icons rather than Lucide, because it needs a
    matched outline/filled pair for every destination and Lucide ships stroke
@@ -293,6 +294,8 @@ const Navbar = ({ overHero: overHeroProp }) => {
 
         <div
           onMouseEnter={() => setRailOpen(true)}
+          onFocus={() => { if (isTvDevice()) setRailOpen(true); }}
+          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setRailOpen(false); }}
           /* Transparent at rest. A permanent dark panel down the left edge cut
              the page in two and fought the hero for the same strip of screen —
              the artwork stops dead against a slab of chrome. Collapsed, the
