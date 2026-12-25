@@ -1718,10 +1718,10 @@ const VideoPlayer = ({
         fragLoadingMaxRetryTimeout: proxied ? 35000 : 25000,
         fragLoadPolicy: {
           default: {
-            maxTimeToFirstByteMs: proxied ? 18000 : 12000,
-            maxLoadTimeMs: proxied ? 35000 : 25000,
-            timeoutRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4000 },
-            errorRetry: { maxNumRetry: 6, retryDelayMs: 500, maxRetryDelayMs: 8000 },
+            maxTimeToFirstByteMs: proxied ? 8000 : 6000,
+            maxLoadTimeMs: proxied ? 25000 : 20000,
+            timeoutRetry: { maxNumRetry: 4, retryDelayMs: 400, maxRetryDelayMs: 2500 },
+            errorRetry: { maxNumRetry: 6, retryDelayMs: 400, maxRetryDelayMs: 5000 },
           },
         },
         nudgeOffset: 0.15,
@@ -1735,6 +1735,28 @@ const VideoPlayer = ({
       let audioFrags = [];
       let initialStartTimer = null;
       let initialStartDone = false;
+      let startKickTimer = null;
+      let startFailTimer = null;
+
+      // Guarantee HLS never hangs >5s on dead/throttled sources before stepping down or failing over.
+      startKickTimer = setTimeout(() => {
+        if (initialStartDone) return;
+        const v = videoRef.current;
+        if (v && (v.readyState >= 2 || v.buffered?.length > 0)) return;
+        try {
+          if (!userPinnedQualityRef.current && hls.levels?.length > 1) hls.nextLevel = 0;
+          hls.startLoad(v?.currentTime || startTimeRef.current || 0);
+        } catch { /* ignore */ }
+      }, 4200);
+      startFailTimer = setTimeout(() => {
+        if (initialStartDone) return;
+        const v = videoRef.current;
+        if (v && (v.readyState >= 2 || v.buffered?.length > 0)) return;
+        if (refreshRef.current) {
+          setReconnecting(true);
+          refreshRef.current(v?.currentTime || startTimeRef.current || 0);
+        }
+      }, 6500);
 
       const dropStalePrefetches = (currentSn) => {
         for (const [k, entry] of prefetchMap) {
@@ -2094,6 +2116,8 @@ const VideoPlayer = ({
         if (!initialStartDone && data?.frag?.type !== "subtitle" && v && v.readyState >= 2) {
           initialStartDone = true;
           clearTimeout(initialStartTimer);
+          clearTimeout(startKickTimer);
+          clearTimeout(startFailTimer);
           setIsBuffering(false);
           tryAutoplay();
         }
@@ -2125,23 +2149,28 @@ const VideoPlayer = ({
       const onOnline = () => { backoff = 500; if (pending) { clearTimeout(pending); pending = null; } reload(); };
       window.addEventListener("online", onOnline);
 
-      /* Watchdog: never abort a 1080p segment that is still actively downloading;
-         only restart the loader if idle-stalled or stalled beyond 14 s. */
+      /* Watchdog: restart stalled segments quickly without waiting 14s so
+         mid-movie buffering breaks instead of spinning indefinitely. */
       let lastT = 0, stuck = 0;
       const watchdog = setInterval(() => {
         const v = videoRef.current;
         if (!v || v.paused || v.seeking || v.ended) { stuck = 0; return; }
         if (v.currentTime > lastT + 0.05) { lastT = v.currentTime; stuck = 0; return; }
         stuck += 1;
-        const kickAt = fragInFlight ? 7 : 3; // 14 s while downloading 1080p, 6 s if idle
+        const kickAt = fragInFlight ? 4 : 2; // 8 s while downloading 1080p, 4 s if idle
         if (stuck === kickAt) { try { hls.startLoad(v.currentTime); } catch { /* ignore */ } }
-        if (stuck >= kickAt + 3) {
+        if (stuck >= kickAt + 2) {
           stuck = 0;
           try {
             const b = v.buffered;
-            const hasAhead = Array.from({ length: b.length }, (_, k) => k)
-              .some((k) => b.start(k) <= v.currentTime + 0.3 && b.end(k) > v.currentTime + 0.25);
-            if (hasAhead) v.currentTime = v.currentTime + 0.2;
+            const jumpTo = pickAudioSwitchRecoveryTime(b, v.currentTime);
+            if (jumpTo != null) {
+              v.currentTime = jumpTo;
+            } else {
+              const hasAhead = Array.from({ length: b.length }, (_, k) => k)
+                .some((k) => b.start(k) <= v.currentTime + 0.3 && b.end(k) > v.currentTime + 0.25);
+              if (hasAhead) v.currentTime = v.currentTime + 0.2;
+            }
           } catch { /* ignore */ }
         }
       }, 2000);
@@ -2162,6 +2191,8 @@ const VideoPlayer = ({
       return () => {
         clearAudioSwitchGuard();
         clearTimeout(initialStartTimer);
+        clearTimeout(startKickTimer);
+        clearTimeout(startFailTimer);
         for (const entry of prefetchMap.values()) {
           try { entry.ctrl.abort(); } catch { /* ignore */ }
         }
@@ -2212,8 +2243,8 @@ const VideoPlayer = ({
         setReconnecting(false);
       };
     } else {
-      // Native HLS (iPhone Safari): let the OS player prefetch, and start at the
-      // resume point (or live Watch Party clock) via the media fragment.
+      // Native HLS / direct MKV / MP4 (iPhone Safari, HDHub4u, India4Movies, 1TamilMV):
+      // prefetch proactively, guard initial startup to <=5s, and watch mid-stream stalls.
       video.preload = "auto";
       const nativeStart = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -2222,10 +2253,19 @@ const VideoPlayer = ({
         ? `${src}${src.includes("#") ? "" : `#t=${Math.floor(nativeStart)}`}`
         : src;
       /* The OS player has no loader we can restart, so recover by re-attaching
-         the source at the current position — on a media error, when the network
-         returns, and when the app comes back to the foreground. */
-      let nativeAt = 0;
+         the source at the current position — on a media error, stall watchdog,
+         network return, and when the app comes back to the foreground. */
+      let nativeAt = nativeStart > 1 ? nativeStart : 0;
       let nativeRetries = 0;
+      let nativeReady = false;
+      let lastNativeT = 0;
+      let nativeStallTicks = 0;
+      let nativeStallTimes = [];
+      let nativeWatchdog = null;
+      let nativeStartKickTimer = null;
+      let nativeStartFailTimer = null;
+      let nativeFailoverDone = false;
+
       const reattach = () => {
         const at = video.currentTime || nativeAt || 0;
         setReconnecting(true);
@@ -2233,10 +2273,22 @@ const VideoPlayer = ({
         video.load();
         video.play().catch(() => {});
       };
+      const markNativeReady = () => {
+        if (nativeReady) return;
+        nativeReady = true;
+        clearTimeout(nativeStartKickTimer);
+        clearTimeout(nativeStartFailTimer);
+        setReconnecting(false);
+        setIsBuffering(false);
+      };
       const nativeError = () => {
         nativeRetries += 1;
-        if (nativeRetries >= 2 && refreshRef.current) {
+        if (nativeRetries >= 2 && refreshRef.current && !nativeFailoverDone) {
+          nativeFailoverDone = true;
           nativeRetries = 0;
+          clearTimeout(nativeStartKickTimer);
+          clearTimeout(nativeStartFailTimer);
+          clearInterval(nativeWatchdog);
           refreshRef.current(video.currentTime || nativeAt || 0);
           return;
         }
@@ -2247,16 +2299,82 @@ const VideoPlayer = ({
         if (video.error || video.readyState < 2) reattach();
         else if (!video.paused) video.play().catch(() => {});
       };
-      const nativeTimeUpdate = () => { nativeAt = video.currentTime; };
-      const nativePlaying = () => setReconnecting(false);
+      const nativeTimeUpdate = () => {
+        nativeAt = video.currentTime;
+        if (video.currentTime > 0.05) markNativeReady();
+      };
+      const nativePlaying = () => {
+        markNativeReady();
+        setReconnecting(false);
+      };
+
+      // Fail fast on dead/throttled direct MP4/MKV mirrors so playback starts within ~5s.
+      nativeStartKickTimer = setTimeout(() => {
+        if (nativeReady || video.readyState >= 2 || video.error || nativeFailoverDone) return;
+        reattach();
+      }, 2800);
+      nativeStartFailTimer = setTimeout(() => {
+        if (nativeReady || video.readyState >= 2 || nativeFailoverDone) return;
+        if (video.buffered?.length > 0) return;
+        if (refreshRef.current) {
+          nativeFailoverDone = true;
+          clearInterval(nativeWatchdog);
+          setReconnecting(true);
+          refreshRef.current(video.currentTime || nativeAt || 0);
+        }
+      }, 5200);
+
+      // Continuous stall watchdog for direct MKV/MP4 playback (bridges gaps, reattaches HTTP Range,
+      // and fails over to a healthy mirror if the upstream stalls repeatedly within 30s).
+      nativeWatchdog = setInterval(() => {
+        if (!nativeReady || nativeFailoverDone || video.paused || video.seeking || video.ended) {
+          nativeStallTicks = 0;
+          return;
+        }
+        if (video.currentTime > lastNativeT + 0.05) {
+          lastNativeT = video.currentTime;
+          nativeStallTicks = 0;
+          return;
+        }
+        nativeStallTicks += 1;
+        if (nativeStallTicks === 1) {
+          const jumpTo = pickAudioSwitchRecoveryTime(video.buffered, video.currentTime);
+          if (jumpTo != null) {
+            try { video.currentTime = jumpTo; } catch { /* ignore */ }
+          }
+          return;
+        }
+        if (nativeStallTicks >= 2) {
+          nativeStallTicks = 0;
+          const now = Date.now();
+          nativeStallTimes = [...nativeStallTimes.filter((t) => now - t < 30000), now];
+          setIsBuffering(true);
+          if (nativeStallTimes.length >= 2 && refreshRef.current) {
+            nativeFailoverDone = true;
+            clearInterval(nativeWatchdog);
+            setReconnecting(true);
+            refreshRef.current(video.currentTime || nativeAt || 0);
+            return;
+          }
+          reattach();
+        }
+      }, 1500);
+
       video.addEventListener("error", nativeError);
+      video.addEventListener("loadeddata", markNativeReady);
+      video.addEventListener("canplay", markNativeReady);
       video.addEventListener("timeupdate", nativeTimeUpdate);
       video.addEventListener("playing", nativePlaying);
       window.addEventListener("online", reattach);
       document.addEventListener("visibilitychange", nativeWake);
       window.addEventListener("pageshow", nativeWake);
       nativeCleanupRef.current = () => {
+        clearTimeout(nativeStartKickTimer);
+        clearTimeout(nativeStartFailTimer);
+        clearInterval(nativeWatchdog);
         video.removeEventListener("error", nativeError);
+        video.removeEventListener("loadeddata", markNativeReady);
+        video.removeEventListener("canplay", markNativeReady);
         video.removeEventListener("timeupdate", nativeTimeUpdate);
         video.removeEventListener("playing", nativePlaying);
         window.removeEventListener("online", reattach);
