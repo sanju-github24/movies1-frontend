@@ -709,9 +709,10 @@ const VideoPlayer = ({
       clearTimeout(syncingTimerRef.current);
       syncingTimerRef.current = setTimeout(() => setSyncingParty(false), 3500);
     }
+    const vCur = videoRef.current?.currentTime || 0;
     const at = partyActiveRef.current && partyRef.current?.state
       ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
-      : (videoRef.current?.currentTime || 0);
+      : (vCur > 2 ? vCur : (didSeekRef.current ? vCur : (startTimeRef.current || 0)));
     onSourceSelect?.(v, at);
   };
 
@@ -998,6 +999,29 @@ const VideoPlayer = ({
       document.removeEventListener("visibilitychange", onVis);
       flushProgress();
     };
+  }, []);
+
+  const handleBackAction = useCallback(() => {
+    const v = videoRef.current;
+    if (v && Number.isFinite(v.duration) && v.duration > 0 && progressCbRef.current) {
+      progressCbRef.current(v.currentTime, v.duration, { immediate: true });
+    }
+    onBackClick?.();
+  }, [onBackClick]);
+
+  const applyInitialResumeSeek = useCallback((v) => {
+    if (!v || didSeekRef.current) return;
+    if (!Number.isFinite(v.duration) || v.duration <= 5) return;
+    const target = startTimeRef.current;
+    if (partyActiveRef.current && partyRef.current?.state) {
+      syncVideoToPartyRef.current?.();
+      didSeekRef.current = true;
+      return;
+    }
+    if (target > 1 && target < v.duration - 5 && Math.abs(v.currentTime - target) > 2) {
+      try { v.currentTime = target; } catch { /* ignore */ }
+    }
+    didSeekRef.current = true;
   }, []);
 
   const handleVideoEnd = useCallback(() => {
@@ -1327,7 +1351,7 @@ const VideoPlayer = ({
       if (partyReactions.pickerOpen) { partyReactions.closePicker(); bumpControls(); return; }
       if (showSettings) { setShowSettings(null); bumpControls(); return; }
       if (showMoreLike) { setShowMoreLike(false); bumpControls(); return; }
-      if (onBackClick) onBackClick();
+      if (onBackClick) handleBackAction();
       return;
     }
     if (showSettings || showMoreLike) return;
@@ -1372,7 +1396,7 @@ const VideoPlayer = ({
     }
     bumpControls();
   }, [locked, showSettings, showMoreLike, cssFullScreen, isFullScreen, isPlaying, hasNextEpisode, hasPrevEpisode, prevEpData, isPartyGuest, tvMode,
-      partyReactions, bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick]);
+      partyReactions, bumpControls, nudgeSeek, jumpToTime, currentSubtitleId, subtitleTracks, playbackRate, onBackClick, handleBackAction]);
 
   /* ── Touch gestures (mobile) ───────────────────────────────────────────
      Tap #1 only reveals the controls — it never pauses, which is what makes
@@ -1883,6 +1907,14 @@ const VideoPlayer = ({
         /* Duration confirmed real, or it's a live stream — unlock playback. */
         if (!durationConfirmed) {
           durationConfirmed = true;
+          if (!live && resumeAt > 1 && !didSeekRef.current && dur > 5) {
+            const v = videoRef.current;
+            if (v && Math.abs(v.currentTime - resumeAt) > 2) {
+              try { v.currentTime = Math.min(resumeAt, dur - 5); } catch { /* ignore */ }
+              try { hls.startLoad(resumeAt); } catch { /* ignore */ }
+              didSeekRef.current = true;
+            }
+          }
           setIsBuffering(false);
           tryAutoplay();
         }
@@ -3076,6 +3108,7 @@ const VideoPlayer = ({
         onCanPlay={() => {
           setIsBuffering(false);
           setVideoReadyForCheck(true);
+          applyInitialResumeSeek(videoRef.current);
           syncBuffered(videoRef.current);
           if (partyActiveRef.current && needsPartySnapRef.current) {
             syncVideoToPartyRef.current?.();
@@ -3112,6 +3145,7 @@ const VideoPlayer = ({
             return;
           }
           setDuration(v.duration);
+          applyInitialResumeSeek(v);
         }}
         onLoadedMetadata={() => {
           const v = videoRef.current; if (!v) return;
@@ -3125,13 +3159,7 @@ const VideoPlayer = ({
           setDuration(v.duration);
           if (v.readyState >= 2) setVideoReadyForCheck(true);
           v.playbackRate = playbackRate;   // keep chosen speed across episodes
-          if (partyActiveRef.current && partyRef.current?.state) {
-            syncVideoToPartyRef.current?.();
-          } else if (startTime > 1 && !didSeekRef.current && startTime < v.duration - 5
-              && Math.abs(v.currentTime - startTime) > 2) {
-            try { v.currentTime = startTime; } catch { /* ignore */ }
-          }
-          didSeekRef.current = true;
+          applyInitialResumeSeek(v);
         }}
         onWaiting={() => setIsBuffering(true)}
         onPlaying={() => {
@@ -4167,7 +4195,7 @@ const VideoPlayer = ({
         style={{ paddingLeft: 'max(var(--hud-px), env(safe-area-inset-left))', paddingRight: 'max(var(--hud-px), env(safe-area-inset-right))' }}
       >
         <div className="flex items-center gap-2 sm:gap-4 md:gap-5 flex-1 min-w-0">
-          <button onClick={onBackClick} aria-label="Back" className="min-h-11 min-w-11 shrink-0 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all active:scale-90"><ChevronLeft size={26} /></button>
+          <button onClick={handleBackAction} aria-label="Back" className="min-h-11 min-w-11 shrink-0 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all active:scale-90"><ChevronLeft size={26} /></button>
           <p className="sm:hidden touch-land:block text-sm font-bold text-white truncate drop-shadow min-w-0">
             {isSeries
               ? `${title} · S${currentSeason} E${currentEpNum}${currentEp?.title ? ` · ${currentEp.title}` : ""}`

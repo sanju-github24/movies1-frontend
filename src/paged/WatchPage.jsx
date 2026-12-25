@@ -622,6 +622,7 @@ const WatchHtmlPage = () => {
      first the title has. Servers it does not name keep their place after. */
   const [serverOrder, setServerOrder] = useState([]);
   const pickedServerRef = useRef(false);   // the viewer chose one: the order no longer moves it
+  const lastPlayedServerRef = useRef("");  // remembers which server played in this title for Resume
   useEffect(() => {
     setServerOrder([]); pickedServerRef.current = false;
     if (!routeSlug || !backendUrl) return;
@@ -1544,6 +1545,13 @@ const WatchHtmlPage = () => {
     }
 
     let serverId = forceServer || activeServer?.id || availableServers[0]?.id;
+    if (serverId) {
+      lastPlayedServerRef.current = serverId;
+      if (forceServer) {
+        const picked = availableServers.find((x) => x.id === forceServer);
+        if (picked) setActiveServer(picked);
+      }
+    }
     const ep = manualEp || currentOverlayEp;
     // AnchorHD / Direct → play OUR stream when available (episode-wise for series).
     // Only if there's no stream do we fall back to the embed mirror for this item,
@@ -1644,13 +1652,19 @@ const WatchHtmlPage = () => {
     setCurrentOverlayEp(null);
     setShowSettingsPanel(false);
     loadContinue();
-  }, [loadContinue]);
+    const slugKey = movieMeta?.slug || routeSlug;
+    if (slugKey) {
+      setProgressRec(readOne(slugKey));
+      setTimeout(() => setProgressRec(readOne(slugKey)), 60);
+    }
+  }, [loadContinue, movieMeta?.slug, routeSlug]);
 
   // Reset per-title auto-play / party refs when navigating between /watch/:slug titles
   useEffect(() => {
     loadedSlugRef.current = "";
     autoPlayedRef.current = false;
     resumedRef.current = false;
+    lastPlayedServerRef.current = "";
     joinedPartyRef.current = "";
     startedNewPartyRef.current = false;
     setDirectEntered(Boolean(location.state?.autoPlay && !location.state?.fromParty));
@@ -2987,8 +3001,12 @@ const WatchHtmlPage = () => {
               /* Our player first; Omega only when it cannot find the title. */
               const playFrom = (ep) => {
                 if (isLive) { handlePlayAction(ep); return; }
-                const ours = availableServers.find((x) => x.id === "ourhls");
-                const start = ours || availableServers.find((x) => x.id === "imdb_reader");
+                const remembered = lastPlayedServerRef.current
+                  ? availableServers.find((x) => x.id === lastPlayedServerRef.current)
+                  : null;
+                const preferred = (pickedServerRef.current && activeServer) ? activeServer : remembered;
+                const ours = orderedServers.find((x) => x.id === "ourhls") || availableServers.find((x) => x.id === "ourhls");
+                const start = preferred || ours || orderedServers[0] || availableServers.find((x) => x.id === "imdb_reader");
                 if (start) setActiveServer(start);
                 handlePlayAction(ep, start?.id);
               };
