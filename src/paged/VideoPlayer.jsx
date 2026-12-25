@@ -18,6 +18,7 @@ import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import { parseThumbsVtt } from "../utils/thumbSprites";
 import { isTvDevice } from "../utils/tvMode";
+import { pickAudioGapNudge, collectWarmableLangUrls } from "../utils/langSwitch";
 
 const thumbsVttCache = new Map();
 import {
@@ -289,6 +290,13 @@ const VideoPlayer = ({
   const pausedSinceRef = useRef(0);
   const lastPrefetchCheckTimeRef = useRef(0);
   const preloadedNextEpRef = useRef("");
+  const warmedSiblingUrlsRef = useRef(new Set());
+  const audioSwitchGuardRef = useRef({ active: false, at: 0, wasPlaying: false, timers: [] });
+  const clearAudioSwitchGuard = useCallback(() => {
+    const g = audioSwitchGuardRef.current;
+    if (g?.timers?.length) g.timers.forEach((id) => clearTimeout(id));
+    audioSwitchGuardRef.current = { active: false, at: 0, wasPlaying: false, timers: [] };
+  }, []);
   const playBtnRef = useRef(null);
   const tvMode = useMemo(() => isTvDevice(), []);
   const internalParty = useWatchParty();
@@ -713,6 +721,13 @@ const VideoPlayer = ({
     const at = partyActiveRef.current && partyRef.current?.state
       ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
       : (vCur > 2 ? vCur : (didSeekRef.current ? vCur : (startTimeRef.current || 0)));
+    if (partyActiveRef.current) {
+      clearTimeout(syncingTimerRef.current);
+      syncingTimerRef.current = setTimeout(() => {
+        localLangSwitchRef.current = false;
+        setSyncingParty(false);
+      }, 4500);
+    }
     onSourceSelect?.(v, at);
   };
 
@@ -1925,9 +1940,24 @@ const VideoPlayer = ({
       // data.id counts within the group now playing; the menu counts all languages.
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
         setCurrentAudioTrackId(playingAudioIndex(hls, allAudio(hls)));
+        const g = audioSwitchGuardRef.current;
+        const v = videoRef.current;
+        if (v) {
+          const nudgeTo = pickAudioGapNudge(v.buffered, v.currentTime);
+          if (nudgeTo != null) {
+            try { v.currentTime = nudgeTo; } catch { /* ignore */ }
+          }
+          try { hls.startLoad(Math.max(0, v.currentTime - 0.05)); } catch { /* ignore */ }
+          if (v.readyState >= 3) {
+            setIsBuffering(false);
+            if (g.wasPlaying && v.paused) v.play().catch(() => {});
+            clearAudioSwitchGuard();
+          }
+        }
         if (partyActiveRef.current && partyRef.current?.state) {
           needsPartySnapRef.current = true;
           localLangSwitchRef.current = true;
+          syncVideoToPartyRef.current?.();
           setTimeout(() => syncVideoToPartyRef.current?.(), 80);
         }
       });
@@ -1990,7 +2020,20 @@ const VideoPlayer = ({
         fragInFlight = false;
         mediaRetries = 0; backoff = 500;
         setReconnecting(false);
-        syncBuffered(videoRef.current);
+        const v = videoRef.current;
+        syncBuffered(v);
+        if (audioSwitchGuardRef.current.active && v) {
+          const g = audioSwitchGuardRef.current;
+          const nudgeTo = pickAudioGapNudge(v.buffered, v.currentTime);
+          if (nudgeTo != null) {
+            try { v.currentTime = nudgeTo; } catch { /* ignore */ }
+          }
+          if (v.readyState >= 3) {
+            setIsBuffering(false);
+            if (g.wasPlaying && v.paused) v.play().catch(() => {});
+            clearAudioSwitchGuard();
+          }
+        }
         if (needsPartySnapRef.current && partyActiveRef.current && partyRef.current?.state) {
           syncVideoToPartyRef.current?.();
         }
@@ -2042,6 +2085,7 @@ const VideoPlayer = ({
       window.addEventListener("pageshow", onWake);
 
       return () => {
+        clearAudioSwitchGuard();
         clearTimeout(pauseT);
         video.removeEventListener("pause", onPause);
         video.removeEventListener("play", onPlay);
@@ -2188,15 +2232,72 @@ const VideoPlayer = ({
   // (The preferred audio track is applied inside the loader effect, before the
   // first fragment loads — see applyPreferredAudio.)
 
-  // Switch audio track + remember the choice (used by the menu and the language bar).
+  // Switch audio track immediately + sync cleanly (solo & Watch Party).
   const changeAudio = (i) => {
+    const h = hlsRef.current;
+    const v = videoRef.current;
+    const target = audioTracks[i];
+    if (!target) return;
+
+    const at = partyActiveRef.current && partyRef.current?.state
+      ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
+      : (v?.currentTime ?? 0);
+    const wasPlaying = Boolean((v && !v.paused) || (partyActiveRef.current && partyRef.current?.state?.playing));
+
     if (partyActiveRef.current) {
       needsPartySnapRef.current = true;
       localLangSwitchRef.current = true;
+      setSyncingParty(true);
+      clearTimeout(syncingTimerRef.current);
+      syncingTimerRef.current = setTimeout(() => {
+        localLangSwitchRef.current = false;
+        setSyncingParty(false);
+      }, 3500);
     }
-    pickAudio(hlsRef.current, audioTracks[i]);
+
+    clearAudioSwitchGuard();
+    pickAudio(h, target);
     setCurrentAudioTrackId(i);
-    try { localStorage.setItem(AUDIO_PREF_KEY, audioTracks[i]?.lang || audioTracks[i]?.name || ""); } catch { /* ignore */ }
+    try { localStorage.setItem(AUDIO_PREF_KEY, target.lang || target.name || ""); } catch { /* ignore */ }
+
+    if (h) {
+      try { h.startLoad(Math.max(0, at - 0.1)); } catch { /* ignore */ }
+    }
+    if (!v) return;
+
+    const t1 = setTimeout(() => {
+      if (!audioSwitchGuardRef.current.active || hlsRef.current !== h) return;
+      const nudgeTo = pickAudioGapNudge(v.buffered, v.currentTime);
+      if (nudgeTo != null) {
+        try { v.currentTime = nudgeTo; } catch { /* ignore */ }
+      } else if (v.readyState < 3 && h) {
+        try { h.startLoad(Math.max(0, v.currentTime)); } catch { /* ignore */ }
+      }
+      if (wasPlaying && v.paused) v.play().catch(() => {});
+    }, 380);
+
+    const t2 = setTimeout(() => {
+      const g = audioSwitchGuardRef.current;
+      if (!g.active || !h || hlsRef.current !== h) return;
+      const moved = Math.abs((v.currentTime || 0) - g.at) > 0.25 && v.readyState >= 3;
+      if (moved) {
+        setIsBuffering(false);
+        clearAudioSwitchGuard();
+        return;
+      }
+      try {
+        const targetAt = partyActiveRef.current && partyRef.current?.state
+          ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
+          : Math.max(0, g.at - 0.15);
+        h.stopLoad();
+        h.startLoad(targetAt);
+        v.currentTime = targetAt;
+        if (g.wasPlaying) v.play().catch(() => {});
+      } catch { /* ignore */ }
+      clearAudioSwitchGuard();
+    }, 1500);
+
+    audioSwitchGuardRef.current = { active: true, at, wasPlaying, timers: [t1, t2] };
   };
   // End the intro: fade the language bar out, then let the player controls slide in.
   const endLangIntro = () => {
@@ -2278,6 +2379,27 @@ const VideoPlayer = ({
     }
     scheduleEndLangIntro(5000);
   }, [streamLangKey]);
+
+  // Pre-warm sibling language HLS manifests once playing so language switching is instant (solo & Watch Party).
+  const siblingLangUrlsKey = collectWarmableLangUrls([...langOptions, ...extraLangs], src, 4).join("|");
+  useEffect(() => {
+    if (!isPlaying || !siblingLangUrlsKey) return;
+    try { if (navigator.connection?.saveData) return; } catch { /* ignore */ }
+    for (const u of siblingLangUrlsKey.split("|")) {
+      if (!u || warmedSiblingUrlsRef.current.has(u)) continue;
+      warmedSiblingUrlsRef.current.add(u);
+      fetch(u, { mode: "cors" }).then((r) => r.text()).catch(() => {});
+    }
+  }, [isPlaying, siblingLangUrlsKey]);
+
+  const hasMultiLang = audioTracks.length > 1 || streamLangs || extraLangs.length > 0;
+  const activeLangChipLabel = streamLangs && playingVersion
+    ? versionLangName(playingVersion)
+    : audioTracks[currentAudioTrackId]
+      ? formatAudioLabel(audioTracks[currentAudioTrackId], audioTracks)
+      : playingVersion
+        ? versionLangName(playingVersion)
+        : "Audio";
 
   // Report active audio language & multi-language availability to parent once known or changed.
   const playingVersionLang = playingVersion?.lang || "";
@@ -4252,6 +4374,34 @@ const VideoPlayer = ({
             <MessageSquare className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             <span className="hidden sm:inline text-sm sm:text-base font-medium whitespace-nowrap">Audio &amp; Subtitles</span>
           </button>
+          {hasMultiLang && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowSettings(null);
+                setLangIntro(false);
+                if (showLangBar) {
+                  if (langBarTimer.current) clearTimeout(langBarTimer.current);
+                  setShowLangBar(false);
+                } else {
+                  setShowLangBar(true);
+                  scheduleEndLangIntro(8000);
+                }
+                bumpControls(true);
+              }}
+              aria-label="Switch audio language"
+              className={`min-h-11 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border transition-colors active:scale-95 ${
+                showLangBar
+                  ? 'bg-white text-black border-white font-bold'
+                  : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+              }`}
+            >
+              <Languages className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" />
+              <span className="text-xs sm:text-sm font-semibold whitespace-nowrap max-w-[84px] truncate">
+                {activeLangChipLabel}
+              </span>
+            </button>
+          )}
           {/* Next Episode, with the episode's card on hover, as Hotstar has it (host/solo only). */}
           {hasNextEpisode && !isPartyGuest && (
             <div className="relative hidden sm:block" onMouseEnter={() => holdNextCard(true)} onMouseLeave={() => holdNextCard(false)}>
