@@ -17,6 +17,12 @@ import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import { parseThumbsVtt } from "../utils/thumbSprites";
+import {
+  getSavedQualityPref,
+  saveQualityPref,
+  pickPreferredLevelIndex,
+  pickPreferredStreamVersion,
+} from "../utils/playerQuality";
 
 const thumbsVttCache = new Map();
 import {
@@ -432,6 +438,11 @@ const VideoPlayer = ({
   const [levels, setLevels] = useState([]);
   const [currentLevel, setCurrentLevel] = useState(-1);
   const [playingLevel, setPlayingLevel] = useState(-1);
+  const [qualityPref, setQualityPref] = useState(getSavedQualityPref);
+  const qualityPrefRef = useRef(qualityPref);
+  qualityPrefRef.current = qualityPref;
+  const userPinnedQualityRef = useRef(false);
+  const streamQualityAppliedRef = useRef("");
   const [audioTracks, setAudioTracks] = useState([]);
   const [currentAudioTrackId, setCurrentAudioTrackId] = useState(-1);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
@@ -948,7 +959,13 @@ const VideoPlayer = ({
       let frags = 0;
       nh.on(Hls.Events.MANIFEST_PARSED, () => {
         if (state.aborted) return;
-        try { nh.currentLevel = 0; nh.startLoad(0); } catch { /* ignore */ }
+        try {
+          let sd = false;
+          try { sd = Boolean(navigator.connection?.saveData); } catch { /* ignore */ }
+          const prefIdx = pickPreferredLevelIndex(nh.levels, qualityPrefRef.current, { saveData: sd });
+          nh.currentLevel = prefIdx >= 0 ? prefIdx : -1;
+          nh.startLoad(0);
+        } catch { /* ignore */ }
       });
       nh.on(Hls.Events.FRAG_BUFFERED, () => {
         frags += 1;
@@ -1605,6 +1622,7 @@ const VideoPlayer = ({
     setBufferedEnd(0);
     setPlayingLevel(-1);
     setCurrentLevel(-1);
+    userPinnedQualityRef.current = typeof qualityPrefRef.current === "number";
     setAudioTracks([]);
     setCurrentAudioTrackId(-1);
     setDuration(0);
@@ -1643,16 +1661,16 @@ const VideoPlayer = ({
       // Remember what this device actually sustained last time (separate direct vs proxy).
       const bwKey = proxied ? BW_KEY_PROXIED : BW_KEY;
       const remembered = Number(localStorage.getItem(bwKey)) || 0;
-      const fallbackEst = proxied ? (smallScreen ? 900e3 : 1.8e6) : (smallScreen ? 900e3 : 3e6);
-      const estimate = remembered > 300e3
-        ? (proxied ? Math.min(remembered, 4e6) : remembered)
-        : (link.downlink ? Math.max(500e3, Math.min(proxied ? 2.5e6 : Infinity, link.downlink * 1e6 * 0.7))
+      const fallbackEst = proxied ? (smallScreen ? 3.2e6 : 5.5e6) : (smallScreen ? 3.5e6 : 6e6);
+      const estimate = remembered > 800e3
+        ? (proxied ? Math.min(remembered, 8e6) : remembered)
+        : (link.downlink ? Math.max(1.5e6, Math.min(proxied ? 6e6 : Infinity, link.downlink * 1e6 * 0.85))
                          : fallbackEst);
 
       const tier = saveData ? "saveData" : proxied ? "proxied" : "direct";
-      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 20 : 30) : (smallScreen ? 90 : 300);
-      const maxMaxBufLen = saveData ? 30 : proxied ? (smallScreen ? 40 : 60) : (smallScreen ? 300 : 900);
-      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 24 : 45) : (smallScreen ? 60 : 180);
+      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 40 : 60) : (smallScreen ? 120 : 300);
+      const maxMaxBufLen = saveData ? 30 : proxied ? (smallScreen ? 80 : 120) : (smallScreen ? 300 : 900);
+      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 45 : 75) : (smallScreen ? 90 : 220);
 
       const partyStartAt = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -1665,21 +1683,20 @@ const VideoPlayer = ({
         startFragPrefetch: true,           // fetch the first fragment during manifest parse
         testBandwidth: !proxied,
 
-        // Rendition selection
+        // Rendition selection — default to highest quality cleanly and carry user picks across reloads
         startLevel: -1,
         abrEwmaDefaultEstimate: estimate,
-        abrBandWidthFactor: proxied ? 0.85 : 0.9,
-        abrBandWidthUpFactor: proxied ? 0.5 : 0.6,   // climb carefully over proxies, avoid 1080p overshoot stalls
-        capLevelOnFPSDrop: true,           // auto-quality is capped to 720p on phones
-                                           // in MANIFEST_PARSED (see autoLevelCapping)
+        abrBandWidthFactor: 0.9,
+        abrBandWidthUpFactor: 0.85,        // upgrade smoothly without sitting stuck at lower tiers
+        capLevelOnFPSDrop: false,          // don't downgrade 1080p on transient UI/frame dips
 
-        // Tiered forward buffer: big aggressive buffer for direct CDN streams, nimble for proxied/saveData
+        // Tiered forward buffer: ample buffer so highest quality plays smoothly without stalling
         maxBufferLength: maxBufLen,
         maxMaxBufferLength: maxMaxBufLen,
         maxBufferSize: maxBufSizeMb * 1000 * 1000,
-        backBufferLength: smallScreen ? 20 : 60,
-        maxBufferHole: 0.5,
-        maxFragLookUpTolerance: 0.2,
+        backBufferLength: smallScreen ? 25 : 60,
+        maxBufferHole: 0.8,
+        maxFragLookUpTolerance: 0.25,
         maxStarvationDelay: 4,
         maxLoadingDelay: 4,
 
@@ -1688,17 +1705,17 @@ const VideoPlayer = ({
         levelLoadingMaxRetry: 6,
         fragLoadingMaxRetry: 8,
         fragLoadingRetryDelay: 400,
-        fragLoadingMaxRetryTimeout: proxied ? 25000 : 15000,
+        fragLoadingMaxRetryTimeout: proxied ? 35000 : 25000,
         fragLoadPolicy: {
           default: {
-            maxTimeToFirstByteMs: proxied ? 15000 : 10000,
-            maxLoadTimeMs: proxied ? 30000 : 20000,
+            maxTimeToFirstByteMs: proxied ? 18000 : 12000,
+            maxLoadTimeMs: proxied ? 35000 : 25000,
             timeoutRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4000 },
             errorRetry: { maxNumRetry: 6, retryDelayMs: 500, maxRetryDelayMs: 8000 },
           },
         },
-        nudgeOffset: 0.1,
-        nudgeMaxRetry: 12,
+        nudgeOffset: 0.15,
+        nudgeMaxRetry: 16,
       };
       if (q) {
         class TokenLoader extends Hls.DefaultConfig.loader {
@@ -1805,14 +1822,28 @@ const VideoPlayer = ({
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         applyPreferredAudio(hls);
+        const lvls = hls.levels || [];
+        if (lvls.length > 0) {
+          const targetIdx = pickPreferredLevelIndex(lvls, qualityPrefRef.current, { saveData });
+          hls.autoLevelCapping = -1;
+          if (targetIdx >= 0) {
+            // Apply saved / default highest quality BEFORE first fragment load so fragment 0 is already full quality.
+            hls.startLevel = targetIdx;
+            hls.currentLevel = targetIdx;
+            hls.nextLevel = targetIdx;
+            hls.loadLevel = targetIdx;
+            setCurrentLevel(targetIdx);
+            setPlayingLevel(targetIdx);
+          } else {
+            // Adaptive Auto: start cleanly on highest level when not on saveData, and let ABR manage smoothly.
+            const bestIdx = pickPreferredLevelIndex(lvls, "highest", { saveData });
+            if (bestIdx >= 0) hls.startLevel = bestIdx;
+            hls.currentLevel = -1;
+            setCurrentLevel(-1);
+          }
+        }
         if (resumeAt > 1 && (videoRef.current?.currentTime || 0) < resumeAt - 2) {
           try { hls.startLoad(resumeAt); } catch { /* ignore */ }
-        }
-        if (smallScreen) {
-          const cap = (hls.levels || []).reduce(
-            (best, l, i) => (l.height && l.height <= 720 &&
-              (best < 0 || l.height >= hls.levels[best].height) ? i : best), -1);
-          if (cap >= 0) hls.autoLevelCapping = cap;
         }
         syncTracks();
         /* Stay on the spinner — LEVEL_LOADED will unlock once duration is
@@ -1852,7 +1883,7 @@ const VideoPlayer = ({
       hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_, data) => setCurrentSubtitleId(data.id));
       // Keep the quality menu honest about what's actually playing (-1 = Auto).
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
-        setCurrentLevel(hls.autoLevelEnabled ? -1 : data.level);
+        setCurrentLevel(hls.autoLevelEnabled ? -1 : (hls.nextLoadLevel >= 0 ? hls.nextLoadLevel : data.level));
         setPlayingLevel(data.level);
       });
 
@@ -1861,6 +1892,7 @@ const VideoPlayer = ({
          open, backing off so a long outage doesn't hammer the network, and
          report "Reconnecting…" instead of an endless silent spinner. */
       let mediaRetries = 0, backoff = 500, pending = null;
+      let autoStallTimes = [];
       const reload = (at) => {
         if (pending) return;                       // one recovery in flight
         if (backoff > 900) setReconnecting(true);  // stay quiet for a one-off blip
@@ -1876,7 +1908,36 @@ const VideoPlayer = ({
 
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data?.fatal) {
-          if (data?.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) setIsBuffering(true);
+          if (data?.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
+            const v = videoRef.current;
+            const now = Date.now();
+            // Avoid flashing loading spinner on micro-gaps when the video has playable data ahead.
+            let hasAhead = false;
+            try {
+              if (v?.buffered?.length) {
+                hasAhead = Array.from({ length: v.buffered.length }, (_, k) => k)
+                  .some((k) => v.buffered.start(k) <= v.currentTime + 0.35 && v.buffered.end(k) > v.currentTime + 0.3);
+              }
+            } catch { /* ignore */ }
+            if (hasAhead && v) {
+              try { v.currentTime = v.currentTime + 0.12; } catch { /* ignore */ }
+            } else if (!v || v.readyState < 3) {
+              setIsBuffering(true);
+            }
+            // If default automatic highest quality stalls twice in 15s on a slow connection,
+            // seamlessly hand off via nextLevel ABR without dropping buffer or flashing spinners.
+            if (!userPinnedQualityRef.current && qualityPrefRef.current === "highest" && !hls.autoLevelEnabled) {
+              autoStallTimes = [...autoStallTimes.filter((t) => now - t < 15000), now];
+              if (autoStallTimes.length >= 2) {
+                autoStallTimes = [];
+                try {
+                  hls.nextLevel = -1;
+                  hls.loadLevel = -1;
+                  setCurrentLevel(-1);
+                } catch { /* ignore */ }
+              }
+            }
+          }
           return;
         }
         const status = data.response?.code;
@@ -2196,6 +2257,20 @@ const VideoPlayer = ({
     }
     scheduleEndLangIntro(5000);
   }, [streamLangKey]);
+
+  // Carry saved / default highest quality across multi-stream quality sources (e.g. Bastion / HDPlay4u versions).
+  const streamQualKey = streamQualities.length > 1
+    ? `${playingVersion?.lang || ""}|${streamQualities.map((v) => v.url).join("|")}`
+    : "";
+  useEffect(() => {
+    if (!streamQualKey || streamQualityAppliedRef.current === streamQualKey) return;
+    streamQualityAppliedRef.current = streamQualKey;
+    if (partyActiveRef.current) return;
+    const preferred = pickPreferredStreamVersion(streamQualities, qualityPrefRef.current);
+    if (preferred && preferred.url !== src) {
+      switchVersion(preferred, false);
+    }
+  }, [streamQualKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Report active audio language & multi-language availability to parent once known or changed.
   const playingVersionLang = playingVersion?.lang || "";
@@ -3562,21 +3637,77 @@ const VideoPlayer = ({
                 </>
               )}
               {showSettings === 'quality' && streamQualities.length > 1 && levels.length <= 1 && streamQualities.map((v) => (
-                <button key={v.url} onClick={() => { switchVersion(v, false); setShowSettings(null); }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${v.url === src ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                <button key={v.url} onClick={() => {
+                  const saved = saveQualityPref(v.height || "highest");
+                  setQualityPref(saved);
+                  userPinnedQualityRef.current = true;
+                  switchVersion(v, false);
+                  setShowSettings(null);
+                }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${v.url === src ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
                   <span className="text-sm font-medium">{v.height ? `${v.height}p` : "Auto"}</span>{v.url === src && <Check size={16} className="text-blue-400"/>}
                 </button>
               ))}
               {showSettings === 'quality' && !(streamQualities.length > 1 && levels.length <= 1) && levels.length > 0 && (
-                <button onClick={() => { hlsRef.current.currentLevel = -1; setShowSettings(null); }}
-                  className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentLevel === -1 ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
-                  <span className="text-sm font-medium">Auto</span>{currentLevel === -1 && <Check size={16} className="text-blue-400"/>}
-                </button>
+                <>
+                  <button onClick={() => {
+                    const h = hlsRef.current;
+                    const bestIdx = pickPreferredLevelIndex(levels, "highest");
+                    const saved = saveQualityPref("highest");
+                    setQualityPref(saved);
+                    userPinnedQualityRef.current = false;
+                    if (h && bestIdx >= 0) {
+                      h.autoLevelCapping = -1;
+                      h.nextLevel = bestIdx;
+                      h.loadLevel = bestIdx;
+                      setCurrentLevel(bestIdx);
+                    }
+                    setShowSettings(null);
+                  }}
+                    className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${qualityPref === 'highest' && currentLevel >= 0 ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                    <span className="text-sm font-medium">Highest{levels.length ? ` (${Math.max(...levels.map((l) => l.height || 0))}p)` : ""}</span>
+                    {qualityPref === 'highest' && currentLevel >= 0 && <Check size={16} className="text-blue-400"/>}
+                  </button>
+                  <button onClick={() => {
+                    const h = hlsRef.current;
+                    const saved = saveQualityPref("auto");
+                    setQualityPref(saved);
+                    userPinnedQualityRef.current = false;
+                    if (h) {
+                      h.autoLevelCapping = -1;
+                      h.nextLevel = -1;
+                      h.loadLevel = -1;
+                    }
+                    setCurrentLevel(-1);
+                    setShowSettings(null);
+                  }}
+                    className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentLevel === -1 ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                    <span className="text-sm font-medium">Auto{playingHeight ? ` · ${playingHeight}p` : ""}</span>
+                    {currentLevel === -1 && <Check size={16} className="text-blue-400"/>}
+                  </button>
+                </>
               )}
-              {showSettings === 'quality' && !(streamQualities.length > 1 && levels.length <= 1) && (levels.length ? levels.map((l, i) => (
-                <button key={i} onClick={() => { hlsRef.current.currentLevel = i; setShowSettings(null); }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentLevel === i ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
-                  <span className="text-sm font-medium">{l.height}p</span>{currentLevel === i && <Check size={16} className="text-blue-400"/>}
-                </button>
-              )) : <p className="px-4 py-3 text-sm text-white/40">Not available</p>)}
+              {showSettings === 'quality' && !(streamQualities.length > 1 && levels.length <= 1) && (levels.length ? levels
+                .map((l, i) => ({ l, i }))
+                .sort((a, b) => (b.l.height - a.l.height) || (b.l.bitrate - a.l.bitrate))
+                .filter((item, idx, arr) => !item.l?.height || arr.findIndex((x) => x.l?.height === item.l.height) === idx)
+                .map(({ l, i }) => (
+                  <button key={i} onClick={() => {
+                    const h = hlsRef.current;
+                    const saved = saveQualityPref(l.height || "highest");
+                    setQualityPref(saved);
+                    userPinnedQualityRef.current = true;
+                    if (h) {
+                      // Use nextLevel + loadLevel so quality changes cleanly at the next chunk without clearing the current buffer ("loading loading").
+                      h.autoLevelCapping = -1;
+                      h.nextLevel = i;
+                      h.loadLevel = i;
+                    }
+                    setCurrentLevel(i);
+                    setShowSettings(null);
+                  }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentLevel === i && qualityPref !== 'highest' ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
+                    <span className="text-sm font-medium">{l.height}p</span>{currentLevel === i && qualityPref !== 'highest' && <Check size={16} className="text-blue-400"/>}
+                  </button>
+                )) : <p className="px-4 py-3 text-sm text-white/40">Not available</p>)}
               {showSettings === 'audio' && !streamLangs && (audioTracks.length ? audioTracks.map((t, i) => (
                 <button key={i} onClick={() => { changeAudio(i); setShowSettings(null); }} className={`w-full flex items-center justify-between px-4 py-2.5 transition-colors ${currentAudioTrackId === i ? 'text-blue-400 bg-blue-500/10' : 'text-white/85 hover:text-white hover:bg-white/5'}`}>
                   <span className="text-sm font-medium">{formatAudioLabel(t, audioTracks)}</span>{currentAudioTrackId === i && <Check size={16} className="text-blue-400"/>}
