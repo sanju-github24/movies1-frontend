@@ -1,22 +1,22 @@
-export const QUALITY_PREF_KEY = "preferred_video_quality_v1";
+export const QUALITY_PREF_KEY = "preferred_video_quality_v2";
 
 /**
  * Normalize a stored or user-chosen quality preference.
- * Supports "highest" (default), "auto" (adaptive ABR), or a positive height (e.g. 1080, 720).
+ * Defaults to "auto" (fast start + smooth ABR climb as playing), or a numeric
+ * height (e.g. 1080, 720, 480) when manually chosen by the user.
  */
 export function normalizeQualityPref(raw) {
-  if (raw === "auto") return "auto";
-  if (!raw || raw === "highest" || raw === "best") return "highest";
+  if (!raw || raw === "auto" || raw === "highest" || raw === "best") return "auto";
   const num = Number(String(raw).replace(/p$/i, "").trim());
   if (Number.isFinite(num) && num >= 144 && num <= 4320) return num;
-  return "highest";
+  return "auto";
 }
 
 export function getSavedQualityPref() {
   try {
-    return normalizeQualityPref(localStorage.getItem(QUALITY_PREF_KEY) || "highest");
+    return normalizeQualityPref(localStorage.getItem(QUALITY_PREF_KEY) || "auto");
   } catch {
-    return "highest";
+    return "auto";
   }
 }
 
@@ -64,22 +64,16 @@ export function rankHlsLevels(levels, { isTypeSupported } = {}) {
 }
 
 /**
- * Pick the HLS level index matching the user's saved quality preference.
- * Returns -1 when adaptive ABR ("auto") is active.
+ * Pick the HLS level index matching the user's saved manual quality preference.
+ * Returns -1 when adaptive ABR ("auto", the default) should start fast and climb.
  */
-export function pickPreferredLevelIndex(levels, pref = "highest", { saveData = false, isTypeSupported } = {}) {
+export function pickPreferredLevelIndex(levels, pref = "auto", { saveData = false, isTypeSupported } = {}) {
   const ranked = rankHlsLevels(levels, { isTypeSupported });
   if (!ranked.length) return -1;
 
   const norm = normalizeQualityPref(pref);
   if (norm === "auto") return -1;
-
-  if (norm === "highest") {
-    if (saveData) {
-      return (ranked.find((x) => x.height > 0 && x.height <= 720) || ranked[ranked.length - 1]).index;
-    }
-    return ranked[0].index;
-  }
+  void saveData;
 
   const exact = ranked.find((x) => x.height === norm);
   if (exact) return exact.index;
@@ -91,14 +85,15 @@ export function pickPreferredLevelIndex(levels, pref = "highest", { saveData = f
 }
 
 /**
- * Pick the matching stream entry from multi-URL `streamQualities` (e.g. HDPlay4u / MoviBox sources).
+ * Pick the matching stream entry from multi-URL `streamQualities` when the user
+ * manually picked a resolution; returns null in "auto" mode so the default loads untouched.
  */
-export function pickPreferredStreamVersion(streamQualities, pref = "highest") {
+export function pickPreferredStreamVersion(streamQualities, pref = "auto") {
   if (!Array.isArray(streamQualities) || !streamQualities.length) return null;
-  const ranked = [...streamQualities].sort((a, b) => (Number(b?.height) || 0) - (Number(a?.height) || 0));
   const norm = normalizeQualityPref(pref);
-  if (norm === "highest" || norm === "auto") return ranked[0];
+  if (norm === "auto" || typeof norm !== "number") return null;
 
+  const ranked = [...streamQualities].sort((a, b) => (Number(b?.height) || 0) - (Number(a?.height) || 0));
   const exact = ranked.find((v) => Number(v?.height) === norm);
   if (exact) return exact;
 
