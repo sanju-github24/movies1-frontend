@@ -4,6 +4,7 @@ import {
   normalizeQualityPref,
   pickPreferredLevelIndex,
   pickPreferredStreamVersion,
+  pickAudioSwitchRecoveryTime,
 } from '../src/utils/playerQuality.js';
 
 const LEVELS = [
@@ -44,4 +45,10 @@ test('pickPreferredStreamVersion picks matching or highest quality stream cleanl
   assert.equal(pickPreferredStreamVersion(streams, 'highest').url, 'https://cdn/1080.mp4');
   assert.equal(pickPreferredStreamVersion(streams, 720).url, 'https://cdn/720.mp4');
   assert.equal(pickPreferredStreamVersion(streams, 2160).url, 'https://cdn/1080.mp4');
+});
+
+test('pickAudioSwitchRecoveryTime bridges post-switch DTS gaps without false nudges', () => {
+  assert.equal(pickAudioSwitchRecoveryTime([[0, 30]], 12), null);
+  assert.equal(pickAudioSwitchRecoveryTime([[0, 12], [12.32, 24]], 12.05), 12.37);
+  assert.equal(pickAudioSwitchRecoveryTime([[0, 12], [20, 30]], 12.05), null);
 });

@@ -86,3 +86,34 @@ export function pickPreferredStreamVersion(streamQualities, pref = "highest") {
 
   return ranked[ranked.length - 1];
 }
+
+/**
+ * Compute a small forward nudge target when switching HLS audio tracks in
+ * high quality leaves a tiny DTS alignment gap right after `currentTime`.
+ * Accepts TimeRanges-like `{ length, start(i), end(i) }` or array of `[start, end]`.
+ */
+export function pickAudioSwitchRecoveryTime(buffered, currentTime) {
+  const t = Number(currentTime) || 0;
+  if (!buffered) return null;
+
+  const ranges = [];
+  if (Array.isArray(buffered)) {
+    for (const r of buffered) {
+      if (Array.isArray(r) && r.length >= 2) ranges.push([Number(r[0]), Number(r[1])]);
+    }
+  } else if (typeof buffered.length === "number") {
+    for (let i = 0; i < buffered.length; i++) {
+      ranges.push([buffered.start(i), buffered.end(i)]);
+    }
+  }
+
+  for (const [start, end] of ranges) {
+    if (start <= t + 0.02 && end > t + 0.25) return null; // already covered continuously
+  }
+  for (const [start, end] of ranges) {
+    if (start > t && start <= t + 1.5 && end > start + 0.15) {
+      return Math.round((start + 0.05) * 1000) / 1000;
+    }
+  }
+  return null;
+}

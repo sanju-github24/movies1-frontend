@@ -22,6 +22,7 @@ import {
   saveQualityPref,
   pickPreferredLevelIndex,
   pickPreferredStreamVersion,
+  pickAudioSwitchRecoveryTime,
 } from "../utils/playerQuality";
 
 const thumbsVttCache = new Map();
@@ -212,10 +213,11 @@ const playingAudioIndex = (h, list) => {
   return cur ? list.findIndex((t) => audioKey(t) === audioKey(cur)) : -1;
 };
 const pickAudio = (h, t) => {
-  if (!h || !t) return;
-  if (typeof h.setAudioOption === "function" && h.setAudioOption(t)) return;
+  if (!h || !t) return false;
+  if (typeof h.setAudioOption === "function" && h.setAudioOption(t)) return true;
   const i = (h.audioTracks || []).findIndex((x) => audioKey(x) === audioKey(t));
-  if (i >= 0) h.audioTrack = i;
+  if (i >= 0) { h.audioTrack = i; return true; }
+  return false;
 };
 
 const VideoPlayer = ({ 
@@ -293,6 +295,12 @@ const VideoPlayer = ({
   getNextSourceRef.current = getNextSource;
   const pausedSinceRef = useRef(0);
   const lastPrefetchCheckTimeRef = useRef(0);
+  const audioSwitchGuardRef = useRef({ active: false, at: 0, wasPlaying: false, timers: [] });
+  const clearAudioSwitchGuard = useCallback(() => {
+    const g = audioSwitchGuardRef.current;
+    if (g?.timers?.length) g.timers.forEach((id) => clearTimeout(id));
+    audioSwitchGuardRef.current = { active: false, at: 0, wasPlaying: false, timers: [] };
+  }, []);
   const internalParty = useWatchParty();
   const party = watchParty || internalParty;
   const partyRef = useRef(party);
@@ -676,8 +684,9 @@ const VideoPlayer = ({
     for (const v of versions) {
       if (langOptions.some((o) => o.lang === v.lang)) continue;
       const same = versions.filter((x) => x.lang === v.lang);
-      // Same quality as what is playing, else the best this language has.
+      // Same quality as what is playing, else the best matching saved quality this language has.
       langOptions.push(same.find((x) => x.height === playingVersion.height)
+        || pickPreferredStreamVersion(same, qualityPrefRef.current)
         || same.reduce((a, b) => (b.height > a.height ? b : a)));
     }
   }
@@ -1623,6 +1632,7 @@ const VideoPlayer = ({
     setPlayingLevel(-1);
     setCurrentLevel(-1);
     userPinnedQualityRef.current = typeof qualityPrefRef.current === "number";
+    clearAudioSwitchGuard();
     setAudioTracks([]);
     setCurrentAudioTrackId(-1);
     setDuration(0);
@@ -1874,6 +1884,20 @@ const VideoPlayer = ({
       // data.id counts within the group now playing; the menu counts all languages.
       hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
         setCurrentAudioTrackId(playingAudioIndex(hls, allAudio(hls)));
+        const g = audioSwitchGuardRef.current;
+        const v = videoRef.current;
+        if (g.active && v) {
+          const jumpTo = pickAudioSwitchRecoveryTime(v.buffered, v.currentTime);
+          if (jumpTo != null) {
+            try { v.currentTime = jumpTo; } catch { /* ignore */ }
+          }
+          try { hls.startLoad(Math.max(0, v.currentTime - 0.05)); } catch { /* ignore */ }
+          if (v.readyState >= 3) {
+            setIsBuffering(false);
+            if (g.wasPlaying && v.paused) v.play().catch(() => {});
+            clearAudioSwitchGuard();
+          }
+        }
         if (partyActiveRef.current && partyRef.current?.state) {
           needsPartySnapRef.current = true;
           localLangSwitchRef.current = true;
@@ -1969,7 +1993,20 @@ const VideoPlayer = ({
         fragInFlight = false;
         mediaRetries = 0; backoff = 500;
         setReconnecting(false);
-        syncBuffered(videoRef.current);
+        const v = videoRef.current;
+        syncBuffered(v);
+        if (audioSwitchGuardRef.current.active && v) {
+          const g = audioSwitchGuardRef.current;
+          const jumpTo = pickAudioSwitchRecoveryTime(v.buffered, v.currentTime);
+          if (jumpTo != null) {
+            try { v.currentTime = jumpTo; } catch { /* ignore */ }
+          }
+          if (v.readyState >= 3) {
+            setIsBuffering(false);
+            if (g.wasPlaying && v.paused) v.play().catch(() => {});
+            clearAudioSwitchGuard();
+          }
+        }
         if (needsPartySnapRef.current && partyActiveRef.current && partyRef.current?.state) {
           syncVideoToPartyRef.current?.();
         }
@@ -2021,6 +2058,7 @@ const VideoPlayer = ({
       window.addEventListener("pageshow", onWake);
 
       return () => {
+        clearAudioSwitchGuard();
         clearTimeout(pauseT);
         video.removeEventListener("pause", onPause);
         video.removeEventListener("play", onPlay);
@@ -2168,14 +2206,72 @@ const VideoPlayer = ({
   // first fragment loads — see applyPreferredAudio.)
 
   // Switch audio track + remember the choice (used by the menu and the language bar).
+  // In highest quality (1080p) with deep video buffers ahead, keep quality intact and ensure
+  // hls.js starts fetching the new audio track immediately without getting stuck buffering.
   const changeAudio = (i) => {
+    const h = hlsRef.current;
+    const v = videoRef.current;
+    const target = audioTracks[i];
+    if (!target) return;
     if (partyActiveRef.current) {
       needsPartySnapRef.current = true;
       localLangSwitchRef.current = true;
     }
-    pickAudio(hlsRef.current, audioTracks[i]);
+    const at = v?.currentTime ?? 0;
+    const wasPlaying = Boolean(v && !v.paused);
+    clearAudioSwitchGuard();
+
+    pickAudio(h, target);
     setCurrentAudioTrackId(i);
-    try { localStorage.setItem(AUDIO_PREF_KEY, audioTracks[i]?.lang || audioTracks[i]?.name || ""); } catch { /* ignore */ }
+    try { localStorage.setItem(AUDIO_PREF_KEY, target.lang || target.name || ""); } catch { /* ignore */ }
+
+    if (h) {
+      // Re-preserve saved/selected quality cleanly in case setAudioOption switched variant groups.
+      let sd = false;
+      try { sd = Boolean(navigator.connection?.saveData); } catch { /* ignore */ }
+      if (h.levels?.length) {
+        const qIdx = pickPreferredLevelIndex(h.levels, qualityPrefRef.current, { saveData: sd });
+        h.autoLevelCapping = -1;
+        h.nextLevel = qIdx;
+        h.loadLevel = qIdx;
+      }
+      try { h.startLoad(Math.max(0, at - 0.1)); } catch { /* ignore */ }
+    }
+
+    if (!v) return;
+    const t1 = setTimeout(() => {
+      if (!audioSwitchGuardRef.current.active || hlsRef.current !== h) return;
+      const jumpTo = pickAudioSwitchRecoveryTime(v.buffered, v.currentTime);
+      if (jumpTo != null) {
+        try { v.currentTime = jumpTo; } catch { /* ignore */ }
+      } else if (v.readyState < 3 && h) {
+        try { h.startLoad(Math.max(0, v.currentTime)); } catch { /* ignore */ }
+      }
+      if (wasPlaying && v.paused) v.play().catch(() => {});
+    }, 450);
+
+    // If MSE still stalls merging the new audio track into the old 1080p video buffer,
+    // trigger a tiny 0.2s keyframe re-mux at currentTime cleanly without losing quality.
+    const t2 = setTimeout(() => {
+      const g = audioSwitchGuardRef.current;
+      if (!g.active || !h || hlsRef.current !== h) return;
+      const moved = Math.abs((v.currentTime || 0) - g.at) > 0.25 && v.readyState >= 3;
+      if (moved) {
+        setIsBuffering(false);
+        clearAudioSwitchGuard();
+        return;
+      }
+      try {
+        const targetAt = Math.max(0, g.at - 0.2);
+        h.stopLoad();
+        h.startLoad(targetAt);
+        v.currentTime = targetAt;
+        if (g.wasPlaying) v.play().catch(() => {});
+      } catch { /* ignore */ }
+      clearAudioSwitchGuard();
+    }, 1800);
+
+    audioSwitchGuardRef.current = { active: true, at, wasPlaying, timers: [t1, t2] };
   };
   // End the intro: fade the language bar out, then let the player controls slide in.
   const endLangIntro = () => {
@@ -3116,6 +3212,12 @@ const VideoPlayer = ({
             return;
           }
           setCurrentTime(v.currentTime);
+          if (!v.paused && v.readyState >= 3) {
+            setIsBuffering(false);
+            if (audioSwitchGuardRef.current.active && Math.abs(v.currentTime - audioSwitchGuardRef.current.at) > 0.25) {
+              clearAudioSwitchGuard();
+            }
+          }
           syncBuffered(v);
           if (onProgress) onProgress(v.currentTime, v.duration, { immediate: false });
         }}
