@@ -48,7 +48,9 @@ function QueueFrom({ player }) {
         {queue.map((t, i) => {
           const on = i === at;
           return (
-            <li key={`${t.id}-${i}`} data-on={on}>
+            <li key={`${t.id}-${i}`} data-on={on}
+              onMouseEnter={() => !on && player?.warmTrack?.(t)}
+              onTouchStart={() => !on && player?.warmTrack?.(t)}>
               <button type="button" onClick={() => !on && player.jumpTo(i)}
                 className={`w-full flex items-center gap-3 px-2 py-2 rounded-lg text-left transition ${on ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'}`}>
                 <span className={`w-6 text-right text-xs tabular-nums shrink-0 ${on ? 'text-green-400' : 'text-gray-500'}`}>{on ? '▶' : i + 1}</span>
@@ -94,6 +96,7 @@ export default function TrackDetailPage() {
   const isPlaying = player?.isPlaying ?? false;
   const currentTime = player?.currentTime ?? 0;
   const duration = player?.duration ?? 0;
+  const bufferedPct = player?.bufferedPct ?? 0;
   const progress = dragPct != null ? dragPct * 100 : duration ? (currentTime / duration) * 100 : 0;
 
   // ── The song: from the cache, from what is playing, or fetched ──
@@ -303,8 +306,9 @@ export default function TrackDetailPage() {
               <div ref={seekRef} onMouseDown={startSeek} onTouchStart={startSeek}
                 className="group relative h-5 flex items-center cursor-pointer" role="slider"
                 aria-label="Seek" aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(currentTime)}>
-                <div className="w-full h-1 rounded-full bg-white/15 overflow-hidden">
-                  <div className="h-full bg-white" style={{ width: `${progress}%` }} />
+                <div className="relative w-full h-1 rounded-full bg-white/15 overflow-hidden">
+                  <div className="absolute inset-y-0 left-0 bg-white/25 transition-[width] duration-300" style={{ width: `${Math.max(progress, bufferedPct)}%` }} />
+                  <div className="relative h-full bg-white" style={{ width: `${progress}%` }} />
                 </div>
                 <span className="absolute w-3 h-3 rounded-full bg-white shadow -ml-1.5 opacity-0 group-hover:opacity-100 transition-opacity" style={{ left: `${progress}%`, opacity: dragPct != null ? 1 : undefined }} />
               </div>
@@ -373,7 +377,10 @@ export default function TrackDetailPage() {
                   {similar.map((s, i) => {
                     const on = player?.currentTrack?.id === s.id;
                     return (
-                      <li key={s.id} className="group flex items-center gap-3 py-2 px-2 -mx-2 rounded-lg hover:bg-white/[0.04]">
+                      <li key={s.id}
+                        onMouseEnter={() => player?.warmTrack?.(s)}
+                        onTouchStart={() => player?.warmTrack?.(s)}
+                        className="group flex items-center gap-3 py-2 px-2 -mx-2 rounded-lg hover:bg-white/[0.04]">
                         <button type="button" onClick={() => player?.playQueue(similar, i, { title: `Similar to ${title}`, link: `/music/track/${id}` })} aria-label={`Play ${s.title}`}
                           className="relative w-11 h-11 shrink-0 rounded-md overflow-hidden bg-white/5">
                           {s.poster && <img src={s.poster} alt="" loading="lazy" className="w-full h-full object-cover" />}

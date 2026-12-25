@@ -191,6 +191,9 @@ export function toCard(song) {
     /* Carried on the card so the radio knows what to follow a song with
        without first having to resolve it. */
     language: song.language || '',
+    /* Playlist & album payloads already carry a decrypted media_url, so keep
+       the proxied URL ready to play & pre-warm immediately on hover/tap. */
+    ...(song.media_url ? { streamUrl: playableUrl(song.media_url) } : {}),
   };
 }
 
@@ -250,22 +253,88 @@ export function toTrack(song) {
 
 // ── Calls ───────────────────────────────────────────────────────────────
 
+const HOME_ROWS_CACHE_KEY = 'saavn_home_rows_v1';
+const HOME_ROWS_TTL_MS = 5 * 60_000;
+const warmedHeadUrls = new Set();
+
+function readHomeRowsCache() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(HOME_ROWS_CACHE_KEY) || 'null');
+    if (raw && raw.at && Date.now() - raw.at < HOME_ROWS_TTL_MS && raw.rows && Object.keys(raw.rows).length) {
+      return raw.rows;
+    }
+  } catch { /* ignore private mode */ }
+  return null;
+}
+
+function writeHomeRowsCache(rows) {
+  try {
+    if (rows && Object.keys(rows).length) {
+      sessionStorage.setItem(HOME_ROWS_CACHE_KEY, JSON.stringify({ at: Date.now(), rows }));
+    }
+  } catch { /* ignore quota */ }
+}
+
+/**
+ * Prefetch the first small audio chunk (192 KB) before playback starts —
+ * matching how movie streams buffer an initial fragment ahead of Play.
+ */
+export function warmSongHead(streamOrMediaUrl) {
+  if (!streamOrMediaUrl || typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && navigator.connection?.saveData) return;
+  if (/\.m3u8(\?|#|$)/i.test(streamOrMediaUrl)) return;
+  const target = /\/api\/(?:music\/stream|gaana\/hls)\b/i.test(streamOrMediaUrl)
+    ? streamOrMediaUrl
+    : playableUrl(streamOrMediaUrl);
+  if (warmedHeadUrls.has(target)) return;
+  if (warmedHeadUrls.size >= 150) warmedHeadUrls.clear();
+  warmedHeadUrls.add(target);
+  fetch(target, { headers: { Range: 'bytes=0-196607' } })
+    .then((r) => (r.ok ? r.arrayBuffer() : null))
+    .catch(() => { warmedHeadUrls.delete(target); });
+}
+
 /** One chart playlist, as a row of cards. */
 export async function fetchPlaylist(id, limit = 50) {
   const data = await getJson(`/playlist/?query=${encodeURIComponent(id)}`);
   return (data.songs || []).slice(0, limit).map(toCard);
 }
 
-/** Every chart row, in parallel. Rows that fail are dropped, not fatal. */
-export async function fetchHomeRows(limit = 50) {
-  const rows = await Promise.all(CHART_PLAYLISTS.map(async ({ name, id }) => {
+/**
+ * Chart rows for /music, emitted row-by-row as each chart arrives so the page
+ * renders progressively ("little parts") instead of blocking on the slowest one.
+ */
+export async function fetchHomeRows(limit = 50, onProgress = null) {
+  const cached = readHomeRowsCache();
+  if (cached) {
+    if (onProgress) onProgress(cached, { done: true });
+    return cached;
+  }
+
+  const slotMap = new Map();
+  const buildOrdered = () => Object.fromEntries(
+    CHART_PLAYLISTS
+      .map(({ name }) => [name, slotMap.get(name)])
+      .filter(([, songs]) => Array.isArray(songs) && songs.length > 0)
+  );
+
+  await Promise.all(CHART_PLAYLISTS.map(async ({ name, id }) => {
     try {
-      return [name, await fetchPlaylist(id, limit)];
+      const songs = await fetchPlaylist(id, limit);
+      slotMap.set(name, songs);
     } catch {
-      return [name, []];
+      slotMap.set(name, []);
+    }
+    if (onProgress) {
+      const snapshot = buildOrdered();
+      if (Object.keys(snapshot).length > 0) onProgress(snapshot, { done: false });
     }
   }));
-  return Object.fromEntries(rows.filter(([, songs]) => songs.length > 0));
+
+  const finalRows = buildOrdered();
+  writeHomeRowsCache(finalRows);
+  if (onProgress) onProgress(finalRows, { done: true });
+  return finalRows;
 }
 
 /** Songs, albums and artists for a query — one upstream call. */

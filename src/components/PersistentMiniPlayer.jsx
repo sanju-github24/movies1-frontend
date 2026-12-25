@@ -113,7 +113,7 @@ export default function PersistentMiniPlayer() {
   const isMusicPage = location.pathname.startsWith('/music');
   if (player.isRestoredSession && !isMusicPage) return null;
 
-  const { currentTrack, isPlaying, isLoading, currentTime, duration, togglePlay, close, setIsMinimized } = player;
+  const { currentTrack, isPlaying, isLoading, currentTime, duration, bufferedPct = 0, togglePlay, close, setIsMinimized } = player;
   // While dragging, the bar follows the finger rather than the clock.
   const progress = dragPct != null ? dragPct * 100 : (duration ? (currentTime / duration) * 100 : 0);
   /* One look for every song: white on a dark bar. It used to take its colours
@@ -182,6 +182,7 @@ export default function PersistentMiniPlayer() {
         style={{ height: 3, background: 'rgba(255,255,255,0.08)', position: 'relative', cursor: 'pointer', touchAction: 'none' }}
       >
         <div style={{ position: 'absolute', left: 0, right: 0, top: -9, height: 15 }} />
+        <div style={{ position: 'absolute', top: 0, left: 0, height: '100%', width: `${Math.max(progress, bufferedPct)}%`, background: 'rgba(255,255,255,0.25)', transition: 'width 0.3s linear', borderRadius: 2 }} />
         <div style={{ position: 'absolute', top: 0, left: 0, height: '100%', width: `${progress}%`, background: `rgb(${lightRgb})`, transition: dragging ? 'none' : 'width 0.1s linear', borderRadius: 2 }} />
         {/* The handle earns its place only once there is a drag to follow. */}
         {(dragging || hov) && (

@@ -87,7 +87,7 @@ export default function MusicExplorePage() {
 
   const lists = usePaged(fetchPlaylistsPage, query);
   const songs = usePaged(fetchSongsPage, query);
-  const { playQueue, currentTrack } = useMusicPlayer();
+  const { playQueue, currentTrack, warmTrack } = useMusicPlayer();
 
   // First page of both, so the counts on the tabs are real.
   useEffect(() => { lists.more(); songs.more(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [query]);
@@ -144,7 +144,10 @@ export default function MusicExplorePage() {
             {songs.items.map((s, i) => {
               const playing = currentTrack?.id === s.id;
               return (
-                <li key={s.id} className="group flex items-center gap-3 sm:gap-4 py-2.5 px-2 -mx-2 rounded-lg hover:bg-white/[0.04]">
+                <li key={s.id}
+                  onMouseEnter={() => warmTrack?.(s)}
+                  onTouchStart={() => warmTrack?.(s)}
+                  className="group flex items-center gap-3 sm:gap-4 py-2.5 px-2 -mx-2 rounded-lg hover:bg-white/[0.04]">
                   <span className="w-6 text-right text-xs text-gray-500 tabular-nums shrink-0">{i + 1}</span>
                   <button type="button" onClick={() => playQueue(songs.items, i, { title: heading, link: `/music/explore?q=${encodeURIComponent(query)}&tab=songs` })} aria-label={`Play ${s.title}`}
                     className="relative w-12 h-12 shrink-0 rounded-md overflow-hidden bg-white/5">

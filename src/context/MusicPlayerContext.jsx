@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useRef, useState, useEffect, useCallback } from 'react';
 import { resolveStream } from "../utils/playlists";
-import { fetchRadio, fetchSimilar } from "../utils/saavn";
+import { fetchRadio, fetchSimilar, warmSongHead } from "../utils/saavn";
 
 export const MusicPlayerContext = createContext(null);
 
@@ -92,6 +92,7 @@ export function MusicPlayerProvider({ children }) {
       // giving up after a few attempts (hls.js defaults stop after ~3 nudges).
       const hls = new Hls({
         enableWorker: true,
+        startFragPrefetch: true,
         backBufferLength: 30,
         maxBufferLength: 60,                // ~1 min ahead — smooth, but doesn't
         maxMaxBufferLength: 120,            // pull the whole song through the
@@ -183,6 +184,7 @@ export function MusicPlayerProvider({ children }) {
   const [isLoading,    setIsLoading]    = useState(false);
   const [currentTime,  setCurrentTime]  = useState(0);
   const [duration,     setDuration]     = useState(0);
+  const [bufferedPct,  setBufferedPct]  = useState(0);
   const [volume,       setVolume]       = useState(0.8);
   const [isMuted,      setIsMuted]      = useState(false);
   const [isMinimized,  setIsMinimized]  = useState(false);
@@ -256,6 +258,7 @@ export function MusicPlayerProvider({ children }) {
   const resolvedRef = useRef({});
   const prefetchRef = useRef(null);
   const prefetchedForRef = useRef(null);
+  const warmingTracksRef = useRef(new Set());
 
 
   // Ref mirrors currentTrack so event handlers never have stale closures
@@ -317,6 +320,19 @@ export function MusicPlayerProvider({ children }) {
     const audio = audioRef.current;
 
     let lastUiTick = 0, lastPersist = 0;
+    const syncBuffered = () => {
+      const d = audio.duration;
+      if (!Number.isFinite(d) || d <= 0 || !audio.buffered?.length) return;
+      const t = audio.currentTime || 0;
+      let end = 0;
+      for (let i = 0; i < audio.buffered.length; i++) {
+        if (audio.buffered.start(i) <= t + 1 && audio.buffered.end(i) > end) {
+          end = audio.buffered.end(i);
+        }
+      }
+      if (!end) end = audio.buffered.end(audio.buffered.length - 1);
+      setBufferedPct(Math.max(0, Math.min(100, (end / d) * 100)));
+    };
     const persist = (t) => {
       try {
         if (audio.src && currentTrackRef.current) {
@@ -338,6 +354,7 @@ export function MusicPlayerProvider({ children }) {
          onscreen, keep it smooth. */
       if (!document.hidden) {
         setCurrentTime(t);
+        syncBuffered();
       } else if (now - lastUiTick > 2000) {
         lastUiTick = now;
         setCurrentTime(t);
@@ -347,7 +364,7 @@ export function MusicPlayerProvider({ children }) {
          most that much position and saves the rest of the work. */
       if (now - lastPersist > 4000) { lastPersist = now; persist(t); }
     };
-    const onLoadedMeta    = () => setDuration(audio.duration || 0);
+    const onLoadedMeta    = () => { setDuration(audio.duration || 0); syncBuffered(); };
     // Playing makes a restored session live again (mini player everywhere).
     // It is also where the next song is lined up — see prefetchNext — once per
     // track, not on every resume.
@@ -375,6 +392,7 @@ export function MusicPlayerProvider({ children }) {
     audio.addEventListener('timeupdate',    onTimeUpdate);
     audio.addEventListener('loadedmetadata',onLoadedMeta);
     audio.addEventListener('durationchange',onLoadedMeta);
+    audio.addEventListener('progress',      syncBuffered);
     audio.addEventListener('play',          onPlay);
     audio.addEventListener('pause',         onPause);
     audio.addEventListener('ended',         onEnded);
@@ -387,6 +405,7 @@ export function MusicPlayerProvider({ children }) {
       audio.removeEventListener('timeupdate',    onTimeUpdate);
       audio.removeEventListener('loadedmetadata',onLoadedMeta);
       audio.removeEventListener('durationchange',onLoadedMeta);
+      audio.removeEventListener('progress',      syncBuffered);
       audio.removeEventListener('play',          onPlay);
       audio.removeEventListener('pause',         onPause);
       audio.removeEventListener('ended',         onEnded);
@@ -412,6 +431,7 @@ export function MusicPlayerProvider({ children }) {
     setCurrentTrack(trackInfo);
     setCurrentTime(0);
     setDuration(0);
+    setBufferedPct(0);
     setIsPlaying(false);
     setIsLoading(true);
     setIsMinimized(minimized);
@@ -609,17 +629,46 @@ export function MusicPlayerProvider({ children }) {
 
     const nextTrack = tracks[order[nextPos]];
     const id = nextTrack?.id;
-    if (!id || nextTrack.streamUrl || resolvedRef.current[id]) return;
+    if (nextTrack?.streamUrl) {
+      warmSongHead(nextTrack.streamUrl);
+      return;
+    }
+    if (!id) return;
+    if (resolvedRef.current[id]) {
+      warmSongHead(resolvedRef.current[id]);
+      return;
+    }
 
     try {
       const { streamUrl, metadata } = await resolveStream(id);
       resolvedRef.current[id] = streamUrl;
       if (metadata?.language) langRef.current[id] = metadata.language;
+      warmSongHead(streamUrl);
     } catch {
       // It will be tried again the ordinary way when it reaches the front.
     }
   }, [extendRadio]);
   useEffect(() => { prefetchRef.current = prefetchNext; }, [prefetchNext]);
+
+  // Pre-warm a song's opening audio chunk on hover/touch/focus before Play is clicked.
+  const warmTrack = useCallback(async (track) => {
+    if (!track || track.live) return;
+    if (track.streamUrl) { warmSongHead(track.streamUrl); return; }
+    const id = track.id;
+    if (!id) return;
+    if (resolvedRef.current[id]) { warmSongHead(resolvedRef.current[id]); return; }
+    if (warmingTracksRef.current.has(id)) return;
+    if (warmingTracksRef.current.size >= 150) warmingTracksRef.current.clear();
+    warmingTracksRef.current.add(id);
+    try {
+      const { streamUrl, metadata } = await resolveStream(id);
+      resolvedRef.current[id] = streamUrl;
+      if (metadata?.language) langRef.current[id] = metadata.language;
+      warmSongHead(streamUrl);
+    } catch {
+      warmingTracksRef.current.delete(id);
+    }
+  }, []);
 
   /* step(+1) at the end of the queue stops unless repeat says otherwise;
      step(-1) within the first few seconds of a song goes back, otherwise it
@@ -863,6 +912,7 @@ export function MusicPlayerProvider({ children }) {
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
+    setBufferedPct(0);
     setIsMinimized(false);
     setIsRestoredSession(false);
     // User dismissed the player — forget the saved session so it does not
@@ -903,6 +953,7 @@ export function MusicPlayerProvider({ children }) {
     currentTime,
     setCurrentTime,
     duration,
+    bufferedPct,
     volume,
     isMuted,
     isMinimized, setIsMinimized,
@@ -926,6 +977,7 @@ export function MusicPlayerProvider({ children }) {
     updateTrackCache,
     addArtistRec,
     loadTrack,
+    warmTrack,
     togglePlay,
     seekTo,
     changeVolume,

@@ -2,12 +2,13 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { absUrl } from '../utils/seo';
-import { fetchHomeRows, fetchArtists, fetchArtistStation } from '../utils/saavn';
+import { fetchHomeRows, fetchArtists, fetchArtistStation, warmSongHead } from '../utils/saavn';
 import { toast } from 'react-toastify';
 import MusicSearchBar from '../components/MusicSearchBar';
 import { Music, Play, Flame, ChevronRight, Loader2, Radio } from 'lucide-react';
 import { POSTER_SHELL } from "../utils/posterGrid";
 import PlaylistPanel from "../components/PlaylistPanel";
+import ProgressiveImg from "../components/ProgressiveImg";
 import AddToPlaylist from "../components/AddToPlaylist";
 import { useMusicPlayer } from "../context/MusicPlayerContext";
 import PlayNextButton from "../components/PlayNextButton";
@@ -47,20 +48,22 @@ function deriveRgbFromStr(str) {
 // Track card — exact same style as RecommendCard in TrackDetailPage
 // ─────────────────────────────────────────────────────────────────────────
 // TrackCard accepts setPreview to open the mini player
-function TrackCard({ track, tracks, index, onPlay, fluid = false }) {
+function TrackCard({ track, tracks, index, onPlay, onWarm, fluid = false }) {
   const [hov, setHov] = useState(false);
   const { light } = useMemo(() => deriveRgbFromStr(track.poster || track.id), [track.poster, track.id]);
 
   /* Plays the row from here rather than this one song alone, which is what a
      row of songs implies — and what next and shuffle then have to work with.
-     None of them carry a stream; the player asks for each as it comes up. */
+     Hovering/touching pre-warms its opening chunk before playback starts. */
   const play = (e) => { e.stopPropagation(); onPlay(tracks, index); };
+  const warm = () => { onWarm?.(track); };
 
   return (
     <div
       onClick={play}
-      onMouseEnter={() => setHov(true)}
+      onMouseEnter={() => { setHov(true); warm(); }}
       onMouseLeave={() => setHov(false)}
+      onTouchStart={warm}
       style={{
         flexShrink: 0,
         width: fluid ? '100%' : 152,
@@ -74,15 +77,15 @@ function TrackCard({ track, tracks, index, onPlay, fluid = false }) {
       }}
     >
       {/* Poster */}
-      <div style={{ position: 'relative', aspectRatio: '1', overflow: 'hidden' }}>
-        <img
+      <div style={{ position: 'relative', aspectRatio: '1', overflow: 'hidden', background: 'rgba(255,255,255,0.03)' }}>
+        <ProgressiveImg
           src={track.poster}
           alt={track.title}
+          fallback="https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=200&q=80"
+          className="w-full h-full object-cover block"
           style={{
-            width: '100%', height: '100%', objectFit: 'cover', display: 'block',
-            transform: hov ? 'scale(1.07)' : 'scale(1)', transition: 'transform 0.3s',
+            transform: hov ? 'scale(1.07)' : 'scale(1)', transition: 'transform 0.3s, opacity 0.5s',
           }}
-          onError={e => { e.target.src = 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=200&q=80'; }}
         />
         {/* Play overlay */}
         {hov && (
@@ -146,7 +149,7 @@ function TrackCard({ track, tracks, index, onPlay, fluid = false }) {
 // ─────────────────────────────────────────────────────────────────────────
 // Section (horizontal scroll strip)
 // ─────────────────────────────────────────────────────────────────────────
-function CategorySection({ name, tracks, onPlay, onSeeAll, expanded = false }) {
+function CategorySection({ name, tracks, onPlay, onWarm, onSeeAll, expanded = false }) {
   const { light } = useMemo(() => deriveRgbFromStr(name), [name]);
 
   return (
@@ -199,7 +202,7 @@ function CategorySection({ name, tracks, onPlay, onSeeAll, expanded = false }) {
       {expanded ? (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 14 }}>
           {tracks.map((track, i) => (
-            <TrackCard key={track.id} track={track} tracks={tracks} index={i} onPlay={(t, n) => onPlay(t, n, name)} fluid />
+            <TrackCard key={track.id} track={track} tracks={tracks} index={i} onPlay={(t, n) => onPlay(t, n, name)} onWarm={onWarm} fluid />
           ))}
         </div>
       ) : (
@@ -208,7 +211,7 @@ function CategorySection({ name, tracks, onPlay, onSeeAll, expanded = false }) {
           style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 10 }}
         >
           {tracks.slice(0, 20).map((track, i) => (
-            <TrackCard key={track.id} track={track} tracks={tracks} index={i} onPlay={(t, n) => onPlay(t, n, name)} />
+            <TrackCard key={track.id} track={track} tracks={tracks} index={i} onPlay={(t, n) => onPlay(t, n, name)} onWarm={onWarm} />
           ))}
         </div>
       )}
@@ -381,22 +384,41 @@ const sectionLanguage = (name) => name.replace(/\s+Top 50$/i, '');
 export default function HomeLandingPage() {
   const [categories, setCategories] = useState({});
   const [loading,    setLoading]    = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error,      setError]      = useState(null);
-  /* Cards play the row they are in, so next and shuffle have something to
-     work with. Nothing here carries a stream; the player asks for each song
-     as it reaches the front of the queue. */
   const musicPlayer = useMusicPlayer();
   const startRow = useCallback((rowTracks, index, name) => {
     if (!rowTracks?.length) return;
     musicPlayer.playQueue(rowTracks, index, name ? { title: name, link: '/music' } : null);
   }, [musicPlayer]);
+  const warmCard = useCallback((track) => {
+    musicPlayer?.warmTrack?.(track);
+  }, [musicPlayer]);
   const [activeLang, setActiveLang] = useState(ALL_LANGUAGES);
   const navigate = useNavigate();
 
   useEffect(() => {
-    fetchHomeRows()
-      .then(data => { setCategories(data); setLoading(false); })
-      .catch(err => { setError(err.message); setLoading(false); });
+    let alive = true;
+    setLoadingMore(true);
+    fetchHomeRows(50, (rows, meta) => {
+      if (!alive) return;
+      setCategories(rows);
+      setLoading(false);
+      setLoadingMore(!meta?.done);
+    })
+      .then((data) => {
+        if (!alive) return;
+        setCategories(data);
+        setLoading(false);
+        setLoadingMore(false);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setError(err.message);
+        setLoading(false);
+        setLoadingMore(false);
+      });
+    return () => { alive = false; };
   }, []);
 
   const allTracks     = Object.values(categories).flat();
@@ -405,6 +427,18 @@ export default function HomeLandingPage() {
     () => deriveRgbFromStr(featuredTrack?.poster || featuredTrack?.id || ''),
     [featuredTrack?.poster, featuredTrack?.id]
   );
+
+  // Pre-warm the opening chunk of the featured hero track and top 2 cards once charts appear.
+  useEffect(() => {
+    const firstRow = Object.values(categories)[0];
+    if (!firstRow?.length) return;
+    const t = setTimeout(() => {
+      firstRow.slice(0, 3).forEach((tr) => {
+        if (tr?.streamUrl) warmSongHead(tr.streamUrl);
+      });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [featuredTrack?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="min-h-dvh bg-gray-950 text-white flex flex-col">
@@ -523,7 +557,8 @@ export default function HomeLandingPage() {
                   background: `rgba(${heroBase}, 0.4)`,
                   border: `1px solid rgba(${heroLight}, 0.12)`,
                 }}
-                onMouseEnter={e => e.currentTarget.style.borderColor = `rgba(${heroLight}, 0.28)`}
+                onMouseEnter={e => { e.currentTarget.style.borderColor = `rgba(${heroLight}, 0.28)`; warmCard(featuredTrack); }}
+                onTouchStart={() => warmCard(featuredTrack)}
                 onMouseLeave={e => e.currentTarget.style.borderColor = `rgba(${heroLight}, 0.12)`}
               >
                 {/* Blurred poster background */}
@@ -559,11 +594,12 @@ export default function HomeLandingPage() {
                       boxShadow: `0 16px 48px rgba(${heroBase}, 0.8), 0 4px 16px rgba(0,0,0,0.6)`,
                       border: '1px solid rgba(255,255,255,0.12)',
                     }}>
-                      <img
+                      <ProgressiveImg
                         src={featuredTrack.poster}
                         alt={featuredTrack.title}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                        onError={e => { e.target.src = 'https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&q=80'; }}
+                        eager
+                        fallback="https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&q=80"
+                        className="w-full h-full object-cover block"
                       />
                     </div>
 
@@ -653,10 +689,24 @@ export default function HomeLandingPage() {
                     name={categoryName}
                     tracks={tracks}
                     onPlay={startRow}
+                    onWarm={warmCard}
                     expanded={activeLang !== ALL_LANGUAGES}
                     onSeeAll={() => setActiveLang(sectionLanguage(categoryName))}
                   />
                 ))}
+              {loadingMore && (
+                <div className="space-y-3" aria-busy="true" aria-label="Loading more charts">
+                  <div className="h-4 w-44 rounded-full shimmer" />
+                  <div className="flex gap-3 overflow-hidden">
+                    {Array.from({ length: 6 }, (_, i) => (
+                      <div key={i} className="shrink-0 w-[152px]">
+                        <div className="aspect-square rounded-xl shimmer" />
+                        <div className="h-3 w-3/4 rounded-full shimmer mt-2.5" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </>
         )}
