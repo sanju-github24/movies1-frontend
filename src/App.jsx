@@ -82,6 +82,7 @@ const AdminDashboard = safeLazy(() => import('./paged/AdminDashboard'));
 const AdminStories = safeLazy(() => import('./paged/AdminStories'));
 import AdScriptLoader from './components/AdScriptLoader';
 import AdPopup from './components/AdPopup';
+import AppDownloadPrompt from './components/AppDownloadPrompt';
 import { ConfirmDialogHost } from './components/ConfirmDialog';
 import PopAdsScript from './components/PopAdsScript';
 import MbidadmBanner from './components/MbidadmBanner';
@@ -456,6 +457,7 @@ const AppContent = () => {
 
       {/* Persistent music mini player — shows on all pages when minimized */}
       <PersistentMiniPlayer />
+      {!isAdminPath && <AppDownloadPrompt />}
     </div>
   );
 };

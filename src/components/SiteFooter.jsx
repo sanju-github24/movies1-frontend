@@ -11,8 +11,9 @@
  */
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Send } from "lucide-react";
+import { Send, Smartphone, Tv } from "lucide-react";
 import NotifyButton from "./NotifyButton";
+import { APK_DOWNLOADS } from "../utils/appDownloads";
 import { backendUrl } from "../utils/api";
 
 const API = backendUrl;
@@ -88,6 +89,20 @@ const SiteFooter = () => (
         <div className="flex flex-wrap gap-2">
           <NotifyButton />
           <TelegramLink />
+          <a
+            href={APK_DOWNLOADS.mobile.path}
+            download={APK_DOWNLOADS.mobile.file}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest bg-white/10 hover:bg-white/20 border border-white/15 text-white transition"
+          >
+            <Smartphone size={14} /> Android APK
+          </a>
+          <a
+            href={APK_DOWNLOADS.tv.path}
+            download={APK_DOWNLOADS.tv.file}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest bg-white/10 hover:bg-white/20 border border-white/15 text-white transition"
+          >
+            <Tv size={14} /> TV APK
+          </a>
         </div>
       </div>
     </div>

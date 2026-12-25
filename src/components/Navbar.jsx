@@ -6,8 +6,9 @@ import { MobileBackButton } from "./BackBar";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
 import { useMusicPlayer } from "../context/MusicPlayerContext";
-import { X, LogOut, Settings } from "lucide-react";
+import { X, LogOut, Settings, Download } from "lucide-react";
 import { Avatar } from "../utils/avatars";
+import { openAppDownloadModal } from "../utils/appDownloads";
 import { readProfiles } from "../utils/profiles";
 /* The rail runs on Material icons rather than Lucide, because it needs a
    matched outline/filled pair for every destination and Lucide ships stroke
@@ -364,6 +365,12 @@ const Navbar = ({ overHero: overHeroProp }) => {
                 <span className={railLabel(railOpen)} style={labelDelay(railOpen, RAIL_LINKS.length)}>Categories</span>
               </NavLink>
             </li>
+            <li>
+              <button type="button" onClick={openAppDownloadModal} className={railItem(false)}>
+                <Download size={26} className="shrink-0" />
+                <span className={railLabel(railOpen)} style={labelDelay(railOpen, RAIL_LINKS.length + 1)}>Download APK</span>
+              </button>
+            </li>
           </ul>
 
           {/* My Space, at the foot of the rail. */}
@@ -518,6 +525,15 @@ const Navbar = ({ overHero: overHeroProp }) => {
                 <Link to="/blogs" onClick={() => setMobileOpen(false)} className="flex items-center gap-4 p-3 hover:bg-blue-50 rounded-xl transition">
                   <BlogsIcon size={22} className="text-blue-600" /> Blogs
                 </Link>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => { setMobileOpen(false); openAppDownloadModal(); }}
+                  className="w-full flex items-center gap-4 p-3 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-xl transition"
+                >
+                  <Download size={22} /> Download Android &amp; TV APK
+                </button>
               </li>
             </ul>
 
