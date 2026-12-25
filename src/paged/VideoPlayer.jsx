@@ -1252,9 +1252,30 @@ const VideoPlayer = ({
   }, [title, isSeries, currentSeason, currentEpNum, currentEp, poster, backdrop, hasNextEpisode, hasPrevEpisode, prevEpData, dispatchPlayback, nudgeSeek, isPartyGuest]);
 
   useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-    try { navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused"; } catch { /* ignore */ }
-  }, [isPlaying]);
+    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+      try { navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused"; } catch { /* ignore */ }
+    }
+    const bridge = typeof window !== "undefined" ? window.AnchorNative : null;
+    if (bridge?.syncMedia) {
+      const epSub = isSeries ? `S${currentSeason} E${currentEpNum}${currentEp?.title ? ` · ${currentEp.title}` : ""}` : "Video";
+      const art = backdrop || poster || "";
+      bridge.syncMedia(true, Boolean(isPlaying), String(title || "1AnchorMovies"), epSub, art, false);
+    }
+  }, [isPlaying, title, isSeries, currentSeason, currentEpNum, currentEp, backdrop, poster]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    window.__anchorMediaAction = (cmd) => {
+      if (cmd === "play") dispatchPlayback({ type: "play" });
+      else if (cmd === "pause") dispatchPlayback({ type: "pause" });
+      else if (cmd === "next" && hasNextEpisode && !isPartyGuest) keyActionsRef.current?.playNext?.();
+      else if (cmd === "prev" && hasPrevEpisode && prevEpData && !isPartyGuest) keyActionsRef.current?.playPrev?.();
+    };
+    return () => {
+      if (window.__anchorMediaAction) delete window.__anchorMediaAction;
+      window.AnchorNative?.syncMedia?.(false, false, "", "", "", false);
+    };
+  }, [dispatchPlayback, hasNextEpisode, hasPrevEpisode, prevEpData, isPartyGuest]);
 
   // Screen Wake Lock while playing: acquire on play, release on pause/unmount, re-acquire on visibilitychange
   const wakeLockRef = useRef(null);

@@ -6,7 +6,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
 import { FaWhatsapp } from "react-icons/fa";
 import { Copy, Zap, Sparkles, ChevronRight,
-         Goal, Trophy, Play, ImageOff, Flame, Star, Download } from "lucide-react";
+         Goal, Trophy, Play, ImageOff, Flame, Star, Download,
+         Film, Music, Tv, Search, Clock } from "lucide-react";
 import { AppContext } from "../context/AppContext";
 import MobileDetailSheet from "./MobileDetailSheet";
 import DesktopDetailOverlay from "../paged/DesktopDetailOverlay";
@@ -2166,6 +2167,28 @@ const Header = () => {
           every click. The hero's own bottom scrim already fades to gray-950,
           so the seam needs no help. */}
       <div className="relative z-10">
+        {/* Phone quick-play bar: instant one-tap access to Movies, Music, Sports, Live TV & Search right on phones. */}
+        <div className="sm:hidden bg-gray-950 px-4 pt-4 pb-1">
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide">
+            {[
+              { to: "/watch", label: "Movies", icon: <Film size={14} className="text-sky-400 shrink-0" aria-hidden="true" /> },
+              { to: "/music", label: "Music", icon: <Music size={14} className="text-sky-400 shrink-0" aria-hidden="true" /> },
+              { to: "/sports", label: "Sports", icon: <Trophy size={14} className="text-sky-400 shrink-0" aria-hidden="true" /> },
+              { to: "/live-stream", label: "Live TV", icon: <Tv size={14} className="text-sky-400 shrink-0" aria-hidden="true" /> },
+              { to: "/latest", label: "Latest", icon: <Clock size={14} className="text-sky-400 shrink-0" aria-hidden="true" /> },
+              { to: "/search", label: "Search", icon: <Search size={14} className="text-sky-400 shrink-0" aria-hidden="true" /> },
+            ].map(({ to, label, icon }) => (
+              <Link
+                key={to}
+                to={to}
+                className="shrink-0 inline-flex items-center gap-1.5 min-h-11 px-3.5 rounded-full bg-white/[0.08] active:bg-white/20 border border-white/15 text-xs font-bold text-white whitespace-nowrap"
+              >
+                {icon}
+                <span>{label}</span>
+              </Link>
+            ))}
+          </div>
+        </div>
         {/* The band's leading edge, softened. Pinned behind the hero, this band
             slides up across the artwork as you scroll and its top was cutting
             a hard horizontal line through the picture.

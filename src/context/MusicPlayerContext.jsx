@@ -857,9 +857,40 @@ export function MusicPlayerProvider({ children }) {
   }, [currentTime, duration]);
 
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
-  }, [isPlaying]);
+    if ("mediaSession" in navigator) {
+      navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+    }
+    const bridge = typeof window !== "undefined" ? window.AnchorNative : null;
+    if (bridge?.syncMedia) {
+      if (!currentTrack) {
+        bridge.syncMedia(false, false, "", "", "", true);
+      } else {
+        bridge.syncMedia(
+          true,
+          Boolean(isPlaying),
+          String(currentTrack.title || "1AnchorMovies Music"),
+          String(currentTrack.artist || currentTrack.album || "Music"),
+          String(currentTrack.poster || ""),
+          true,
+        );
+      }
+    }
+  }, [isPlaying, currentTrack]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    window.__anchorMediaAction = (cmd) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      if (cmd === "play") audio.play().catch(() => {});
+      else if (cmd === "pause") audio.pause();
+      else if (cmd === "next") next();
+      else if (cmd === "prev") previous();
+    };
+    return () => {
+      if (window.__anchorMediaAction) delete window.__anchorMediaAction;
+    };
+  }, [next, previous]);
 
   // ── Toggle play / pause ───────────────────────────────────────
   const togglePlay = useCallback(() => {
