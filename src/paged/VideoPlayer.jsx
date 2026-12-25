@@ -287,6 +287,7 @@ const VideoPlayer = ({
   getNextSourceRef.current = getNextSource;
   const pausedSinceRef = useRef(0);
   const lastPrefetchCheckTimeRef = useRef(0);
+  const preloadedNextEpRef = useRef("");
   const internalParty = useWatchParty();
   const party = watchParty || internalParty;
   const partyRef = useRef(party);
@@ -1650,9 +1651,10 @@ const VideoPlayer = ({
                          : fallbackEst);
 
       const tier = saveData ? "saveData" : proxied ? "proxied" : "direct";
-      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 20 : 30) : (smallScreen ? 90 : 300);
-      const maxMaxBufLen = saveData ? 30 : proxied ? (smallScreen ? 40 : 60) : (smallScreen ? 300 : 900);
-      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 24 : 45) : (smallScreen ? 60 : 180);
+      // Deep lookahead buffer (up to 5-10 min like Bingr) so temporary CDNs dips never stall playback.
+      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 25 : 30) : (smallScreen ? 90 : 300);
+      const maxMaxBufLen = saveData ? 30 : (smallScreen ? 300 : 600);
+      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 60 : 120) : (smallScreen ? 90 : 220);
 
       const partyStartAt = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -1665,15 +1667,16 @@ const VideoPlayer = ({
         startFragPrefetch: true,           // fetch the first fragment during manifest parse
         testBandwidth: !proxied,
 
-        // Rendition selection
+        // Rendition selection — conservative upward scaling so ABR climbs cleanly without buffering
         startLevel: -1,
+        abrMaxWithRealBitrate: true,
         abrEwmaDefaultEstimate: estimate,
-        abrBandWidthFactor: proxied ? 0.85 : 0.9,
-        abrBandWidthUpFactor: proxied ? 0.5 : 0.6,   // climb carefully over proxies, avoid 1080p overshoot stalls
+        abrBandWidthFactor: proxied ? 0.65 : 0.85,
+        abrBandWidthUpFactor: proxied ? 0.5 : 0.6,
         capLevelOnFPSDrop: true,           // auto-quality is capped to 720p on phones
                                            // in MANIFEST_PARSED (see autoLevelCapping)
 
-        // Tiered forward buffer: big aggressive buffer for direct CDN streams, nimble for proxied/saveData
+        // Tiered forward buffer: deep ahead buffer so playback stays smooth without mid-movie stalls
         maxBufferLength: maxBufLen,
         maxMaxBufferLength: maxMaxBufLen,
         maxBufferSize: maxBufSizeMb * 1000 * 1000,
@@ -1683,17 +1686,17 @@ const VideoPlayer = ({
         maxStarvationDelay: 4,
         maxLoadingDelay: 4,
 
-        // Generous segment timeouts so large 1080p chunks never abort mid-transfer
+        // Forgiving segment timeouts + instant zero-delay timeout retry so large 1080p chunks finish cleanly
         manifestLoadingMaxRetry: 6,
         levelLoadingMaxRetry: 6,
         fragLoadingMaxRetry: 8,
         fragLoadingRetryDelay: 400,
-        fragLoadingMaxRetryTimeout: proxied ? 25000 : 15000,
+        fragLoadingMaxRetryTimeout: proxied ? 45000 : 25000,
         fragLoadPolicy: {
           default: {
             maxTimeToFirstByteMs: proxied ? 15000 : 10000,
-            maxLoadTimeMs: proxied ? 30000 : 20000,
-            timeoutRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4000 },
+            maxLoadTimeMs: proxied ? 120000 : 60000,
+            timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
             errorRetry: { maxNumRetry: 6, retryDelayMs: 500, maxRetryDelayMs: 8000 },
           },
         },
@@ -1805,13 +1808,21 @@ const VideoPlayer = ({
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         applyPreferredAudio(hls);
+        const lvls = hls.levels || [];
+        // Start segment 0 on 480p (else 720p) while keeping Auto ABR (-1) so playback begins fast
+        // and climbs seamlessly without overshooting cold start.
+        if (lvls.length > 1 && hls.currentLevel < 0) {
+          const fastIdx = [480, 720].map((h) => lvls.findIndex((l) => l.height === h)).find((i) => i >= 0);
+          if (fastIdx != null && fastIdx >= 0) hls.startLevel = fastIdx;
+          hls.currentLevel = -1;
+        }
         if (resumeAt > 1 && (videoRef.current?.currentTime || 0) < resumeAt - 2) {
           try { hls.startLoad(resumeAt); } catch { /* ignore */ }
         }
         if (smallScreen) {
-          const cap = (hls.levels || []).reduce(
+          const cap = lvls.reduce(
             (best, l, i) => (l.height && l.height <= 720 &&
-              (best < 0 || l.height >= hls.levels[best].height) ? i : best), -1);
+              (best < 0 || l.height >= lvls[best].height) ? i : best), -1);
           if (cap >= 0) hls.autoLevelCapping = cap;
         }
         syncTracks();
@@ -3043,6 +3054,15 @@ const VideoPlayer = ({
           setCurrentTime(v.currentTime);
           syncBuffered(v);
           if (onProgress) onProgress(v.currentTime, v.duration, { immediate: false });
+          // Preload next episode stream once >= 60% watched so "Next Episode" starts instantly.
+          if (v.duration > 60 && v.currentTime / v.duration >= 0.6 && currentEpisodeIndex >= 0
+            && currentEpisodeIndex < (episodes?.length || 0) - 1 && getNextSourceRef.current) {
+            const nextKey = `${src}|${currentEpisodeIndex + 1}`;
+            if (preloadedNextEpRef.current !== nextKey) {
+              preloadedNextEpRef.current = nextKey;
+              Promise.resolve(getNextSourceRef.current(episodes[currentEpisodeIndex + 1])).catch(() => {});
+            }
+          }
         }}
         onDurationChange={() => {
           const v = videoRef.current; if (!v) return;

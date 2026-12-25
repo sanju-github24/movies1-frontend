@@ -1131,6 +1131,16 @@ const WatchHtmlPage = () => {
      one is refused. Per search, not per page: state shared by all of them
      made the search for a newly picked episode give up at once whenever the
      last one was still running. */
+  const warmedManifestsRef = useRef(new Set());
+  // Pre-warm .m3u8 manifests only (never full binaries/MKVs) so Hls starts from hot edge/backend cache.
+  const warmPlaylist = useCallback((url) => {
+    if (!url || typeof url !== "string" || warmedManifestsRef.current.has(url)) return;
+    try { if (navigator.connection?.saveData) return; } catch { /* ignore */ }
+    if (!/\.m3u8(?:[?#]|$)|\/api\/hdplay4u\/(?:proxy|master|playlist)/i.test(url)) return;
+    warmedManifestsRef.current.add(url);
+    fetch(url, { mode: "cors" }).then((r) => r.text()).catch(() => {});
+  }, []);
+
   const tmdbIterRef = useRef(null);
   const [tmdbSources, setTmdbSources] = useState([]);
   // Pulls the next stream into the list. Callers asking at the same time —
@@ -1142,13 +1152,14 @@ const WatchHtmlPage = () => {
         .then(({ value, done }) => {
           if (done || !value) { search.done = true; return null; }
           search.items.push(value);
+          if (value.url) warmPlaylist(value.url);
           return value;
         })
         .catch(() => { search.done = true; return null; })
         .finally(() => { search.pulling = null; });
     }
     return search.pulling;
-  }, []);
+  }, [warmPlaylist]);
   const nextTmdbStream = useCallback(async () => {
     const search = tmdbIterRef.current;
     if (!search) return null;
@@ -1300,7 +1311,7 @@ const WatchHtmlPage = () => {
   prefetchRef.current = (ep) => {
     if (!ep) return;
     const link = ep.direct_url || ep.hls_url;
-    if (link) { resolveStreamLink(link); return; }
+    if (link) { resolveStreamLink(link).then((u) => warmPlaylist(maybeProxy(u))).catch(() => {}); return; }
     if (movieMeta?.tmdb_id) pullTmdbStream(tmdbSearchFor(ep));
   };
   const getNextEpisodeSource = useCallback(async (ep) => {
@@ -1312,51 +1323,53 @@ const WatchHtmlPage = () => {
     if (movieMeta?.tmdb_id) {
       const search = tmdbSearchFor(ep);
       const first = search.items.find((x) => !x.bad) || (await pullTmdbStream(search));
+      if (first?.url) warmPlaylist(first.url);
       return first?.url || null;
     }
     return null;
-  }, [resolveStreamLink, movieMeta?.tmdb_id, tmdbSearchFor, pullTmdbStream]);
-  // On page load, once per title: preload what pressing Play will start.
-  // - If pinned or already in MongoDB: resolves straight from DB/L1 without searching.
-  // - If not cached yet (cached: false): resolves and stores to MongoDB in the background
-  //   so the stream is already preloaded in memory before the user clicks Play.
+  }, [resolveStreamLink, movieMeta?.tmdb_id, tmdbSearchFor, pullTmdbStream, warmPlaylist]);
+  // On page load (and immediately on Watch Now hover/touch): preload what pressing Play will start,
+  // plus warm any resolved .m3u8 manifest before the viewer taps Play.
   const prefetchedForRef = useRef("");
+  const preloadTitleStream = useCallback(() => {
+    if (loading || !movieMeta || isLiveNow(movieMeta)) return;
+    const key = movieMeta.slug || routeSlug;
+    if (!key || prefetchedForRef.current === key) return;
+    prefetchedForRef.current = key;
+    const targetEp = numberedEpisodes.length
+      ? ((() => {
+          const saved = readOne(key);
+          return (saved && numberedEpisodes.find((x) => String(x.season || 1) === String(saved.season)
+            && String(x.episodeNumberInSeason || x.episode) === String(saved.episode))) || numberedEpisodes[0];
+        })())
+      : null;
+    if (movieMeta.tmdb_id || movieMeta.imdb_id || movieMeta.title) {
+      warmAnchor({
+        tmdbId: movieMeta.tmdb_id || "",
+        imdbId: movieMeta.imdb_id || "",
+        type: numberedEpisodes.length || movieMeta.content_type === "tv" ? "tv" : "movie",
+        title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
+        year: movieMeta.year || "",
+        season: targetEp?.season || 1,
+        episode: targetEp?.episodeNumberInSeason || targetEp?.episode || 1,
+        onlyIfCached: true,
+        backendUrl,
+      });
+    }
+    if (numberedEpisodes.length) {
+      prefetchRef.current?.(targetEp);
+      return;
+    }
+    const own = movieMeta.hls_url || movieMeta.video_url;
+    if (own) resolveStreamLink(own).then((u) => warmPlaylist(maybeProxy(u))).catch(() => {});
+    else if (movieMeta.tmdb_id) pullTmdbStream(tmdbSearchFor(null));
+  }, [loading, movieMeta, numberedEpisodes, routeSlug, backendUrl, resolveStreamLink, pullTmdbStream, tmdbSearchFor, warmPlaylist, maybeProxy]);
+
   useEffect(() => {
     if (loading || !movieMeta) return;
-    const key = movieMeta.slug || routeSlug;
-    if (!key || prefetchedForRef.current === key || isLiveNow(movieMeta)) return;
-    prefetchedForRef.current = key;
-    const t = setTimeout(() => {
-      const targetEp = numberedEpisodes.length
-        ? ((() => {
-            const saved = readOne(key);
-            return (saved && numberedEpisodes.find((x) => String(x.season || 1) === String(saved.season)
-              && String(x.episodeNumberInSeason || x.episode) === String(saved.episode))) || numberedEpisodes[0];
-          })())
-        : null;
-      if (movieMeta.tmdb_id || movieMeta.imdb_id || movieMeta.title) {
-        warmAnchor({
-          tmdbId: movieMeta.tmdb_id || "",
-          imdbId: movieMeta.imdb_id || "",
-          type: numberedEpisodes.length || movieMeta.content_type === "tv" ? "tv" : "movie",
-          title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
-          year: movieMeta.year || "",
-          season: targetEp?.season || 1,
-          episode: targetEp?.episodeNumberInSeason || targetEp?.episode || 1,
-          onlyIfCached: true,
-          backendUrl,
-        });
-      }
-      if (numberedEpisodes.length) {
-        prefetchRef.current?.(targetEp);
-        return;
-      }
-      const own = movieMeta.hls_url || movieMeta.video_url;
-      if (own) resolveStreamLink(own);
-      else if (movieMeta.tmdb_id) pullTmdbStream(tmdbSearchFor(null));
-    }, 300);   // after the page has painted
-    return () => clearTimeout(t);
-  }, [loading, movieMeta, numberedEpisodes, routeSlug, resolveStreamLink, pullTmdbStream, tmdbSearchFor]);
+    const raf = requestAnimationFrame(() => preloadTitleStream());
+    return () => cancelAnimationFrame(raf);
+  }, [loading, movieMeta, preloadTitleStream]);
   const handlePlayActionRef = useRef(null);
 
   /* ── Re-sign an expired stream URL and carry on from the same second.
@@ -3007,6 +3020,8 @@ const WatchHtmlPage = () => {
                 <div className="w-full flex flex-col gap-[10px] sm:gap-3 pt-2 items-stretch sm:items-center lg:items-start">
                   <div className="w-full grid grid-cols-2 gap-[10px] sm:flex sm:w-auto sm:flex-nowrap sm:items-center sm:justify-center lg:justify-start sm:gap-4 touch-land:flex touch-land:w-full touch-land:flex-nowrap touch-land:items-center touch-land:gap-2.5">
                     <button
+                      onMouseEnter={() => preloadTitleStream()}
+                      onTouchStart={() => preloadTitleStream()}
                       onClick={() => playFrom(resume ? resume.ep : (isTVShow && episodes.length > 0 ? episodes[0] : null))}
                       className={`group relative overflow-hidden order-1 col-span-2 w-full h-14 sm:w-auto sm:h-auto sm:flex-none touch-land:w-auto touch-land:flex-1 touch-land:h-11 flex items-center rounded-full pl-2 pr-4 py-1 sm:py-1.5 sm:pl-1.5 sm:pr-7 touch-land:pl-1.5 touch-land:pr-4 gap-3 sm:gap-4 touch-land:gap-2.5 transition active:scale-[0.98] touch-manipulation
                         ${isLive ? "bg-red-600 text-white hover:bg-red-500" : "bg-white text-black hover:bg-gray-200"}`}>
