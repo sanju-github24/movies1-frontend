@@ -206,19 +206,21 @@ export default function SportsNetworkRows() {
         title="SonyLiv"
         count={sonyItems.length}
         items={sonyItems}
-        onPlay={(item) => setViewer({ title: item.name, src: item.src, poster: item.poster })}
+        onPlay={(item) => setViewer({ title: item.name, src: item.src, poster: item.poster, section: "SonyLiv" })}
       />
       <NetworkRow
         title="Star Sports"
         count={starItems.length}
         items={starItems}
-        onPlay={(item) => setViewer({ title: item.name, src: item.src, poster: item.poster })}
+        onPlay={(item) => setViewer({ title: item.name, src: item.src, poster: item.poster, section: "Star Sports" })}
       />
       <LiveViewer
         open={!!viewer}
         title={viewer?.title || ""}
         src={viewer?.src || ""}
         poster={viewer?.poster}
+        streamType="live_sports"
+        section={viewer?.section || "Sports Channels"}
         onClose={() => setViewer(null)}
       />
     </>

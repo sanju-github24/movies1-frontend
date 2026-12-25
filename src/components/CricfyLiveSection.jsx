@@ -148,7 +148,7 @@ export default function CricfyLiveSection({ heading = "Live Sports", liveOnly = 
   if (!loading && events.length === 0) return null;
 
   const viewerEl = (
-    <LiveViewer open={!!viewer} title={viewer?.title || ""} sources={viewer?.sources || []} poster={viewer?.poster || ""} onClose={() => setViewer(null)} />
+    <LiveViewer open={!!viewer} title={viewer?.title || ""} sources={viewer?.sources || []} poster={viewer?.poster || ""} streamType="live_sports" section="Live Sports" onClose={() => setViewer(null)} />
   );
 
   // Compact "Live Now" strip — only the live matches (capped), no tabs.

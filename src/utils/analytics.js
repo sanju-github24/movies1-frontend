@@ -99,6 +99,7 @@ function start() {
   });
   addEventListener("pagehide", () => {
     flushWatch(true);
+    stopLiveStreamTracking({ restoreUrl: false, beacon: true });
     if (counted(location.pathname)) send({ t: "leave", d: takeActive() }, true);
   });
 }
@@ -183,5 +184,131 @@ export function watchTick(meta, time, duration) {
     if (duration > 0) watch.dur = duration;
     watch.meta = meta;
     if (Date.now() - watch.lastSent >= WATCH_EVERY_MS) flushWatch();
+  } catch { /* never break playback */ }
+}
+
+const liveSlug = (t) => String(t || "live")
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, "-")
+  .replace(/^-|-$/g, "")
+  .slice(0, 80) || "live";
+
+export function getVisitorCode() {
+  ids();
+  return vid ? vid.slice(0, 6) : "anon";
+}
+
+let liveSession = null;
+
+/**
+ * Generates a special URL identifier (?live=<slug>&lt=<tv|sports>&lid=<vid>-<nonce>)
+ * for every live channel/match click, updates the address bar non-destructively,
+ * and sends start + 20s heartbeats so Admin Analytics identifies each live viewer.
+ */
+export function startLiveStreamTracking({ title, kind = "live_sports", section = "", poster = "" } = {}) {
+  try {
+    if (!title) return;
+    start();
+    const prevRestore = liveSession?.restoreHref;
+    if (liveSession) stopLiveStreamTracking({ restoreUrl: false });
+
+    const slug = liveSlug(title);
+    const nonce = Math.random().toString(36).slice(2, 6);
+    const lid = `${getVisitorCode()}-${nonce}`;
+    const cleanKind = kind === "live_tv" ? "live_tv" : "live_sports";
+    const shortType = cleanKind === "live_tv" ? "tv" : "sports";
+
+    const u = new URL(window.location.href);
+    const cleanBase = new URL(window.location.href);
+    cleanBase.searchParams.delete("live");
+    cleanBase.searchParams.delete("lt");
+    cleanBase.searchParams.delete("lid");
+    const restoreHref = prevRestore || (`${cleanBase.pathname}${cleanBase.search}`.slice(0, 300) || "/");
+
+    u.searchParams.set("live", slug);
+    u.searchParams.set("lt", shortType);
+    u.searchParams.set("lid", lid);
+    const nextPath = `${u.pathname}${u.search}`.slice(0, 300);
+
+    try {
+      window.history.replaceState(window.history.state, "", nextPath);
+    } catch { /* ignore */ }
+
+    lastPath = nextPath;
+    touch();
+
+    const cleanSection = String(section || (cleanKind === "live_tv" ? "Live TV" : "Live Sports")).slice(0, 80);
+    const cleanTitle = String(title).slice(0, 200);
+
+    if (!isAdmin) {
+      send({
+        t: "live_start",
+        slug,
+        title: cleanTitle,
+        kind: cleanKind,
+        section: cleanSection,
+        lid,
+        poster: String(poster || "").slice(0, 400),
+        path: nextPath,
+        u: email || undefined,
+      });
+    }
+
+    const timer = setInterval(() => {
+      if (!liveSession || document.visibilityState !== "visible") return;
+      const now = Date.now();
+      const sec = Math.max(1, Math.min(45, Math.round((now - liveSession.lastTickAt) / 1000)));
+      liveSession.lastTickAt = now;
+      touch();
+      if (!isAdmin) {
+        send({
+          t: "live_ping",
+          slug: liveSession.slug,
+          lid: liveSession.lid,
+          sec,
+          d: takeActive(),
+          path: liveSession.path,
+          title: liveSession.title,
+          u: email || undefined,
+        });
+      }
+    }, 20_000);
+
+    liveSession = { slug, title: cleanTitle, kind: cleanKind, section: cleanSection, lid, path: nextPath, restoreHref, timer, lastTickAt: Date.now() };
+  } catch { /* never break playback */ }
+}
+
+export function stopLiveStreamTracking({ restoreUrl = true, beacon = false } = {}) {
+  try {
+    const cur = liveSession;
+    if (!cur) return;
+    liveSession = null;
+    clearInterval(cur.timer);
+
+    const sec = Math.max(0, Math.min(45, Math.round((Date.now() - cur.lastTickAt) / 1000)));
+    let nextPath = cur.restoreHref || window.location.pathname;
+    if (restoreUrl) {
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.delete("live");
+        u.searchParams.delete("lt");
+        u.searchParams.delete("lid");
+        nextPath = `${u.pathname}${u.search}`.slice(0, 300) || "/";
+        window.history.replaceState(window.history.state, "", nextPath);
+        lastPath = nextPath;
+      } catch { /* ignore */ }
+    }
+
+    if (!isAdmin) {
+      send({
+        t: "live_end",
+        slug: cur.slug,
+        lid: cur.lid,
+        sec,
+        path: nextPath,
+        title: document.title || "",
+        u: email || undefined,
+      }, beacon);
+    }
   } catch { /* never break playback */ }
 }

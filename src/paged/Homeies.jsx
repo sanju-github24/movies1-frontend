@@ -459,7 +459,7 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
 
 
 // ─── LIVE NOW STRIP ───────────────────────────────────────────────────────────
-function LiveNowStrip() {
+function LiveNowStrip({ hideCricfy = false }) {
   const [wt20All, setWt20All] = useState([]);
   const [fifaAll, setFifaAll] = useState([]);
   const [indiaLive, setIndiaLive] = useState([]);
@@ -870,13 +870,12 @@ function LiveNowStrip() {
 
   return (
     <div className="space-y-8">
-
-      {/* ── Live now ── */}
-      {/* Cricfy LIVE matches, surfaced in the Live Now area (plays in AnchorHD) */}
-      <CricfyLiveSection liveOnly heading="Live Now" />
-
-      {/* Full Cricfy browse — live + scheduled, by sport */}
-      <CricfyLiveSection heading="Live Sports" />
+      {!hideCricfy && (
+        <>
+          <CricfyLiveSection liveOnly heading="Live Now" />
+          <CricfyLiveSection heading="Live Sports" />
+        </>
+      )}
 
       {showLive && (
         <div>
@@ -2276,20 +2275,19 @@ export default function Homeies({ searchTerm }) {
 
           <h1 className="sr-only">Live cricket scores, highlights and fixtures</h1>
 
-          {/* ── LIVE CHANNELS & FIXTURES ──
-              Directly under the hero, because it is the only thing on this
-              page that can be watched right now — the strips and rows below
-              are scores and highlights, which keep. Built from the tab URLs
-              saved in the admin; it fetches its own rows and renders nothing
-              until a tab has been added, so the page is unchanged until then. */}
-          <LiveTabsSection />
+          {/* ── LIVE NOW (mixed Cricfy + Willow/FanCode/SportLink) → SONYLIV & STAR SPORTS → SCHEDULED ── */}
+          <LiveTabsSection
+            mixCricfy
+            midSlot={(
+              <div className="mb-8 sm:mb-10">
+                <SportsNetworkRows />
+              </div>
+            )}
+          />
 
-          {/* ── SONYLIV & STAR SPORTS ── */}
-          <SportsNetworkRows />
-
-          {/* ── LIVE / SCHEDULED / RECENT ── */}
+          {/* ── LIVE SCORES / TEAM SCHEDULE CARDS / RECENT RESULTS ── */}
           <div className="mt-6">
-            <LiveNowStrip />
+            <LiveNowStrip hideCricfy />
           </div>
 
           {/* ── ICC HIGHLIGHTS (World Cup match highlights) ── */}

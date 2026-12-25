@@ -870,6 +870,8 @@ const LiveChannelsPage = () => {
         src={viewer?.src || ""}
         sources={viewer?.sources}
         poster={viewer?.poster}
+        streamType="live_tv"
+        section={activeChannel ? "Live Bundle" : "Live TV"}
         onClose={() => { setViewer(null); setActiveKey(null); setActiveChannel(null); }}
       />
     </div>

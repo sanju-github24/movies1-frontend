@@ -59,6 +59,22 @@ const deviceText = (v) => [v.vendor && v.model ? `${v.vendor} ${v.model}` : v.mo
 const source = (v) => v.utmSource ? `${v.utmSource}${v.utmMedium ? ` / ${v.utmMedium}` : ""}` : v.refDomain || "Direct";
 
 const epLabel = (w) => (w?.season && w?.episode ? `S${w.season} E${w.episode}` : "");
+const vidTag = (vid) => (vid ? `#${String(vid).slice(0, 6)}` : "");
+const liveKindLabel = (kind) => (kind === "live_tv" ? "LIVE TV" : "LIVE SPORTS");
+const liveKindBadgeClass = (kind) => (kind === "live_tv"
+  ? "border-purple-500/35 bg-purple-500/15 text-purple-300"
+  : "border-amber-500/35 bg-amber-500/15 text-amber-300");
+const liveIdentifierUrl = (item) => {
+  if (!item) return "";
+  if (item.liveUrl) return item.liveUrl;
+  const lt = item.kind === "live_tv" || item.contentType === "live_tv" ? "tv" : "sports";
+  if (!item.slug && !item.lid) return "";
+  const p = new URLSearchParams();
+  if (item.slug) p.set("live", item.slug);
+  p.set("lt", lt);
+  if (item.lid) p.set("lid", item.lid);
+  return `?${p.toString()}`;
+};
 const hours = (s) => {
   s = Math.round(s || 0);
   if (s < 3600) return dur(s);
@@ -226,6 +242,7 @@ function VisitDetails({ v }) {
     ["Came from", v.ref ? v.ref : "Direct / none"],
     ["Campaign", v.utmSource ? [v.utmSource, v.utmMedium, v.utmCampaign].filter(Boolean).join(" / ") : "—"],
     ["Signed in as", v.user || "Guest"],
+    ["Visitor ID", v.vid || "—"],
     ["Visitor", v.newVisitor ? "New" : "Returning"],
     ["Started", istTime(v.startedAt)],
     ["Last seen", `${istClock(v.lastSeen)} (${ago(v.lastSeen)})`],
@@ -243,9 +260,26 @@ function VisitDetails({ v }) {
         ))}
       </dl>
       <div className="space-y-4">
+        {!!v.liveStream?.title && (
+          <div className="rounded-xl border border-gray-800 bg-gray-900/80 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${liveKindBadgeClass(v.liveStream.kind)}`}>
+                {liveKindLabel(v.liveStream.kind)}
+              </span>
+              <span className="text-xs font-bold text-gray-100">{v.liveStream.title}</span>
+              {v.liveStream.section && <span className="text-[11px] text-gray-400">· {v.liveStream.section}</span>}
+            </div>
+            {(v.liveStream.liveUrl || v.liveStream.lid) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-mono text-emerald-300 break-all">
+                <span>{v.liveStream.liveUrl || liveIdentifierUrl(v.liveStream)}</span>
+                {v.liveStream.lid && <span className="rounded bg-gray-800 px-1.5 py-0.5 text-gray-300">lid: {v.liveStream.lid}</span>}
+              </div>
+            )}
+          </div>
+        )}
         {!!v.watched?.length && (
           <div>
-            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-gray-400">Watched in AnchorHD</p>
+            <p className="mb-2 text-xs font-bold uppercase tracking-wider text-gray-400">Watched in Player</p>
             <ul className="space-y-1.5">
               {v.watched.map((w, i) => (
                 <li key={i} className="flex items-center gap-3 text-xs">
@@ -253,6 +287,7 @@ function VisitDetails({ v }) {
                   <a href={`${SITE}/watch/${w.slug}`} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-gray-200 hover:underline">
                     {w.title}{epLabel(w) ? <span className="text-gray-500"> · {epLabel(w)}</span> : null}
                   </a>
+                  {w.lid && <span className="rounded bg-gray-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">{w.lid}</span>}
                   <span className="tabular-nums text-gray-300">{dur(w.seconds)}</span>
                   <Progress w={w} />
                 </li>
@@ -291,10 +326,28 @@ function VisitRow({ v, live }) {
           </div>
         </td>
         <td className="px-4 py-3 max-w-[18rem]">
-          {v.playing ? (
+          {v.liveStream?.title ? (
+            <>
+              <div className="flex items-center gap-1.5 truncate text-sm font-semibold text-emerald-300">
+                <span className={`shrink-0 rounded border px-1 py-0.5 text-[9px] font-black tracking-wider ${liveKindBadgeClass(v.liveStream.kind)}`}>
+                  {liveKindLabel(v.liveStream.kind)}
+                </span>
+                <span className="truncate">{v.liveStream.title}</span>
+              </div>
+              <div className="truncate text-[11px] text-gray-400">
+                {v.user ? `${v.user}` : `Guest ${vidTag(v.vid)}`}
+                {v.liveStream.section ? ` · ${v.liveStream.section}` : ""}
+              </div>
+              {(v.liveStream.liveUrl || v.liveStream.lid) && (
+                <div className="truncate font-mono text-[10px] text-emerald-400/90">
+                  {liveIdentifierUrl(v.liveStream)}
+                </div>
+              )}
+            </>
+          ) : v.playing ? (
             <>
               <div className="flex items-center gap-1.5 truncate text-sm font-semibold text-green-400"><PlayCircle size={14} className="shrink-0" /> <span className="truncate">{v.playing.title}{epLabel(v.playing) ? ` · ${epLabel(v.playing)}` : ""}</span></div>
-              <div className="truncate text-[11px] text-gray-500">watching · {dur(v.playing.seconds)} so far{pct(v.playing) != null ? ` · at ${pct(v.playing)}%` : ""}</div>
+              <div className="truncate text-[11px] text-gray-500">watching · {dur(v.playing.seconds)} so far{pct(v.playing) != null ? ` · at ${pct(v.playing)}%` : ""}{v.user ? ` · ${v.user}` : v.vid ? ` · ${vidTag(v.vid)}` : ""}</div>
             </>
           ) : (
             <>
@@ -375,7 +428,8 @@ function TitleDetail({ slug, days }) {
               <span className="text-base leading-none">{flag(w.visit?.countryCode)}</span>
               <span className="w-32 truncate text-gray-200">{w.visit?.city || w.visit?.country || "Unknown"}</span>
               <DeviceIcon type={w.visit?.deviceType} size={13} className="shrink-0 text-gray-500" />
-              <span className="min-w-0 flex-1 truncate text-gray-400">{w.visit ? deviceText(w.visit) : ""}{w.visit?.user ? ` · ${w.visit.user}` : ""}</span>
+              <span className="min-w-0 flex-1 truncate text-gray-400">{w.visit ? deviceText(w.visit) : ""}{w.visit?.user ? ` · ${w.visit.user}` : w.vid ? ` · ${vidTag(w.vid)}` : ""}</span>
+              {w.lid && <span className="rounded bg-gray-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">{w.lid}</span>}
               {epLabel(w) && <span className="text-gray-500">{epLabel(w)}</span>}
               <span className="w-16 text-right tabular-nums text-gray-200">{dur(w.seconds)}</span>
               <Progress w={w} />
@@ -440,7 +494,15 @@ function WatchSection({ days, watchingNow }) {
                       {x.poster ? <img src={x.poster} alt="" loading="lazy" className="h-12 w-8 shrink-0 rounded object-cover" /> : <span className="h-12 w-8 shrink-0 rounded bg-gray-800" />}
                       <div className="min-w-0">
                         <div className="truncate text-sm font-semibold text-gray-100">{x.title || x.slug}</div>
-                        <div className="truncate text-[11px] text-gray-500">{x.contentType === "tv" ? `Series · ${n(x.episodes)} episode${x.episodes === 1 ? "" : "s"} watched` : "Movie"} · /watch/{x.slug}</div>
+                        <div className="truncate text-[11px] text-gray-500">
+                          {x.contentType === "tv"
+                            ? `Series · ${n(x.episodes)} episode${x.episodes === 1 ? "" : "s"} watched`
+                            : x.contentType === "live_tv"
+                              ? "Live TV"
+                              : x.contentType === "live_sports"
+                                ? "Live Sports"
+                                : "Movie"} · /watch/{x.slug}
+                        </div>
                       </div>
                     </div>
                   </td>
@@ -459,6 +521,65 @@ function WatchSection({ days, watchingNow }) {
           </tbody>
         </table>
       </div>
+      {/* Recent Live TV & Live Sports clicks stamped with unique URL identifiers (?live=...&lt=...&lid=...) */}
+      {!!w?.recentLiveClicks?.length && (
+        <div className="border-t border-gray-800 px-5 py-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Radio size={15} className="text-emerald-400" />
+              <h4 className="text-xs font-bold uppercase tracking-wider text-gray-300">
+                Recent Live TV &amp; Sports Clicks (Special URL IDs)
+              </h4>
+            </div>
+            <span className="text-[11px] text-gray-500">Search any <span className="font-mono text-emerald-300">lid</span> in All visits below</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[780px] text-left text-xs">
+              <thead>
+                <tr className="text-[11px] uppercase tracking-wider text-gray-500">
+                  <th className="py-2 pr-3 font-semibold">Viewer</th>
+                  <th className="py-2 pr-3 font-semibold">Location &amp; Device</th>
+                  <th className="py-2 pr-3 font-semibold">Stream</th>
+                  <th className="py-2 pr-3 font-semibold">Special URL ID</th>
+                  <th className="py-2 pr-3 font-semibold text-right">Watched</th>
+                  <th className="py-2 font-semibold text-right">Last active</th>
+                </tr>
+              </thead>
+              <tbody>
+                {w.recentLiveClicks.map((c, idx) => (
+                  <tr key={`${c.lid || c.slug}-${idx}`} className="border-t border-gray-800/80 hover:bg-gray-800/30">
+                    <td className="py-2 pr-3 font-medium text-gray-200">
+                      <div>{c.visit?.user || `Guest ${vidTag(c.vid)}`}</div>
+                      {c.vid && <div className="font-mono text-[10px] text-gray-500">{vidTag(c.vid)}</div>}
+                    </td>
+                    <td className="py-2 pr-3 text-gray-400">
+                      <div className="flex items-center gap-1.5">
+                        <span>{flag(c.visit?.countryCode)}</span>
+                        <span className="truncate max-w-[10rem] text-gray-200">{c.visit?.city || c.visit?.country || "Unknown"}</span>
+                      </div>
+                      <div className="truncate max-w-[12rem] text-[10px] text-gray-500">{c.visit ? deviceText(c.visit) : "—"}</div>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`rounded border px-1 py-0.5 text-[9px] font-black tracking-wider ${liveKindBadgeClass(c.contentType)}`}>
+                          {liveKindLabel(c.contentType)}
+                        </span>
+                        <span className="font-semibold text-gray-100">{c.title || c.slug}</span>
+                      </div>
+                      {c.section && <div className="text-[10px] text-gray-500">{c.section}</div>}
+                    </td>
+                    <td className="py-2 pr-3 font-mono text-[11px] text-emerald-300">
+                      {liveIdentifierUrl(c) || c.lid || "—"}
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-gray-300">{dur(c.seconds)}</td>
+                    <td className="py-2 text-right text-gray-500 whitespace-nowrap">{ago(c.lastAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }
@@ -560,6 +681,70 @@ export default function AdminAnalytics() {
               <Ranked rows={nowViewing} link={(x) => `${SITE}${x.key}`} empty="Nobody online right now"
                 render={(x) => <span className="flex flex-col"><span className="truncate font-mono text-xs text-blue-300">{x.key}</span><span className="truncate text-[11px] text-gray-500">{x.title}</span></span>} />
             </div>
+          </div>
+          <div className="border-t border-gray-800 px-5 py-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Tv size={15} className="text-emerald-400" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-300">
+                  Live TV &amp; Sports Viewers Now
+                </h4>
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="rounded-full border border-purple-500/35 bg-purple-500/15 px-2.5 py-0.5 font-semibold text-purple-300">
+                  Live TV: {n(live?.liveTvWatching || 0)}
+                </span>
+                <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-300">
+                  Live Sports: {n(live?.liveSportsWatching || 0)}
+                </span>
+              </div>
+            </div>
+            {live?.liveViewers?.length ? (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[780px] text-left text-xs">
+                  <thead>
+                    <tr className="text-[11px] uppercase tracking-wider text-gray-500">
+                      <th className="py-2 pr-3 font-semibold">Viewer</th>
+                      <th className="py-2 pr-3 font-semibold">Location &amp; Device</th>
+                      <th className="py-2 pr-3 font-semibold">Channel / Match</th>
+                      <th className="py-2 pr-3 font-semibold">Special URL Identifier</th>
+                      <th className="py-2 font-semibold text-right">Ping</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {live.liveViewers.map((v) => (
+                      <tr key={`${v.sid}-${v.liveStream?.lid || "live"}`} className="border-t border-gray-800/80">
+                        <td className="py-2 pr-3 font-semibold text-gray-100">
+                          <div>{v.user || `Guest ${vidTag(v.vid)}`}</div>
+                          {v.vid && <div className="font-mono text-[10px] text-gray-500">{vidTag(v.vid)}</div>}
+                        </td>
+                        <td className="py-2 pr-3 text-gray-400">
+                          <div>{flag(v.countryCode)} {place(v)}</div>
+                          <div className="truncate max-w-[14rem] text-[10px] text-gray-500">{deviceText(v)}</div>
+                        </td>
+                        <td className="py-2 pr-3">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`rounded border px-1 py-0.5 text-[9px] font-black tracking-wider ${liveKindBadgeClass(v.liveStream?.kind)}`}>
+                              {liveKindLabel(v.liveStream?.kind)}
+                            </span>
+                            <span className="font-semibold text-emerald-300">{v.liveStream?.title}</span>
+                          </div>
+                          {v.liveStream?.section && <div className="text-[10px] text-gray-500">{v.liveStream.section}</div>}
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-[11px] text-emerald-300">
+                          {liveIdentifierUrl(v.liveStream) || "—"}
+                        </td>
+                        <td className="py-2 text-right text-green-400 whitespace-nowrap">
+                          ● {ago(v.liveStream?.lastAt || v.lastSeen)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500">No users currently watching Live TV or Live Sports.</p>
+            )}
           </div>
           <VisitTable visits={live?.visits || []} live empty="Nobody online right now." />
         </Card>

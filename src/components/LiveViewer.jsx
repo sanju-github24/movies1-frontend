@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Loader2 } from "lucide-react";
 import AnchorPlayer from "./AnchorPlayer";
 import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSources";
+import { startLiveStreamTracking, stopLiveStreamTracking } from "../utils/analytics";
 
 /* Plays without leaving the site, in AnchorHD's own player.
  *
@@ -28,7 +29,7 @@ function prioritizeWillowAlt(items) {
   return preferred.length ? [...preferred, ...rest] : items;
 }
 
-const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
+const LiveViewer = ({ open, title, src, sources, poster, streamType = "", section = "", onClose }) => {
   const list = prioritizeWillowAlt(sources && sources.length ? sources : (src ? [{ label: "Live", src }] : []));
   const [idx, setIdx] = useState(0);
   const [err, setErr] = useState("");
@@ -194,6 +195,31 @@ const LiveViewer = ({ open, title, src, sources, poster, onClose }) => {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+
+  // Stamp URL with a unique per-click live identifier (?live=<slug>&lt=<tv|sports>&lid=<id>)
+  // and report live playback to analytics while this stream viewer is active.
+  const hasLink = Boolean(link);
+  useEffect(() => {
+    if (!open || !hasLink) return;
+    const inferredKind = streamType || (() => {
+      try {
+        const p = window.location.pathname || "";
+        const q = new URLSearchParams(window.location.search || "");
+        if (/^\/(?:live-stream|live-cricket-tv)\b/i.test(p) || q.get("tab") === "live") return "live_tv";
+      } catch { /* ignore */ }
+      return "live_sports";
+    })();
+    const effectiveTitle = title || currentRef.current?.current?.label || "Live Stream";
+    startLiveStreamTracking({
+      title: effectiveTitle,
+      kind: inferredKind,
+      section,
+      poster: poster || "",
+    });
+    return () => {
+      stopLiveStreamTracking({ restoreUrl: true });
+    };
+  }, [open, hasLink, title, streamType, section, poster]);
 
   if (!open || !link) return null;
 

@@ -1209,6 +1209,8 @@ export default function HeroSection(){
         src={playing?.playSrc || ""}
         sources={playing?.sources}
         poster={playing?.heroImage}
+        streamType="live_sports"
+        section="Sports Hero"
         onClose={()=>setPlaying(null)}
       />
 

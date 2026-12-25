@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../utils/supabaseClient";
 import { Radio, Clock3, Play, ExternalLink, AlertCircle } from "lucide-react";
 import LiveViewer from "./LiveViewer";
+import { TeamsPoster } from "./CricfyLiveSection";
+import { fetchCricfyEvents, cricfySources } from "../utils/cricfy";
 import { oneperMatch } from "../utils/langs";
 import { fetchTabFeed, parseTabUrl, tabItemUrl, posterFor, startLabel, fixtureKey, isIndiaFixture, splitTeams } from "../utils/liveTabs";
 import { codeForTeam, teamCrest } from "../utils/teamCrest";
@@ -133,6 +135,8 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
             className="w-full h-full object-cover object-top"
             onError={() => setImgFailed(true)}
           />
+        ) : (item?.logoA || item?.logoB || item?.coverPoster || item?.mobilePoster) ? (
+          <TeamsPoster ev={item} />
         ) : (
           <MatchPosterFallback item={item} />
         )}
@@ -220,12 +224,25 @@ const Group = (props) => {
   );
 };
 
-const LiveTabsSection = ({ rows, heading }) => {
+const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) => {
   const [fetched, setFetched] = useState(null);
   const [feeds, setFeeds] = useState({});
+  const [cricfyEvents, setCricfyEvents] = useState([]);
+  const [cricfyDone, setCricfyDone] = useState(!mixCricfy);
+  const [liveCat, setLiveCat] = useState("All");
+  const [soonCat, setSoonCat] = useState("All");
   const [playing, setPlaying] = useState(null);
   const [showAllSoon, setShowAllSoon] = useState(false);
   const given = Array.isArray(rows);
+
+  useEffect(() => {
+    if (!mixCricfy) { setCricfyDone(true); return; }
+    let alive = true;
+    fetchCricfyEvents()
+      .then((d) => { if (alive) { setCricfyEvents(Array.isArray(d) ? d : []); setCricfyDone(true); } })
+      .catch(() => { if (alive) setCricfyDone(true); });
+    return () => { alive = false; };
+  }, [mixCricfy]);
 
   useEffect(() => {
     if (given) return;
@@ -409,6 +426,67 @@ const LiveTabsSection = ({ rows, heading }) => {
       });
     });
 
+    if (mixCricfy && cricfyEvents.length) {
+      const httpsUrl = (u) => String(u || "").replace(/^http:\/\//i, "https://");
+      for (const ev of cricfyEvents) {
+        if (!ev || ev.status === "ended") continue;
+        const evSrcs = cricfySources(ev);
+        if (ev.status === "live" && !evSrcs.length) continue;
+        const pseudoItem = {
+          id: `cf:${ev.id}`,
+          name: ev.title,
+          category: ev.category || "Sports",
+          teamA: ev.teamA || "",
+          teamB: ev.teamB || "",
+          logoA: ev.logoA || "",
+          logoB: ev.logoB || "",
+          poster: httpsUrl(ev.poster || ev.logoA || ""),
+          coverPoster: httpsUrl(ev.coverPoster || ev.cardPoster || ""),
+          mobilePoster: httpsUrl(ev.mobilePoster || ""),
+          cardPoster: httpsUrl(ev.cardPoster || ""),
+          startMs: ev.startMs || (ev.startTime ? Date.parse(ev.startTime) : undefined),
+          start: ev.timeLabel || "",
+          timeLabel: ev.timeLabel || "",
+        };
+        const k = fixtureKey(pseudoItem);
+        const cfPoster = pseudoItem.cardPoster || pseudoItem.coverPoster || pseudoItem.poster || "";
+
+        if (ev.status === "live") {
+          const at = liveBy.get(k) || { item: pseudoItem, poster: cfPoster, sources: [] };
+          if (!at.poster && cfPoster) at.poster = cfPoster;
+          if (pseudoItem.coverPoster && !at.item.coverPoster) at.item = { ...at.item, coverPoster: pseudoItem.coverPoster, mobilePoster: pseudoItem.mobilePoster || at.item.mobilePoster };
+          if (pseudoItem.logoA && !at.item.logoA) at.item = { ...at.item, logoA: pseudoItem.logoA, logoB: pseudoItem.logoB, teamA: at.item.teamA || pseudoItem.teamA, teamB: at.item.teamB || pseudoItem.teamB };
+          for (const srv of evSrcs) {
+            if (srv?.src && !at.sources.some((x) => x.src === srv.src)) {
+              at.sources.push({ key: `cf-${ev.id}-${at.sources.length}`, ...srv });
+            }
+          }
+          liveBy.set(k, at);
+        } else if (ev.status === "upcoming" && !liveBy.has(k)) {
+          const existing = soonBy.get(k);
+          if (!existing) {
+            soonBy.set(k, {
+              item: pseudoItem,
+              poster: cfPoster,
+              label: ev.category || "Sports",
+              key: "cricfy",
+              sources: evSrcs,
+            });
+          } else {
+            if (!existing.poster && cfPoster) existing.poster = cfPoster;
+            if (pseudoItem.logoA && !existing.item.logoA) {
+              existing.item = { ...existing.item, logoA: pseudoItem.logoA, logoB: pseudoItem.logoB, teamA: existing.item.teamA || pseudoItem.teamA, teamB: existing.item.teamB || pseudoItem.teamB };
+            }
+            for (const srv of evSrcs) {
+              if (srv?.src && !existing.sources.some((x) => x.src === srv.src)) {
+                existing.sources.push(srv);
+              }
+            }
+          }
+        }
+      }
+    }
+
     /* India first in live; chronological kickoff time first in upcoming (India ties first). */
     const byIndia = (a, b) => Number(isIndiaFixture(b.item)) - Number(isIndiaFixture(a.item));
     const bySoon = (a, b) => {
@@ -420,14 +498,37 @@ const LiveTabsSection = ({ rows, heading }) => {
     return {
       live: [...liveBy.values()].sort(byIndia),
       soon: [...soonBy.entries()].filter(([key]) => !liveBy.has(key)).map(([, entry]) => entry).sort(bySoon),
-      loading: pending,
+      loading: pending || !cricfyDone,
     };
-  }, [feeds, tabRows]);
+  }, [feeds, tabRows, mixCricfy, cricfyEvents, cricfyDone]);
+
+  const catOf = (entry) => entry?.item?.category || entry?.item?.event || "Sports";
+  const liveCats = useMemo(() => {
+    const counts = {};
+    for (const e of live) { const c = catOf(e); counts[c] = (counts[c] || 0) + 1; }
+    const list = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    return list.length > 1 ? [["All", live.length], ...list] : [];
+  }, [live]);
+  const soonCats = useMemo(() => {
+    const counts = {};
+    for (const e of soon) { const c = catOf(e); counts[c] = (counts[c] || 0) + 1; }
+    const list = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    return list.length > 1 ? [["All", soon.length], ...list] : [];
+  }, [soon]);
+
+  const filteredLive = useMemo(
+    () => (liveCat === "All" ? live : live.filter((e) => catOf(e) === liveCat)),
+    [live, liveCat]
+  );
+  const filteredSoon = useMemo(
+    () => (soonCat === "All" ? soon : soon.filter((e) => catOf(e) === soonCat)),
+    [soon, soonCat]
+  );
 
   if (!source || !tabRows.length) return null;
 
-  const shownSoon = showAllSoon ? soon : soon.slice(0, UPCOMING_SHOWN);
-  const hidden = soon.length - shownSoon.length;
+  const shownSoon = showAllSoon ? filteredSoon : filteredSoon.slice(0, UPCOMING_SHOWN);
+  const hidden = filteredSoon.length - shownSoon.length;
   const nothing = !loading && !live.length && !soon.length;
 
   return (
@@ -454,22 +555,33 @@ const LiveTabsSection = ({ rows, heading }) => {
       )}
 
       {!loading && live.length > 0 && (
-        <Group title="Live now" icon={Radio} tone="text-red-400" count={live.length}>
+        <Group title="Live now" icon={Radio} tone="text-red-400" count={filteredLive.length}>
+          {liveCats.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto pb-3 mb-2 -mx-1 px-1 scrollbar-none">
+              {liveCats.map(([c, count]) => (
+                <button key={c} type="button" onClick={() => setLiveCat(c)}
+                  className={`flex-none px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition ${c === liveCat ? "bg-red-600 border-red-500 text-white" : "bg-white/[0.04] border-white/[0.08] text-gray-300 hover:bg-white/10"}`}>
+                  {c} <span className="opacity-70">{count}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className={LANDSCAPE_GRID}>
-            {live.map((e) => (
+            {filteredLive.map((e, i) => (
               <Card
-                key={`l-${e.sources[0].src}`}
+                key={`l-${e.sources[0]?.src || e.item?.id || i}`}
                 item={e.item}
                 live
-                href={e.sources[0].src}
+                href={e.sources[0]?.src || null}
                 fallbackPoster={e.poster}
                 badge={e.sources.length > 1
                   ? `${e.sources.length} sources`
                   : e.item.langCount > 1
-                    ? `${e.sources[0].label} · ${e.item.langCount} languages`
-                    : e.sources[0].label}
+                    ? `${e.sources[0]?.label} · ${e.item.langCount} languages`
+                    : e.sources[0]?.label}
                 onPlay={(item) => setPlaying({
                   title: item.name,
+                  section: "Live Now",
                   sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
                     label,
                     src,
@@ -485,8 +597,20 @@ const LiveTabsSection = ({ rows, heading }) => {
         </Group>
       )}
 
+      {midSlot}
+
       {!loading && soon.length > 0 && (
-        <Group title="Scheduled & Coming up" icon={Clock3} tone="text-gray-300" count={soon.length}>
+        <Group title="Scheduled & Coming up" icon={Clock3} tone="text-gray-300" count={filteredSoon.length}>
+          {soonCats.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto pb-3 mb-2 -mx-1 px-1 scrollbar-none">
+              {soonCats.map(([c, count]) => (
+                <button key={c} type="button" onClick={() => { setSoonCat(c); setShowAllSoon(false); }}
+                  className={`flex-none px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition ${c === soonCat ? "bg-blue-600 border-blue-500 text-white" : "bg-white/[0.04] border-white/[0.08] text-gray-300 hover:bg-white/10"}`}>
+                  {c} <span className="opacity-70">{count}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className={LANDSCAPE_GRID}>
             {shownSoon.map((e, i) => {
               const streamCount = e.sources?.length || 0;
@@ -498,6 +622,7 @@ const LiveTabsSection = ({ rows, heading }) => {
                   badge={streamCount > 1 ? `${streamCount} streams` : streamCount === 1 ? (e.sources[0].label || e.label) : e.label}
                   onPlay={streamCount > 0 ? (item) => setPlaying({
                     title: item.name,
+                    section: "Scheduled",
                     sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
                       label,
                       src,
@@ -507,7 +632,7 @@ const LiveTabsSection = ({ rows, heading }) => {
                     })),
                     poster: e.poster,
                   }) : undefined}
-                  allowExternal={e.key !== "willow" && e.key !== "prime" && e.key !== "cricket" && e.key !== "sportlink"} />
+                  allowExternal={e.key !== "willow" && e.key !== "prime" && e.key !== "cricket" && e.key !== "sportlink" && e.key !== "cricfy"} />
               );
             })}
           </div>
@@ -525,7 +650,7 @@ const LiveTabsSection = ({ rows, heading }) => {
               View all {hidden + shownSoon.length}
             </button>
           )}
-          {showAllSoon && soon.length > UPCOMING_SHOWN && (
+          {showAllSoon && filteredSoon.length > UPCOMING_SHOWN && (
             <button
               type="button"
               onClick={() => setShowAllSoon(false)}
@@ -543,6 +668,8 @@ const LiveTabsSection = ({ rows, heading }) => {
         title={playing?.title || ""}
         sources={playing?.sources}
         poster={playing?.poster}
+        streamType="live_sports"
+        section={playing?.section || "Live Sports"}
         onClose={() => setPlaying(null)}
       />
     </div>
