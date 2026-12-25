@@ -7,6 +7,7 @@ import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
 import { Helmet } from "react-helmet-async";
 import { AppContext } from "../context/AppContext";
+import { confirmDialog } from "../utils/confirmDialog";
 import { v4 as uuidv4 } from "uuid";
 import { toast } from "react-toastify";
 import EmojiPicker from "emoji-picker-react";
@@ -112,7 +113,7 @@ const MovieDetail = () => {
   };
 
   const deleteComment = async (commentId) => {
-    if (!window.confirm("Are you sure you want to delete this comment?")) return;
+    if (!(await confirmDialog({ title: "Delete comment", message: "Are you sure you want to delete this comment?" }))) return;
     const { error } = await supabase
       .from("comments")
       .delete()

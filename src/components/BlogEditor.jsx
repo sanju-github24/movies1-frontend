@@ -4,6 +4,7 @@ import { supabase } from "../utils/supabaseClient";
 import { AppContext } from "../context/AppContext";
 import { toast } from "react-toastify";
 import AdminLayout from "./AdminLayout";
+import { confirmDialog } from "../utils/confirmDialog";
 import { sanitizeArticle } from "../utils/sanitizeHtml";
 
 // NOTE: Since I cannot import external libraries like 'react-quill' or 'tinymce',
@@ -218,7 +219,7 @@ const BlogEditor = () => {
 
   // Delete blog
   const handleDelete = async (id) => {
-    if (!confirm("Are you sure you want to delete this blog?")) return; 
+    if (!(await confirmDialog({ title: "Delete blog", message: "Are you sure you want to delete this blog?", requireWord: "yes" }))) return;
     const { error } = await supabase.from("blogs").delete().eq("id", id);
     if (error) toast.error("Failed to delete blog");
     else {
@@ -247,10 +248,7 @@ const BlogEditor = () => {
       .map(m => m.title);
   };
 
-  // Simple modal replacement for window.confirm
-  const confirm = (message) => {
-      return window.prompt(message + ' (Type "yes" to confirm)')?.toLowerCase() === 'yes';
-  };
+  // BlogEditor confirmation uses the global dark ConfirmDialog modal.
 
 
   // --- Component Render ---

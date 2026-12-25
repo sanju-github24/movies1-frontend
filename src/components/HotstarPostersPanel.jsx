@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
+import { confirmDialog } from "../utils/confirmDialog";
 import {
   Image as ImageIcon,
   RefreshCw,
@@ -187,7 +188,7 @@ export default function HotstarPostersPanel({ compact = false }) {
   };
 
   const clearAll = async () => {
-    if (!window.confirm("Clear all synced Hotstar sports posters?")) return;
+    if (!(await confirmDialog({ title: "Clear posters", message: "Clear all synced Hotstar sports posters?" }))) return;
     setBusy("clear");
     try {
       const res = await fetch(`${backendUrl}/api/hotstar-sports`, {

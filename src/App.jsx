@@ -82,6 +82,7 @@ const AdminDashboard = safeLazy(() => import('./paged/AdminDashboard'));
 const AdminStories = safeLazy(() => import('./paged/AdminStories'));
 import AdScriptLoader from './components/AdScriptLoader';
 import AdPopup from './components/AdPopup';
+import { ConfirmDialogHost } from './components/ConfirmDialog';
 import PopAdsScript from './components/PopAdsScript';
 import MbidadmBanner from './components/MbidadmBanner';
 const Profile = safeLazy(() => import('./paged/Profile'));
@@ -105,7 +106,9 @@ const QrApprove = safeLazy(() => import('./paged/QrApprove'));   // a signed-in 
 const UpdatePassword = safeLazy(() => import('./paged/UpdatePassword'));
 const TorrentSearch = safeLazy(() => import('./paged/Torrentsearch'));
 const LiveCricketTV = safeLazy(() => import('./paged/LiveCricketTV'));
-import Homeies, { TournamentPage } from './paged/Homeies';
+const Homeies = safeLazy(() => import('./paged/Homeies'));
+const TournamentPage = safeLazy(() => import('./paged/Homeies').then((m) => ({ default: m.TournamentPage })));
+const NotFoundPage = safeLazy(() => import('./paged/NotFoundPage'));
 const LiveChannelsUpload = safeLazy(() => import('./paged/LiveChannelsUpload'));
 const LiveChannelsPage = safeLazy(() => import('./paged/LiveChannelsPage'));
 const MatchCenter = safeLazy(() => import('./paged/MatchCenter'));
@@ -296,6 +299,7 @@ const AppContent = () => {
        scrollport. */
     <div className={`bg-black min-h-screen text-white relative overflow-x-clip ${!hideNavbar ? `sm:pl-[72px] ${flushHero ? "sm:pointer-fine:pl-0" : ""}` : ""}`}>
       <TopLoader />
+      <ConfirmDialogHost />
       <LockoutOverlay />
       <ToastContainer position="top-center" autoClose={3000} theme="dark" />
       {!location.pathname.startsWith("/party/") && (
@@ -323,8 +327,16 @@ const AppContent = () => {
           anything. On a phone on mobile data that is the difference between a
           visit and a bounce. */}
       <Suspense fallback={
-        <div className="min-h-screen bg-gray-950 flex items-center justify-center">
-          <div className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+        <div className="min-h-screen bg-[#070709] p-4 sm:p-8 space-y-8 animate-pulse">
+          <div className="h-[46vh] w-full rounded-2xl bg-white/[0.04]" />
+          <div className="space-y-3">
+            <div className="h-5 w-44 rounded-lg bg-white/[0.06]" />
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-4">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div key={idx} className="aspect-[2/3] rounded-xl bg-white/[0.04]" />
+              ))}
+            </div>
+          </div>
         </div>
       }>
         <Routes>
@@ -419,7 +431,7 @@ const AppContent = () => {
             }
           />
 
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>
 

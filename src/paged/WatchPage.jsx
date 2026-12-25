@@ -2194,16 +2194,28 @@ const WatchHtmlPage = () => {
 
   /* ── Loading ── */
   if (loading) return (
-    <div className="min-h-screen bg-[#070709] sm:pointer-fine:pl-[72px] flex flex-col items-center justify-center gap-6">
-      <div className="relative">
-        <div className="w-16 h-16 rounded-2xl bg-blue-600/10 border border-blue-500/20 flex items-center justify-center">
-          <Loader2 className="w-7 h-7 text-blue-500 animate-spin" />
+    <div className="min-h-screen bg-[#070709] sm:pointer-fine:pl-[72px] animate-pulse">
+      <div className="relative min-h-[62svh] sm:min-h-[76vh] bg-gradient-to-b from-white/[0.05] via-white/[0.02] to-[#070709] flex items-end">
+        <div className="w-full px-4 sm:px-12 pb-10 space-y-5 max-w-2xl">
+          <div className="h-14 sm:h-20 w-56 sm:w-72 rounded-xl bg-white/[0.07]" />
+          <div className="h-4 w-48 rounded bg-white/[0.05]" />
+          <div className="space-y-2">
+            <div className="h-3.5 w-full rounded bg-white/[0.04]" />
+            <div className="h-3.5 w-4/5 rounded bg-white/[0.04]" />
+          </div>
+          <div className="flex gap-3 pt-2">
+            <div className="h-12 w-40 rounded-full bg-white/[0.12]" />
+            <div className="h-12 w-32 rounded-full bg-white/[0.06]" />
+          </div>
         </div>
-        <div className="absolute -inset-2 rounded-3xl border border-blue-500/10 animate-ping" />
       </div>
-      <div className="space-y-1 text-center">
-        <p className="text-white font-black text-xs uppercase tracking-[0.3em]">Initializing</p>
-        <p className="text-gray-600 text-[10px] uppercase tracking-widest">Neural Link Active</p>
+      <div className="px-4 sm:px-12 py-6 space-y-4">
+        <div className="h-5 w-36 rounded bg-white/[0.06]" />
+        <div className="flex gap-3 overflow-hidden">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="w-36 sm:w-44 shrink-0 aspect-[2/3] rounded-xl bg-white/[0.04]" />
+          ))}
+        </div>
       </div>
     </div>
   );

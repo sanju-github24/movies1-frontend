@@ -63,8 +63,14 @@ export default function ScrollRow({ children, className = "", gap = "gap-4", lab
   return (
     <div className="relative group/row" role="group" aria-label={label}>
       {!atStart && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-8 sm:w-12 z-10 bg-gradient-to-r from-[#070709] via-[#070709]/60 to-transparent"
+        />
+      )}
+      {!atStart && (
         <button type="button" onClick={() => page(-1)} aria-label="Scroll left"
-          className={`${arrow} left-0 bg-gradient-to-r from-gray-950 via-gray-950/80 to-transparent rounded-l-xl`}>
+          className={`${arrow} left-0 bg-gradient-to-r from-[#070709]/90 via-[#070709]/60 to-transparent rounded-l-xl`}>
           <ChevronLeft className="w-7 h-7 drop-shadow" />
         </button>
       )}
@@ -75,8 +81,14 @@ export default function ScrollRow({ children, className = "", gap = "gap-4", lab
       </div>
 
       {!atEnd && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-8 sm:w-12 z-10 bg-gradient-to-l from-[#070709] via-[#070709]/60 to-transparent"
+        />
+      )}
+      {!atEnd && (
         <button type="button" onClick={() => page(1)} aria-label="Scroll right"
-          className={`${arrow} right-0 bg-gradient-to-l from-gray-950 via-gray-950/80 to-transparent rounded-r-xl`}>
+          className={`${arrow} right-0 bg-gradient-to-l from-[#070709]/90 via-[#070709]/60 to-transparent rounded-r-xl`}>
           <ChevronRight className="w-7 h-7 drop-shadow" />
         </button>
       )}

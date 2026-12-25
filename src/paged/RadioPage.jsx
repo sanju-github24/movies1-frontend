@@ -87,7 +87,15 @@ export default function RadioPage() {
         </div>
 
         {stations === null ? (
-          <div className="py-16 flex justify-center"><Loader2 className="w-7 h-7 animate-spin text-white/50" /></div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 sm:gap-6 animate-pulse">
+            {Array.from({ length: 12 }).map((_, idx) => (
+              <div key={idx} className="space-y-2.5">
+                <div className="aspect-square rounded-xl bg-white/[0.05]" />
+                <div className="h-4 w-3/4 rounded bg-white/[0.06]" />
+                <div className="h-3 w-1/2 rounded bg-white/[0.04]" />
+              </div>
+            ))}
+          </div>
         ) : stations.length === 0 ? (
           <p className="py-16 text-center text-gray-400">{err ? `Couldn't reach the station list (${err}).` : `No ${label} stations playable here right now.`}</p>
         ) : (

@@ -13,6 +13,7 @@ import { englishLangName, hasVisibleAudioLabel } from "../utils/audioLabels";
 import ContinueCardOverlay from "../components/ContinueCardOverlay";
 import ProfileEditor from "../components/ProfileEditor";
 import AdminToolsCard from "../components/AdminToolsCard";
+import { confirmDialog } from "../utils/confirmDialog";
 import { readWatchlist, removeFromWatchlist } from "../utils/watchlist";
 import PartyHistory from "../components/party/PartyHistory";
 
@@ -184,15 +185,26 @@ export default function Profile() {
   };
   const deleteProfile = async (p) => {
     if (profiles.length <= 1) { toast.info("You need at least one profile"); return; }
-    if (!window.confirm(`Delete the profile “${p.name}”?`)) return;
+    if (!(await confirmDialog({ title: "Delete profile", message: `Delete the profile “${p.name}”?` }))) return;
     const list = profiles.filter((x) => x.id !== p.id);
     if (await persist(list, p.id === active ? list[0].id : active)) setEditor(null);
   };
   const removeContinue = (r) => { removeContinueItem(r.slug); };
 
   if (!ready) return (
-    <div className="min-h-dvh bg-black flex items-center justify-center">
-      <Loader2 className="w-9 h-9 animate-spin text-blue-500" aria-hidden="true" />
+    <div className="min-h-dvh bg-[#070709] px-4 sm:px-10 py-10 max-w-5xl mx-auto animate-pulse space-y-8">
+      <div className="flex items-center justify-between">
+        <div className="h-7 w-40 rounded-lg bg-white/[0.06]" />
+        <div className="h-10 w-24 rounded-full bg-white/[0.06]" />
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-5">
+        {Array.from({ length: 4 }).map((_, idx) => (
+          <div key={idx} className="space-y-2.5 flex flex-col items-center">
+            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-white/[0.05]" />
+            <div className="h-4 w-20 rounded bg-white/[0.05]" />
+          </div>
+        ))}
+      </div>
     </div>
   );
   if (!user) return (

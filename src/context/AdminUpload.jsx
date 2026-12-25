@@ -4,6 +4,7 @@ import { useNavigate, Link } from "react-router-dom";
 import { AppContext } from "../context/AppContext";
 import { supabase } from "../utils/supabaseClient";
 import AdminLayout from "../components/AdminLayout";
+import { confirmDialog } from "../utils/confirmDialog";
 import { v4 as uuidv4 } from "uuid";
 import {
   Plus, Minus, Film, X, Pencil, Trash2, Home, Save, Palette,
@@ -761,7 +762,7 @@ const AdminUpload = () => {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm("Permanently delete this entry?")) return;
+    if (!(await confirmDialog({ title: "Delete movie", message: "Permanently delete this entry?" }))) return;
     const { error } = await supabase.from("movies").delete().eq("id", id);
     if (error) toast.error("❌ Delete failed");
     else { toast.success("🗑️ Deleted"); fetchMovies(); }

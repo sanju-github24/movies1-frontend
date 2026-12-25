@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { Radio, Trash2, Plus, Loader2, Tv } from "lucide-react";
 import AdminLayout from "../components/AdminLayout";
+import { confirmDialog } from "../utils/confirmDialog";
 import HotstarPostersPanel from "../components/HotstarPostersPanel";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
@@ -110,7 +111,7 @@ export default function AdminLiveNow() {
     setBusy("");
   };
   const remove = async (id) => {
-    if (!window.confirm("Delete this live? It comes off the site at once.")) return;
+    if (!(await confirmDialog({ title: "Remove live event", message: "Delete this live? It comes off the site at once." }))) return;
     setBusy(id);
     try { await call("DELETE", `/events/${id}`); await loadLiveNow(true); toast.success("Deleted"); } catch (err) { toast.error(err.message); }
     setBusy("");

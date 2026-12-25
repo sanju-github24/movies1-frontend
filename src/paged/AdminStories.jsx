@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from "react";
 import { toast } from "react-toastify";
 import { supabase } from "../utils/supabaseClient";
 import AdminLayout from "../components/AdminLayout";
+import { confirmDialog } from "../utils/confirmDialog";
 import StoriesVisibilityToggle from "../components/StoriesVisibilityToggle";
 import { AppContext } from "../context/AppContext";
 
@@ -102,7 +103,7 @@ const AdminStories = () => {
       return;
     }
 
-    if (!window.confirm("Are you sure to delete this story?")) return;
+    if (!(await confirmDialog({ title: "Delete story", message: "Are you sure you want to delete this story?" }))) return;
 
     const { error } = await supabase.from("stories").delete().eq("id", id);
     if (error) toast.error("Delete failed");

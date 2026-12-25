@@ -5,6 +5,7 @@ import { toast } from "react-toastify";
 import { supabase } from "../../utils/supabaseClient";
 import { getPartyAuthSession } from "../../utils/partyAuth";
 import { partyApiBase } from "../../hooks/usePartyInvites";
+import { confirmDialog } from "../../utils/confirmDialog";
 import { userColorFromId, userInitials } from "../../utils/partyAuth";
 
 const generateSlug = (t) =>
@@ -75,7 +76,7 @@ export default function PartyHistory({ variant = "profile", onRestarted }) {
   };
 
   const clearAll = async () => {
-    if (!window.confirm("Clear your entire Watch Party history?")) return;
+    if (!(await confirmDialog({ title: "Clear history", message: "Clear your entire Watch Party history?" }))) return;
     setClearing(true);
     try {
       const auth = await getPartyAuthSession();

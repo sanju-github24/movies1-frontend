@@ -6,6 +6,7 @@ import { toast } from "react-toastify";
 import { useMusicPlayer } from "../context/MusicPlayerContext";
 import { getPlaylist, getTracks, removeTrack, renamePlaylist, deletePlaylist, toTrack } from "../utils/playlists";
 import PlaylistCover from "../components/PlaylistCover";
+import { confirmDialog } from "../utils/confirmDialog";
 
 /* One of your playlists, the way an album opens: its cover, its name, Play
    and Shuffle, and its songs — each can be played from, or taken out. */
@@ -54,7 +55,7 @@ export default function PlaylistPage() {
     catch (e2) { toast.error(e2.message); }
   };
   const drop = async () => {
-    if (!window.confirm(`Delete "${pl.name}"? Its songs go with it.`)) return;
+    if (!(await confirmDialog({ title: "Delete playlist", message: `Delete "${pl.name}"? Its songs go with it.` }))) return;
     try { await deletePlaylist(pl.id); navigate("/music/library", { replace: true }); }
     catch (e) { toast.error(e.message); }
   };
@@ -66,7 +67,23 @@ export default function PlaylistPage() {
       <Link to="/music/library" className="rounded-full bg-white/10 px-6 py-2.5 text-sm font-semibold hover:bg-white/20">Your library</Link>
     </div>
   );
-  if (!pl) return <div className="min-h-dvh bg-gray-950 flex items-center justify-center"><Loader2 className="w-8 h-8 text-white/60 animate-spin" /></div>;
+  if (!pl) return (
+    <div className="min-h-dvh bg-gray-950 px-4 sm:px-8 py-8 max-w-4xl mx-auto animate-pulse space-y-6">
+      <div className="flex items-center gap-5">
+        <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-xl bg-white/[0.06] shrink-0" />
+        <div className="space-y-3 flex-1">
+          <div className="h-7 w-48 rounded-lg bg-white/[0.06]" />
+          <div className="h-4 w-28 rounded bg-white/[0.04]" />
+          <div className="h-10 w-36 rounded-full bg-white/[0.06]" />
+        </div>
+      </div>
+      <div className="space-y-3">
+        {Array.from({ length: 5 }).map((_, idx) => (
+          <div key={idx} className="h-14 rounded-xl bg-white/[0.04]" />
+        ))}
+      </div>
+    </div>
+  );
 
   const covers = (rows || []).map((r) => r.poster).filter(Boolean);
   return (

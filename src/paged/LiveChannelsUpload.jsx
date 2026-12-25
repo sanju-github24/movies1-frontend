@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext } from "react";
 import { toast } from "react-toastify";
 import { supabase } from "../utils/supabaseClient";
 import AdminLayout from "../components/AdminLayout";
+import { confirmDialog } from "../utils/confirmDialog";
 import { AppContext } from "../context/AppContext";
 import { parseTabUrl } from "../utils/liveTabs";
 
@@ -296,7 +297,7 @@ const LiveChannelsUpload = () => {
 
   // ── DELETE ────────────────────────────────────────────────────────────────
   const handleDelete = async (id) => {
-    if (!window.confirm("Delete this bundle?")) return;
+    if (!(await confirmDialog({ title: "Delete channel bundle", message: "Delete this bundle?" }))) return;
     const { error } = await supabase.from("live_channel_bundles").delete().eq("id", id);
     if (error) toast.error("Delete failed");
     else { toast.success("Deleted"); fetchBundles(); }

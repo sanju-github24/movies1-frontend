@@ -3,6 +3,7 @@ import React, { useState, useContext, useEffect, useCallback, useRef } from "rea
 import { supabase } from "../utils/supabaseClient";
 import { AppContext } from "../context/AppContext";
 import { toast } from "react-toastify";
+import { confirmDialog } from "../utils/confirmDialog";
 import { v4 as uuidv4 } from "uuid";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -677,7 +678,10 @@ const UploadWatchHtml = () => {
                 <div className="space-y-4 max-h-[75vh] overflow-y-auto custom-scroll pr-3">
                     {watchList.filter(i => i.title?.toLowerCase().includes(search.toLowerCase())).map(item => (
                         <EditableItem key={item.id} item={item} fetchWatchPages={fetchWatchPages} backendUrl={backendUrl} handleDelete={async (id) => {
-                            if(window.confirm("Delete record?")) { await supabase.from("watch_html").delete().eq("id", id); fetchWatchPages(); }
+                            if (await confirmDialog({ title: "Delete watch page", message: "Delete this watch_html record permanently?" })) {
+                              await supabase.from("watch_html").delete().eq("id", id);
+                              fetchWatchPages();
+                            }
                         }} />
                     ))}
                 </div>
