@@ -29,25 +29,46 @@ export function saveQualityPref(pref) {
 }
 
 /**
+ * Check whether browser MSE can cleanly decode a level's video codec (e.g. skip
+ * hvc1/HEVC on browsers lacking hardware HEVC support).
+ */
+export function canPlayVideoCodec(videoCodec, { isTypeSupported } = {}) {
+  if (!videoCodec) return true;
+  const checker = typeof isTypeSupported === "function"
+    ? isTypeSupported
+    : (typeof MediaSource !== "undefined" && typeof MediaSource.isTypeSupported === "function"
+      ? (mime) => MediaSource.isTypeSupported(mime)
+      : null);
+  if (!checker) return true;
+  try {
+    return Boolean(checker(`video/mp4; codecs="${videoCodec}"`));
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Sort HLS manifest levels highest resolution first, then highest bitrate.
  */
-export function rankHlsLevels(levels) {
+export function rankHlsLevels(levels, { isTypeSupported } = {}) {
   if (!Array.isArray(levels) || !levels.length) return [];
-  return levels
-    .map((l, index) => ({
-      index,
-      height: Number(l?.height) || 0,
-      bitrate: Number(l?.bitrate) || 0,
-    }))
-    .sort((a, b) => (b.height - a.height) || (b.bitrate - a.bitrate));
+  const all = levels.map((l, index) => ({
+    index,
+    height: Number(l?.height) || 0,
+    bitrate: Number(l?.bitrate) || 0,
+    videoCodec: l?.videoCodec || l?.attrs?.CODECS || "",
+  }));
+  const supported = all.filter((l) => canPlayVideoCodec(l.videoCodec, { isTypeSupported }));
+  const pool = supported.length ? supported : all;
+  return pool.sort((a, b) => (b.height - a.height) || (b.bitrate - a.bitrate));
 }
 
 /**
  * Pick the HLS level index matching the user's saved quality preference.
  * Returns -1 when adaptive ABR ("auto") is active.
  */
-export function pickPreferredLevelIndex(levels, pref = "highest", { saveData = false } = {}) {
-  const ranked = rankHlsLevels(levels);
+export function pickPreferredLevelIndex(levels, pref = "highest", { saveData = false, isTypeSupported } = {}) {
+  const ranked = rankHlsLevels(levels, { isTypeSupported });
   if (!ranked.length) return -1;
 
   const norm = normalizeQualityPref(pref);

@@ -52,3 +52,13 @@ test('pickAudioSwitchRecoveryTime bridges post-switch DTS gaps without false nud
   assert.equal(pickAudioSwitchRecoveryTime([[0, 12], [12.32, 24]], 12.05), 12.37);
   assert.equal(pickAudioSwitchRecoveryTime([[0, 12], [20, 30]], 12.05), null);
 });
+
+test('pickPreferredLevelIndex skips unsupported HEVC videoCodec when avc1 alternative exists', () => {
+  const mixed = [
+    { height: 1080, bitrate: 1_900_000, videoCodec: 'hvc1.1.6.L120.B0' },
+    { height: 720, bitrate: 1_270_000, videoCodec: 'avc1.640028' },
+    { height: 360, bitrate: 613_000, videoCodec: 'avc1.64001f' },
+  ];
+  const avcOnly = (mime) => !mime.includes('hvc1');
+  assert.equal(pickPreferredLevelIndex(mixed, 'highest', { isTypeSupported: avcOnly }), 1);
+});

@@ -1727,14 +1727,83 @@ const VideoPlayer = ({
         nudgeOffset: 0.15,
         nudgeMaxRetry: 16,
       };
-      if (q) {
-        class TokenLoader extends Hls.DefaultConfig.loader {
+      // Parallel lookahead segment cache for proxied VOD streams (e.g. HDPlay4u via workers.dev):
+      // pre-fetches 2 video segments + 1 audio segment concurrently so playback stops stalling
+      // behind single-connection CDN throttling on both 1080p and low resolutions.
+      const prefetchMap = new Map();
+      let videoFrags = [];
+      let audioFrags = [];
+      let initialStartTimer = null;
+      let initialStartDone = false;
+
+      const dropStalePrefetches = (currentSn) => {
+        for (const [k, entry] of prefetchMap) {
+          if (prefetchMap.size <= 6 && (entry.sn == null || entry.sn >= currentSn - 1)) continue;
+          try { entry.ctrl.abort(); } catch { /* ignore */ }
+          prefetchMap.delete(k);
+        }
+      };
+
+      const warmFrag = (frag) => {
+        if (!proxied || saveData || !frag?.url || frag.byteRange?.length) return;
+        const raw = frag.url;
+        const fullUrl = q && !raw.includes("?") ? `${raw}?${q}` : raw;
+        if (prefetchMap.has(fullUrl)) return;
+        dropStalePrefetches(frag.sn ?? 0);
+        const ctrl = new AbortController();
+        const start = performance.now();
+        const promise = fetch(fullUrl, { signal: ctrl.signal })
+          .then(async (r) => {
+            if (!r.ok) return null;
+            const firstByteAt = performance.now();
+            const buffer = await r.arrayBuffer();
+            if (!buffer || !buffer.byteLength) return null;
+            return { url: r.url || fullUrl, buffer, firstByteAt, endAt: performance.now() };
+          })
+          .catch(() => null);
+        prefetchMap.set(fullUrl, { ctrl, start, sn: frag.sn, promise });
+      };
+
+      const warmAhead = (list, currentSn, count = 2) => {
+        if (!proxied || saveData || !Array.isArray(list) || !list.length) return;
+        const idx = list.findIndex((f) => f && f.sn === currentSn);
+        if (idx < 0) return;
+        for (let step = 1; step <= count; step++) {
+          const nxt = list[idx + step];
+          if (nxt) warmFrag(nxt);
+        }
+      };
+
+      if (q || (proxied && !saveData)) {
+        class SmartHlsLoader extends Hls.DefaultConfig.loader {
           load(context, config, callbacks) {
-            if (context?.url && !context.url.includes("?")) context.url += "?" + q;
-            super.load(context, config, callbacks);
+            if (q && context?.url && !context.url.includes("?")) context.url += "?" + q;
+            const canUsePrefetch = context?.responseType === "arraybuffer"
+              && context.rangeStart == null && context.rangeEnd == null;
+            const hit = canUsePrefetch ? prefetchMap.get(context.url) : null;
+            if (!hit) {
+              super.load(context, config, callbacks);
+              return;
+            }
+            prefetchMap.delete(context.url);
+            hit.promise.then((res) => {
+              if (this.stats.aborted) return;
+              if (res?.buffer) {
+                this.stats.loading = {
+                  start: hit.start,
+                  first: res.firstByteAt,
+                  end: res.endAt,
+                };
+                this.stats.loaded = res.buffer.byteLength;
+                this.stats.total = res.buffer.byteLength;
+                callbacks.onSuccess({ url: res.url, data: res.buffer }, this.stats, context, null);
+                return;
+              }
+              super.load(context, config, callbacks);
+            });
           }
         }
-        cfg.loader = TokenLoader;
+        cfg.loader = SmartHlsLoader;
       }
       const hls = new Hls(cfg);
       hlsRef.current = hls;
@@ -1874,8 +1943,29 @@ const VideoPlayer = ({
         /* Duration confirmed real, or it's a live stream — unlock playback. */
         if (!durationConfirmed) {
           durationConfirmed = true;
-          setIsBuffering(false);
-          tryAutoplay();
+          if (!proxied || live) {
+            initialStartDone = true;
+            setIsBuffering(false);
+            tryAutoplay();
+          } else {
+            // For proxied VOD streams (e.g. HDPlay4u), wait up to ~2.5s for segment 0 to buffer
+            // while lookahead pre-fetches segments 1 & 2, so playback starts smoothly without immediate stalls.
+            clearTimeout(initialStartTimer);
+            initialStartTimer = setTimeout(() => {
+              if (initialStartDone) return;
+              initialStartDone = true;
+              setIsBuffering(false);
+              tryAutoplay();
+            }, 2500);
+          }
+        }
+        if (Array.isArray(data?.details?.fragments) && data.details.fragments.length) {
+          videoFrags = data.details.fragments;
+        }
+      });
+      hls.on(Hls.Events.AUDIO_TRACK_LOADED, (_, data) => {
+        if (Array.isArray(data?.details?.fragments) && data.details.fragments.length) {
+          audioFrags = data.details.fragments;
         }
       });
       // Subtitle & audio track lists often arrive AFTER manifest parse — keep them fresh.
@@ -1987,14 +2077,26 @@ const VideoPlayer = ({
       // throughput for the next session's start level.
       let bwSaved = 0;
       let fragInFlight = false;
-      hls.on(Hls.Events.FRAG_LOADING, () => { fragInFlight = true; });
+      hls.on(Hls.Events.FRAG_LOADING, (_, data) => {
+        fragInFlight = true;
+        const frag = data?.frag;
+        if (!proxied || saveData || !frag) return;
+        if (frag.type === "main" && videoFrags.length) warmAhead(videoFrags, frag.sn, 2);
+        else if (frag.type === "audio" && audioFrags.length) warmAhead(audioFrags, frag.sn, 1);
+      });
       hls.on(Hls.Events.FRAG_LOADED, () => { fragInFlight = false; });
-      hls.on(Hls.Events.FRAG_BUFFERED, () => {
+      hls.on(Hls.Events.FRAG_BUFFERED, (_, data) => {
         fragInFlight = false;
         mediaRetries = 0; backoff = 500;
         setReconnecting(false);
         const v = videoRef.current;
         syncBuffered(v);
+        if (!initialStartDone && data?.frag?.type !== "subtitle" && v && v.readyState >= 2) {
+          initialStartDone = true;
+          clearTimeout(initialStartTimer);
+          setIsBuffering(false);
+          tryAutoplay();
+        }
         if (audioSwitchGuardRef.current.active && v) {
           const g = audioSwitchGuardRef.current;
           const jumpTo = pickAudioSwitchRecoveryTime(v.buffered, v.currentTime);
@@ -2059,6 +2161,11 @@ const VideoPlayer = ({
 
       return () => {
         clearAudioSwitchGuard();
+        clearTimeout(initialStartTimer);
+        for (const entry of prefetchMap.values()) {
+          try { entry.ctrl.abort(); } catch { /* ignore */ }
+        }
+        prefetchMap.clear();
         clearTimeout(pauseT);
         video.removeEventListener("pause", onPause);
         video.removeEventListener("play", onPlay);
