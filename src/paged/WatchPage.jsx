@@ -19,7 +19,7 @@ import { parseFileMeta, fileNameOf } from "../utils/fileMeta";
 import { getLiveShow, isLiveNow, liveStatus, useLiveClock } from "../utils/liveShow";
 import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
-import { Helmet } from "react-helmet";
+import { Helmet } from "react-helmet-async";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
 import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";

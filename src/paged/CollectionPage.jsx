@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
-import { Helmet } from "react-helmet";
+import { Helmet } from "react-helmet-async";
 import { Play, Star, ArrowLeft, Clapperboard } from "lucide-react";
 import axios from "axios";
 import { supabase } from "../utils/supabaseClient";

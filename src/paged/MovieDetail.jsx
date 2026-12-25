@@ -5,7 +5,7 @@ import { absUrl, downloadFacets, facetPhrase, languagesFrom, humanList, jsonLd }
 import { displayTitle } from "../utils/cleanTitle";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
-import { Helmet } from "react-helmet";
+import { Helmet } from "react-helmet-async";
 import { AppContext } from "../context/AppContext";
 import { v4 as uuidv4 } from "uuid";
 import { toast } from "react-toastify";

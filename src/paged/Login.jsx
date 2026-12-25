@@ -6,7 +6,7 @@ import { toast } from 'react-toastify';
 import { assets } from '../assets/assets';
 import { AppContext } from '../context/AppContext';
 import { consumePartyReturnPath } from '../utils/partyAuth';
-import { Helmet } from 'react-helmet';
+import { Helmet } from 'react-helmet-async';
 import { Loader2 } from 'lucide-react'; // Import Loader icon for better UX
 
 const Login = () => {

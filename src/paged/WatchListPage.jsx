@@ -5,7 +5,7 @@ import { progressPercent as cwPercent, timeLeft as cwTimeLeft, hasNextEpisode as
 import { useContinueWatching } from "../hooks/useContinueWatching";
 import ContinueCardOverlay from "../components/ContinueCardOverlay";
 import { MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
-import { Helmet } from "react-helmet";
+import { Helmet } from "react-helmet-async";
 import { Loader2, Play, X, Clock3, TrendingUp, Volume2, VolumeX, UserCircle, CheckCircle2 } from "lucide-react";
 import axios from "axios";
 import Hls from "hls.js";

@@ -1,6 +1,7 @@
-import React, { memo, useEffect, useRef, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Hls from "hls.js";
 import PausedOverlay from "../components/PausedOverlay";
+import PlayerProgressBar from "../components/PlayerProgressBar";
 import OnlineSubtitles from "../components/OnlineSubtitles";
 import SubtitleStyle, { loadSubStyle, saveSubStyle, subtitleCss } from "../components/SubtitleStyle";
 import useWatchParty from "../hooks/useWatchParty";
@@ -15,7 +16,7 @@ import PartyHistory from "../components/party/PartyHistory";
 import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
-import { parseThumbsVtt, findThumbCue, spriteBgStyle } from "../utils/thumbSprites";
+import { parseThumbsVtt } from "../utils/thumbSprites";
 
 const thumbsVttCache = new Map();
 import {
@@ -58,7 +59,7 @@ const formatTime = (seconds) => {
 // "00:00:01.000" periods. Leaves an already-valid VTT untouched.
 const toVtt = (text) => {
   const body = (text || "").replace(/\r+/g, "");
-  if (/^﻿?WEBVTT/i.test(body.trim())) return body;              // already VTT
+  if (/^\uFEFF?WEBVTT/i.test(body.trim())) return body;              // already VTT
   return "WEBVTT\n\n" + body.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
 };
 
@@ -105,7 +106,7 @@ const isHlsUrl = (u) => Boolean(u && (u.includes(".m3u8") || /\/api\/(?:hls-prox
 // The languages a source names its per-language streams by ("Bastion Tamil HD 720P").
 const SOURCE_LANG = /\b(English|Hindi|Tamil|Telugu|Malayalam|Kannada|Bengali|Marathi|Punjabi|Gujarati|Urdu|Odia)\b/i;
 
-export const getLanguageName = (track) => {
+const getLanguageName = (track) => {
   if (!track) return "Unknown Audio";
   // both 2- and 3-letter ISO codes (our HLS uses 3-letter: kan, hin, tam…)
 const langMap = {
@@ -210,174 +211,6 @@ const pickAudio = (h, t) => {
   const i = (h.audioTracks || []).findIndex((x) => audioKey(x) === audioKey(t));
   if (i >= 0) h.audioTrack = i;
 };
-
-/* Extracted into a memoized component so hover-scrub moves don't re-render the
-   entire player, and unrelated HUD/state updates don't re-render the timeline. */
-const PlayerProgressBar = memo(function PlayerProgressBar({
-  src,
-  currentTime,
-  duration,
-  bufferedEnd,
-  segmentMarkers,
-  thumbCues = [],
-  backdrop,
-  poster,
-  previewRef,
-  previewHasFrame,
-  onPreviewReady,
-  ensurePreview,
-  previewSeekTimer,
-  alongPlayer,
-  onBumpControls,
-  onSeekTo,
-}) {
-  const progressBarRef = useRef(null);
-  const scrubbingRef = useRef(false);
-  const loadedSpritesRef = useRef(new Set());
-  const [hoverTime, setHoverTime] = useState(null);
-  const [hoverPct, setHoverPct] = useState(0);
-  const [spriteDims, setSpriteDims] = useState({});
-
-  useEffect(() => {
-    setHoverTime(null);
-  }, [src]);
-
-  const hoverCue = useMemo(() => {
-    if (hoverTime == null || !thumbCues.length) return null;
-    return findThumbCue(thumbCues, hoverTime);
-  }, [hoverTime, thumbCues]);
-
-  useEffect(() => {
-    if (!hoverCue?.url) return;
-    const urls = [hoverCue.url];
-    const idx = thumbCues.indexOf(hoverCue);
-    if (idx >= 0) {
-      for (let k = idx + 1; k < Math.min(thumbCues.length, idx + 8); k++) {
-        const u = thumbCues[k]?.url;
-        if (u && !urls.includes(u)) { urls.push(u); break; }
-      }
-    }
-    for (const u of urls) {
-      if (loadedSpritesRef.current.has(u)) continue;
-      loadedSpritesRef.current.add(u);
-      const img = new Image();
-      img.decoding = "async";
-      img.onload = () => {
-        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-          setSpriteDims((prev) => (prev[u]?.w === img.naturalWidth && prev[u]?.h === img.naturalHeight
-            ? prev
-            : { ...prev, [u]: { w: img.naturalWidth, h: img.naturalHeight } }));
-        }
-      };
-      img.onerror = () => { loadedSpritesRef.current.delete(u); };
-      img.src = u;
-    }
-  }, [hoverCue, thumbCues]);
-
-  const hoverSpriteStyle = useMemo(() => {
-    if (!hoverCue) return null;
-    return spriteBgStyle(hoverCue, spriteDims[hoverCue.url]);
-  }, [hoverCue, spriteDims]);
-
-  const hoverSegment = useMemo(() => {
-    if (hoverTime == null || !segmentMarkers.length || !(duration > 0)) return null;
-    const pad = Math.max(1, duration * 0.005);
-    return segmentMarkers.find((m) => hoverTime >= m.start - pad && hoverTime <= m.end + pad) || null;
-  }, [hoverTime, segmentMarkers, duration]);
-
-  const pctFromEvent = (pt) => {
-    const rect = progressBarRef.current?.getBoundingClientRect();
-    if (!rect) return 0;
-    const { pos, len } = alongPlayer(pt, rect);
-    return len ? Math.min(1, Math.max(0, pos / len)) : 0;
-  };
-
-  const showScrubAt = (pt) => {
-    if (!duration) return;
-    const pct = pctFromEvent(pt);
-    const t = pct * duration;
-    setHoverPct(pct * 100);
-    setHoverTime(t);
-    if (thumbCues.length) return;
-    ensurePreview();
-    if (previewSeekTimer.current) clearTimeout(previewSeekTimer.current);
-    previewSeekTimer.current = setTimeout(() => {
-      const pv = previewRef.current;
-      if (pv) { try { pv.currentTime = Math.max(0, Math.min(t, (pv.duration || duration) - 0.2)); } catch { /* ignore */ } }
-    }, 140);
-  };
-
-  const pct = duration ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
-  const bufPct = duration ? Math.min(100, Math.max(0, (bufferedEnd / duration) * 100)) : 0;
-
-  return (
-    <div className="relative mb-2 sm:mb-4 touch-land:mb-1">
-      {/* Scrub thumbnail preview (like Netflix/Hotstar) */}
-      <div
-        className="absolute bottom-7 -translate-x-1/2 pointer-events-none z-10 transition-opacity duration-100"
-        style={{ left: `clamp(4.5rem, ${hoverPct}%, calc(100% - 4.5rem))`, opacity: hoverTime != null ? 1 : 0 }}
-      >
-        <div
-          className={`relative w-32 sm:w-44 ${hoverCue?.w && hoverCue?.h ? "" : "aspect-video"} rounded-lg overflow-hidden border border-white/25 bg-black shadow-2xl`}
-          style={hoverCue?.w && hoverCue?.h ? { aspectRatio: `${hoverCue.w} / ${hoverCue.h}` } : undefined}
-        >
-          {(backdrop || poster) && <img src={backdrop || poster} alt="" className="absolute inset-0 w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
-          {hoverSpriteStyle ? (
-            <div className="absolute inset-0 w-full h-full" style={hoverSpriteStyle} />
-          ) : (
-            <video ref={previewRef} muted playsInline className="absolute inset-0 w-full h-full object-cover transition-opacity duration-150" style={{ opacity: previewHasFrame ? 1 : 0 }}
-              onSeeked={onPreviewReady} onLoadedData={onPreviewReady} />
-          )}
-        </div>
-        <div className="text-center text-[11px] font-black text-white mt-1 drop-shadow whitespace-nowrap">
-          {formatTime(hoverTime || 0)}
-          {hoverSegment && <span className="ml-1.5 text-amber-300 font-bold">· {hoverSegment.label}</span>}
-        </div>
-      </div>
-      <div className="flex justify-between text-[10px] font-semibold mb-1.5 px-1 text-white/70">
-        <span>{formatTime(currentTime)}</span>
-        <span>{formatTime(duration)}</span>
-      </div>
-      <div ref={progressBarRef} className="relative py-3.5 sm:py-2.5 touch-land:py-3 cursor-pointer group/progress"
-        style={{ touchAction: "none" }}
-        onPointerDown={(e) => {
-          if (e.pointerType === "mouse" && e.button !== 0) return;
-          scrubbingRef.current = true;
-          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
-          onBumpControls(true);
-          showScrubAt(e);
-        }}
-        onPointerMove={(e) => {
-          if (scrubbingRef.current) onBumpControls(true);
-          if (scrubbingRef.current || e.pointerType === "mouse") showScrubAt(e);
-        }}
-        onPointerUp={(e) => {
-          if (!scrubbingRef.current) return;
-          scrubbingRef.current = false;
-          if (duration) onSeekTo(pctFromEvent(e) * duration);
-          if (e.pointerType !== "mouse") setHoverTime(null);
-        }}
-        onPointerCancel={() => { scrubbingRef.current = false; setHoverTime(null); }}
-        onMouseLeave={() => { if (!scrubbingRef.current) setHoverTime(null); }}>
-        <div className="relative h-[4px] group-hover/progress:h-[6px] w-full bg-white/25 rounded-full transition-all">
-          <div className="absolute inset-y-0 left-0 rounded-full bg-white/45 transition-[width] duration-200" style={{ width: `${bufPct}%` }} />
-          {segmentMarkers.map((seg) => (
-            <div
-              key={seg.kind}
-              aria-hidden="true"
-              className="absolute inset-y-0 bg-amber-300/75 rounded-sm pointer-events-none z-[1]"
-              style={{ left: `${seg.leftPct}%`, width: `${seg.widthPct}%` }}
-            />
-          ))}
-          <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-[#1f80e0] to-[#2ba4ff] z-[2]" style={{ width: `${pct}%` }} />
-          {hoverTime != null && <div className="absolute inset-y-0 w-px bg-white/70 z-[3]" style={{ left: `${hoverPct}%` }} />}
-          <div className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 -ml-[7px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] group-hover/progress:scale-110 transition-transform z-[4]"
-            style={{ left: `${pct}%` }} />
-        </div>
-      </div>
-    </div>
-  );
-});
 
 const VideoPlayer = ({ 
   src, 
@@ -800,7 +633,7 @@ const VideoPlayer = ({
   const currentIndex = Number(currentEpisodeIndex);
   const hasPrevEpisode = Array.isArray(episodes) && currentIndex > 0;
   const hasNextEpisode = Array.isArray(episodes) && currentIndex < episodes.length - 1;
-  const epSeason = (ep, i) => ep.season_number || ep.season || 1;
+  const epSeason = (ep) => ep.season_number || ep.season || 1;
   const seasonNumbers = [...new Set((episodes || []).map((e) => e.season_number || e.season || 1))].sort((a, b) => a - b);
   const currentSeason = episodes[currentIndex]?.season_number || episodes[currentIndex]?.season || 1;
   const activeSeason = selectedSeason != null ? selectedSeason : currentSeason;
@@ -864,7 +697,7 @@ const VideoPlayer = ({
     : [];
   const switchVersion = (v, remember = true) => {
     if (!v || v.url === src) return;
-    if (remember) { try { localStorage.setItem(AUDIO_PREF_KEY, v.lang); } catch {} }
+    if (remember) { try { localStorage.setItem(AUDIO_PREF_KEY, v.lang); } catch { /* ignore */ } }
     if (partyActiveRef.current) {
       needsPartySnapRef.current = true;
       localLangSwitchRef.current = true;
@@ -1230,7 +1063,7 @@ const VideoPlayer = ({
       }
       if (!bestEnd) bestEnd = b.end(b.length - 1);
       setBufferedEnd(bestEnd);
-    } catch {}
+    } catch { /* ignore */ }
   }, []);
 
   const applyLocalSeek = useCallback((targetSec, { autoResume = false } = {}) => {
@@ -1781,8 +1614,8 @@ const VideoPlayer = ({
     appliedSubRef.current = false;     // new source → re-apply default subtitle
     langBarShownRef.current = false;   // new source → offer the language bar again
     // tear down the old scrub-preview so it re-inits against the new source
-    if (previewHlsRef.current) { try { previewHlsRef.current.destroy(); } catch {} previewHlsRef.current = null; }
-    if (previewRef.current) { try { previewRef.current.removeAttribute("src"); delete previewRef.current.dataset.ready; } catch {} }
+    if (previewHlsRef.current) { try { previewHlsRef.current.destroy(); } catch { /* ignore */ } previewHlsRef.current = null; }
+    if (previewRef.current) { try { previewRef.current.removeAttribute("src"); delete previewRef.current.dataset.ready; } catch { /* ignore */ } }
     setPreviewHasFrame(false);
 
     if (isHlsUrl(src) && Hls.isSupported()) {
@@ -1952,7 +1785,7 @@ const VideoPlayer = ({
         const tracks = allAudio(h);
         if (!tracks.length) return;
         let saved = "";
-        try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch {}
+        try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch { /* ignore */ }
         const prefs = [resumeAudioLangRef.current, saved, preferredAudioLang].filter(Boolean);
         for (const pref of prefs) {
           const idx = tracks.findIndex((t) => audioMatchesLang(t, pref));
@@ -1973,7 +1806,7 @@ const VideoPlayer = ({
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         applyPreferredAudio(hls);
         if (resumeAt > 1 && (videoRef.current?.currentTime || 0) < resumeAt - 2) {
-          try { hls.startLoad(resumeAt); } catch {}
+          try { hls.startLoad(resumeAt); } catch { /* ignore */ }
         }
         if (smallScreen) {
           const cap = (hls.levels || []).reduce(
@@ -1992,7 +1825,7 @@ const VideoPlayer = ({
         /* Short notice stream — destroy without ever playing (respects MovieBox admin toggle). */
         if (shouldBlockNoticeDuration(dur, live)) {
           console.warn('[VideoPlayer] Blocked short notice stream (' + Math.round(dur) + 's), refreshing source');
-          try { hls.destroy(); } catch {}
+          try { hls.destroy(); } catch { /* ignore */ }
           hlsRef.current = null;
           refreshRef.current?.(0);
           return;
@@ -2034,7 +1867,7 @@ const VideoPlayer = ({
         pending = setTimeout(() => {
           pending = null;
           const from = at ?? videoRef.current?.currentTime ?? -1;
-          try { hls.startLoad(from > 1 ? from : -1); } catch {}
+          try { hls.startLoad(from > 1 ? from : -1); } catch { /* ignore */ }
           const v = videoRef.current;
           if (v && !v.paused) v.play().catch(() => {});
         }, backoff);
@@ -2120,7 +1953,7 @@ const VideoPlayer = ({
         if (document.visibilityState !== "visible") return;
         const v = videoRef.current;
         if (!v) return;
-        if (v.readyState < 3) { try { hls.startLoad(v.currentTime); } catch {} }
+        if (v.readyState < 3) { try { hls.startLoad(v.currentTime); } catch { /* ignore */ } }
         if (!v.paused) v.play().catch(() => {});
       };
       document.addEventListener("visibilitychange", onWake);
@@ -2148,7 +1981,7 @@ const VideoPlayer = ({
       import("shaka-player/dist/shaka-player.compiled.js").then((mod) => {
         const shaka = mod.default || mod;
         if (destroyed || !videoRef.current) return;
-        try { shaka.polyfill.installAll(); } catch {}
+        try { shaka.polyfill.installAll(); } catch { /* ignore */ }
         const player = new shaka.Player(videoRef.current);
         shakaRef.current = player;
         const clearKeys = {};
@@ -2169,7 +2002,7 @@ const VideoPlayer = ({
 
       return () => {
         destroyed = true;
-        if (shakaRef.current) { try { shakaRef.current.destroy(); } catch {} shakaRef.current = null; }
+        if (shakaRef.current) { try { shakaRef.current.destroy(); } catch { /* ignore */ } shakaRef.current = null; }
         setReconnecting(false);
       };
     } else {
@@ -2281,7 +2114,7 @@ const VideoPlayer = ({
     }
     pickAudio(hlsRef.current, audioTracks[i]);
     setCurrentAudioTrackId(i);
-    try { localStorage.setItem(AUDIO_PREF_KEY, audioTracks[i]?.lang || audioTracks[i]?.name || ""); } catch {}
+    try { localStorage.setItem(AUDIO_PREF_KEY, audioTracks[i]?.lang || audioTracks[i]?.name || ""); } catch { /* ignore */ }
   };
   // End the intro: fade the language bar out, then let the player controls slide in.
   const endLangIntro = () => {
@@ -2342,7 +2175,7 @@ const VideoPlayer = ({
     if (!streamLangKey || streamLangShownRef.current === streamLangKey) return;
     streamLangShownRef.current = streamLangKey;
     let saved = "";
-    try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch {}
+    try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch { /* ignore */ }
     const prefs = [resumeAudioLangRef.current, saved, preferredAudioLang].filter(Boolean);
     let want = null;
     for (const pref of prefs) {
@@ -2426,7 +2259,7 @@ const VideoPlayer = ({
   // Clean up the hidden scrub-preview hls + timer on unmount.
   useEffect(() => () => {
     if (previewSeekTimer.current) clearTimeout(previewSeekTimer.current);
-    if (previewHlsRef.current) { try { previewHlsRef.current.destroy(); } catch {} }
+    if (previewHlsRef.current) { try { previewHlsRef.current.destroy(); } catch { /* ignore */ } }
   }, []);
 
   const togglePlay = useCallback(() => {
@@ -3203,7 +3036,7 @@ const VideoPlayer = ({
           const v = videoRef.current; if (!v) return;
           if (shouldBlockNoticeDuration(v.duration)) {
             console.warn('[VideoPlayer] Blocked short notice video (' + Math.round(v.duration) + 's) via onTimeUpdate');
-            try { v.pause(); } catch {}
+            try { v.pause(); } catch { /* ignore */ }
             refreshRef.current?.(0);
             return;
           }
@@ -3215,7 +3048,7 @@ const VideoPlayer = ({
           const v = videoRef.current; if (!v) return;
           if (shouldBlockNoticeDuration(v.duration)) {
             console.warn('[VideoPlayer] Blocked short notice video (' + Math.round(v.duration) + 's) via onDurationChange');
-            try { v.pause(); } catch {}
+            try { v.pause(); } catch { /* ignore */ }
             refreshRef.current?.(0);
             return;
           }
@@ -3226,7 +3059,7 @@ const VideoPlayer = ({
           // Notice video guard (respects MovieBox admin toggle).
           if (shouldBlockNoticeDuration(v.duration)) {
             console.warn('[VideoPlayer] Blocked short notice video (' + Math.round(v.duration) + 's) via loadedmetadata');
-            try { v.pause(); } catch {}
+            try { v.pause(); } catch { /* ignore */ }
             refreshRef.current?.(0);
             return;
           }
@@ -3237,7 +3070,7 @@ const VideoPlayer = ({
             syncVideoToPartyRef.current?.();
           } else if (startTime > 1 && !didSeekRef.current && startTime < v.duration - 5
               && Math.abs(v.currentTime - startTime) > 2) {
-            try { v.currentTime = startTime; } catch {}
+            try { v.currentTime = startTime; } catch { /* ignore */ }
           }
           didSeekRef.current = true;
         }}
@@ -3245,7 +3078,7 @@ const VideoPlayer = ({
         onPlaying={() => {
           const v = videoRef.current;
           if (v && shouldBlockNoticeDuration(v.duration)) {
-            try { v.pause(); } catch {}
+            try { v.pause(); } catch { /* ignore */ }
             refreshRef.current?.(0);
             return;
           }
@@ -3255,7 +3088,7 @@ const VideoPlayer = ({
         onPlay={() => {
           const v = videoRef.current;
           if (v && shouldBlockNoticeDuration(v.duration)) {
-            try { v.pause(); } catch {}
+            try { v.pause(); } catch { /* ignore */ }
             refreshRef.current?.(0);
             return;
           }

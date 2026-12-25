@@ -11,7 +11,7 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import { Link, useSearchParams, useNavigationType } from "react-router-dom";
-import { Helmet } from "react-helmet";
+import { Helmet } from "react-helmet-async";
 import { ArrowLeft, Clock, BookOpen, ExternalLink, RefreshCw, Newspaper } from "lucide-react";
 import { sanitizeArticle } from "../utils/sanitizeHtml";
 import { useGoBack } from "./BackBar";

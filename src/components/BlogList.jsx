@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
-import { Helmet } from "react-helmet";
+import { Helmet } from "react-helmet-async";
 import { Search, RefreshCw, ChevronLeft, ChevronRight, Newspaper, Clock } from "lucide-react";
 import { absUrl } from "../utils/seo";
 import { backendUrl } from "../utils/api";

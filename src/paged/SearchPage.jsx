@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useContext, useCallback } from "rea
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
 import { MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
-import { Helmet } from "react-helmet";
+import { Helmet } from "react-helmet-async";
 import { Loader2, Play, X, TrendingUp, Globe, ListVideo, Volume2, VolumeX, ChevronLeft } from "lucide-react";
 import { vpsBackendUrl } from "../utils/api";
 import { LANDSCAPE_GRID, POSTER_SHELL } from "../utils/posterGrid";
