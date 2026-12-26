@@ -19,11 +19,18 @@ import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkip
 import { parseThumbsVtt } from "../utils/thumbSprites";
 import { isTvDevice } from "../utils/tvMode";
 import { pickAudioGapNudge, collectWarmableLangUrls } from "../utils/langSwitch";
+import {
+  AUDIO_BOOST_LEVELS,
+  clampAudioBoost,
+  nextAudioBoostLevel,
+  formatAudioBoostLabel,
+  canUseWebAudioDirectly,
+} from "../utils/audioBoost";
 
 const thumbsVttCache = new Map();
 import {
   Settings, Zap,
-  Volume1, Loader2, Check, Music, Layers, Activity, Languages,
+  Volume1, Loader2, Check, Music, Layers, Activity,
   Timer, Captions, X as CloseIcon, UploadCloud, ListVideo, ChevronRight,
   Clock, Layers3, Sparkles, MonitorPlay, MessageSquare, ChevronUp, Plus,
   Lock, Unlock, Sun, Ratio, PictureInPicture2, Cast, Users, Copy, Crown, LogOut, Smile
@@ -428,6 +435,129 @@ const VideoPlayer = ({
     return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 1;
   });
   const [isMuted, setIsMuted] = useState(() => Boolean(loadPlayerPrefs().isMuted));
+  const [audioBoost, setAudioBoost] = useState(() => clampAudioBoost(loadPlayerPrefs().audioBoost));
+  const [boostWarning, setBoostWarning] = useState("");
+  const audioBoostRefVal = useRef(audioBoost);
+  audioBoostRefVal.current = audioBoost;
+  const boostSrcRef = useRef(src);
+  boostSrcRef.current = src;
+  const boostWarnTimerRef = useRef(0);
+  const audioGraphRef = useRef({ video: null, ctx: null, source: null, gain: null, compressor: null });
+
+  const flashBoostWarning = useCallback((msg) => {
+    setBoostWarning(msg);
+    clearTimeout(boostWarnTimerRef.current);
+    boostWarnTimerRef.current = setTimeout(() => setBoostWarning(""), 3500);
+  }, []);
+
+  const syncAudioBoostGraph = useCallback(async (targetGain, { probeCors = false } = {}) => {
+    const norm = clampAudioBoost(targetGain);
+    const v = videoRef.current;
+    if (!v) return false;
+
+    if (audioGraphRef.current.video && audioGraphRef.current.video !== v) {
+      try { audioGraphRef.current.ctx?.close?.(); } catch { /* ignore */ }
+      audioGraphRef.current = { video: null, ctx: null, source: null, gain: null, compressor: null };
+    }
+
+    if (norm <= 1) {
+      const { gain, ctx } = audioGraphRef.current;
+      if (gain && ctx) {
+        try { gain.gain.setTargetAtTime(1, ctx.currentTime, 0.02); } catch { gain.gain.value = 1; }
+      }
+      setBoostWarning("");
+      return true;
+    }
+
+    if (audioGraphRef.current.video === v && audioGraphRef.current.gain && audioGraphRef.current.ctx) {
+      const { ctx, gain } = audioGraphRef.current;
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      try { gain.gain.setTargetAtTime(norm, ctx.currentTime, 0.02); } catch { gain.gain.value = norm; }
+      return true;
+    }
+
+    const streamUrl = v.currentSrc || v.src || boostSrcRef.current || "";
+    if (!streamUrl) return false;
+
+    const attachGraph = () => {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return false;
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaElementSource(v);
+      const gain = ctx.createGain();
+      gain.gain.value = norm;
+      // Soft limiter after gain prevents harsh clipping when boosting dialogue/SFX.
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -3;
+      compressor.knee.value = 6;
+      compressor.ratio.value = 12;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.15;
+      source.connect(gain);
+      gain.connect(compressor);
+      compressor.connect(ctx.destination);
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      audioGraphRef.current = { video: v, ctx, source, gain, compressor };
+      setBoostWarning("");
+      return true;
+    };
+
+    if (canUseWebAudioDirectly(streamUrl, window.location.origin) || v.crossOrigin === "anonymous") {
+      try { return attachGraph(); } catch { return false; }
+    }
+
+    if (!probeCors) return false;
+
+    const initialSrc = boostSrcRef.current;
+    const ctrl = new AbortController();
+    const abortTid = setTimeout(() => ctrl.abort(), 2500);
+    try {
+      const res = await fetch(streamUrl, { method: "HEAD", mode: "cors", signal: ctrl.signal });
+      clearTimeout(abortTid);
+      if (!res.ok && res.type !== "cors") throw new Error("CORS rejected");
+      if (videoRef.current !== v || boostSrcRef.current !== initialSrc) return false;
+      const at = v.currentTime || 0;
+      const wasPlaying = !v.paused;
+      v.crossOrigin = "anonymous";
+      v.src = streamUrl;
+      v.addEventListener("loadedmetadata", () => {
+        if (at > 1) {
+          try { v.currentTime = at; } catch { /* ignore */ }
+        }
+        if (wasPlaying) v.play().catch(() => {});
+      }, { once: true });
+      return attachGraph();
+    } catch {
+      clearTimeout(abortTid);
+      setAudioBoost(1);
+      savePlayerPrefs({ audioBoost: 1 });
+      flashBoostWarning("Audio boost is unavailable for this direct server");
+      return false;
+    }
+  }, [flashBoostWarning]);
+
+  const handleSelectAudioBoost = useCallback((nextGain) => {
+    const norm = clampAudioBoost(nextGain);
+    setAudioBoost(norm);
+    savePlayerPrefs({ audioBoost: norm });
+    if (norm > 1 && isMuted) {
+      setIsMuted(false);
+      savePlayerPrefs({ isMuted: false });
+      if (volume === 0) {
+        setVolume(1);
+        savePlayerPrefs({ volume: 1 });
+      }
+    }
+    syncAudioBoostGraph(norm, { probeCors: norm > 1 });
+  }, [isMuted, volume, syncAudioBoostGraph]);
+
+  useEffect(() => () => {
+    clearTimeout(boostWarnTimerRef.current);
+    if (audioGraphRef.current.ctx) {
+      try { audioGraphRef.current.ctx.close(); } catch { /* ignore */ }
+      audioGraphRef.current = { video: null, ctx: null, source: null, gain: null, compressor: null };
+    }
+  }, []);
   const [autoMutedNotice, setAutoMutedNotice] = useState(false);
   useEffect(() => { if (!isMuted) setAutoMutedNotice(false); }, [isMuted]);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
@@ -2400,15 +2530,6 @@ const VideoPlayer = ({
     return () => clearTimeout(tid);
   }, [isPlaying, siblingLangUrlsKey]);
 
-  const hasMultiLang = audioTracks.length > 1 || streamLangs || extraLangs.length > 0;
-  const activeLangChipLabel = streamLangs && playingVersion
-    ? versionLangName(playingVersion)
-    : audioTracks[currentAudioTrackId]
-      ? formatAudioLabel(audioTracks[currentAudioTrackId], audioTracks)
-      : playingVersion
-        ? versionLangName(playingVersion)
-        : "Audio";
-
   // Report active audio language & multi-language availability to parent once known or changed.
   const playingVersionLang = playingVersion?.lang || "";
   useEffect(() => {
@@ -3101,6 +3222,36 @@ const VideoPlayer = ({
      click. Speed/legacy menus stay bottom-right. */
   const topAnchoredMenu = showSettings === 'quality' || showSettings === 'audiosubs' || showSettings === 'party';
 
+  const audioBoostPanel = (
+    <div className="mx-3 mt-1 mb-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-[10px] font-black uppercase tracking-[0.15em] text-white/45">Audio Boost</span>
+        <span className={`text-[11px] font-bold ${audioBoost > 1 ? 'text-blue-400' : 'text-white/50'}`}>
+          {audioBoost > 1 ? formatAudioBoostLabel(audioBoost) : 'Off'}
+        </span>
+      </div>
+      <div className="grid grid-cols-5 gap-1">
+        {AUDIO_BOOST_LEVELS.map((lvl) => (
+          <button
+            key={lvl}
+            type="button"
+            onClick={() => handleSelectAudioBoost(lvl)}
+            className={`py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+              audioBoost === lvl
+                ? 'bg-blue-500 text-white'
+                : 'bg-white/5 text-white/75 hover:bg-white/15 hover:text-white'
+            }`}
+          >
+            {lvl === 1 ? 'Off' : `${Math.round(lvl * 100)}%`}
+          </button>
+        ))}
+      </div>
+      {boostWarning && (
+        <p className="mt-1.5 text-[11px] text-amber-300/90 leading-snug">{boostWarning}</p>
+      )}
+    </div>
+  );
+
   /* Short label beside the top-right Quality button — the level playing now. */
   const playingHeight = levels[playingLevel]?.height;
   const qualityLabel = (() => {
@@ -3219,7 +3370,7 @@ const VideoPlayer = ({
       {/* cursor-none while the HUD is hidden — otherwise the pointer sits on top
           of a fullscreen movie forever */}
       <style>{subtitleCss("video.anchorhd-video", subStyle)}</style>
-      <video ref={videoRef} webkit-playsinline="true" preload="auto"
+      <video key={isHlsUrl(src) || (src || "").includes(".mpd") ? "mse" : "native"} ref={videoRef} webkit-playsinline="true" preload="auto"
         className={`anchorhd-video w-full h-full ${videoFitClass} bg-black transition-transform duration-300 ${showControls && !locked ? "cursor-pointer" : (locked && lockHint ? "cursor-default" : "cursor-none")}`}
         style={aspectMode === "zoom" ? { transform: "scale(1.18)" } : undefined}
         playsInline autoPlay
@@ -3240,6 +3391,7 @@ const VideoPlayer = ({
           setVideoReadyForCheck(true);
           applyInitialResumeSeek(videoRef.current);
           syncBuffered(videoRef.current);
+          if (audioBoostRefVal.current > 1) syncAudioBoostGraph(audioBoostRefVal.current);
           if (partyActiveRef.current && needsPartySnapRef.current) {
             syncVideoToPartyRef.current?.();
           }
@@ -3311,6 +3463,7 @@ const VideoPlayer = ({
             refreshRef.current?.(0);
             return;
           }
+          if (audioBoostRefVal.current > 1) syncAudioBoostGraph(audioBoostRefVal.current);
           setMovieEnded(false);
           setIsPlaying(true);
         }}
@@ -3730,6 +3883,7 @@ const VideoPlayer = ({
                       )}
                     </div>
                   </div>
+                  {audioBoostPanel}
                   <label className="flex items-center gap-2 mx-3 my-2 px-3 py-2 rounded-lg border border-dashed border-white/15 hover:border-blue-500/50 cursor-pointer text-white/70 hover:text-white transition-all">
                     <UploadCloud size={16}/><span className="text-xs font-medium">Upload subtitle (.srt / .vtt)</span>
                     <input type="file" accept=".vtt,.srt,text/vtt,application/x-subrip" className="hidden" onChange={handleSubtitleUpload} />
@@ -3812,6 +3966,7 @@ const VideoPlayer = ({
                   <span className="text-sm font-medium">{versionLangName(v)}</span>{v.lang === playingVersion.lang && <Check size={16} className="text-blue-400"/>}
                 </button>
               ))}
+              {showSettings === 'audio' && audioBoostPanel}
               {showSettings === 'party' && (
                 <div className="px-4 py-3 space-y-3">
                   <div className="flex items-center justify-between border-b border-white/10 pb-2">
@@ -4383,35 +4538,12 @@ const VideoPlayer = ({
             className={`min-h-11 min-w-11 flex items-center justify-center gap-2 transition-colors active:scale-95 ${showSettings === 'audiosubs' ? 'text-blue-400' : 'text-white hover:text-white/80'}`}>
             <MessageSquare className="w-5 h-5 sm:w-[22px] sm:h-[22px]" strokeWidth={1.75} />
             <span className="hidden sm:inline text-sm sm:text-base font-medium whitespace-nowrap">Audio &amp; Subtitles</span>
-          </button>
-          {hasMultiLang && (
-            <button
-              type="button"
-              onClick={() => {
-                setShowSettings(null);
-                setLangIntro(false);
-                if (showLangBar) {
-                  if (langBarTimer.current) clearTimeout(langBarTimer.current);
-                  setShowLangBar(false);
-                } else {
-                  setShowLangBar(true);
-                  scheduleEndLangIntro(8000);
-                }
-                bumpControls(true);
-              }}
-              aria-label="Switch audio language"
-              className={`min-h-11 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border transition-colors active:scale-95 ${
-                showLangBar
-                  ? 'bg-white text-black border-white font-bold'
-                  : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
-              }`}
-            >
-              <Languages className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" />
-              <span className="text-xs sm:text-sm font-semibold whitespace-nowrap max-w-[84px] truncate">
-                {activeLangChipLabel}
+            {audioBoost > 1 && (
+              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/40 text-[10px] font-bold text-blue-300 leading-none">
+                {formatAudioBoostLabel(audioBoost)}
               </span>
-            </button>
-          )}
+            )}
+          </button>
           {/* Next Episode, with the episode's card on hover, as Hotstar has it (host/solo only). */}
           {hasNextEpisode && !isPartyGuest && (
             <div className="relative hidden sm:block" onMouseEnter={() => holdNextCard(true)} onMouseLeave={() => holdNextCard(false)}>
@@ -4673,19 +4805,42 @@ const VideoPlayer = ({
                     savePlayerPrefs({ isMuted: nextMuted });
                     if (touch) armVolumeHide();
                   }}
-                  className="hover:text-blue-500 transition-colors active:scale-90">{isMuted ? <VolumeX className="w-[22px] h-[22px] sm:w-7 sm:h-7"/> : <Volume2 className="w-[22px] h-[22px] sm:w-7 sm:h-7"/>}</button>
+                  className="relative hover:text-blue-500 transition-colors active:scale-90">
+                  {isMuted ? <VolumeX className="w-[22px] h-[22px] sm:w-7 sm:h-7"/> : <Volume2 className="w-[22px] h-[22px] sm:w-7 sm:h-7"/>}
+                  {audioBoost > 1 && !isMuted && (
+                    <span className="absolute -top-1.5 -right-2 px-1 rounded-full bg-blue-500 text-white text-[9px] font-black leading-[13px] pointer-events-none">
+                      {audioBoost}x
+                    </span>
+                  )}
+                </button>
                 {/* Slides out beside the speaker — on hover with a mouse, on a tap
                     on a phone — drawn as JioHotstar's: a thin track filled blue up
                     to the level, a white knob. Up unmutes; to nothing mutes. */}
                 {/* h-6 and inner padding: overflow-hidden (for the slide) would
                     otherwise crop the round knob to the 4px track's height. */}
-                <div className={`flex items-center h-6 overflow-hidden transition-all duration-300 ${
-                  showVolumeSlider ? "ml-2 w-28 md:w-36 opacity-100 px-2" : "w-0 opacity-0 px-0"}`}>
+                <div className={`flex items-center gap-1.5 h-7 overflow-hidden transition-all duration-300 ${
+                  showVolumeSlider ? "ml-2 w-40 md:w-52 opacity-100 px-2" : "w-0 opacity-0 px-0"}`}>
                     <input type="range" min="0" max="1" step="0.01" aria-label="Volume"
                       value={isMuted ? 0 : volume}
                       onChange={(e) => { const v = parseFloat(e.target.value); setVolume(v); setIsMuted(v === 0); savePlayerPrefs({ volume: v, isMuted: v === 0 }); armVolumeHide(); }}
-                      className="hs-volume w-full cursor-pointer"
+                      className="hs-volume flex-1 min-w-0 cursor-pointer"
                       style={{ "--fill": `${Math.round((isMuted ? 0 : volume) * 100)}%` }} />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectAudioBoost(nextAudioBoostLevel(audioBoost));
+                        armVolumeHide();
+                      }}
+                      aria-label={`Audio boost ${formatAudioBoostLabel(audioBoost)}`}
+                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-tight border transition-colors ${
+                        audioBoost > 1
+                          ? "bg-blue-500 text-white border-blue-400"
+                          : "bg-white/10 text-white/80 border-white/15 hover:bg-white/20"
+                      }`}
+                    >
+                      {formatAudioBoostLabel(audioBoost, { short: true })}
+                    </button>
                 </div>
             </div>
           </div>
