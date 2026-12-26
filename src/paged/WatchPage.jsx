@@ -22,6 +22,7 @@ import { toast } from "react-toastify";
 import { Helmet } from "react-helmet-async";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
 import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, refreshProviderStream, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
+import { pickFailoverCandidate, classifyProvider, canonicalLang, displayLangName, itemHasLang } from "../utils/streamFailover";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -1447,6 +1448,50 @@ const WatchHtmlPage = () => {
     setFinalSource(maybeProxy(url));
   }, [currentOverlayEp, movieMeta, episodes.length, backendUrl, resolveStreamLink, maybeProxy, nextTmdbStream]);
 
+  // Silent failover when buffering >40s: shift HDPlay4u -> MoviBox -> Castle -> next,
+  // preserving playback timestamp and matching current audio language when present.
+  const handleBufferFailover = useCallback(async (atSeconds, activeLangHint = "") => {
+    const cur = tmdbIterRef.current;
+    if (!cur) return;
+    const failed = cur.items[cur.at];
+    if (failed) failed.bad = true;
+
+    const preferredLang = activeLangHint || resumeAudioLang || preferredAudioLang || "";
+    let candidate = pickFailoverCandidate(cur.items, {
+      failedItem: failed,
+      preferredLang,
+      extraPrefLang: preferredAudioLang,
+    });
+
+    while ((!candidate || classifyProvider(candidate) === "other") && !cur.done) {
+      const pulled = await pullTmdbStream(cur);
+      if (!pulled || tmdbIterRef.current !== cur) break;
+      candidate = pickFailoverCandidate(cur.items, {
+        failedItem: failed,
+        preferredLang,
+        extraPrefLang: preferredAudioLang,
+      });
+      if (classifyProvider(candidate) === "moviebox") break;
+    }
+
+    if (!candidate || tmdbIterRef.current !== cur) return;
+    const nextIdx = cur.items.indexOf(candidate);
+    if (nextIdx >= 0) cur.at = nextIdx;
+
+    const canonTarget = canonicalLang(preferredLang);
+    if (canonTarget && itemHasLang(candidate, canonTarget)) {
+      setSessionAudioLang(displayLangName(canonTarget));
+    } else if (preferredAudioLang && itemHasLang(candidate, preferredAudioLang)) {
+      setSessionAudioLang(displayLangName(preferredAudioLang));
+    } else {
+      setSessionAudioLang("");
+    }
+
+    setTmdbSources(cur.items.filter((x) => !x.bad));
+    setResumeStart(atSeconds || 0);
+    setFinalSource(candidate.url);
+  }, [resumeAudioLang, preferredAudioLang, pullTmdbStream]);
+
   /* ── Continue Watching: throttled progress save (10s) + immediate on pause/unmount/hide/language change ── */
   const { handleAudioInfo, handleProgressWithAudio: handleProgress } = usePlayerAudioSync({
     initialAudioLang: resumeAudioLang,
@@ -2634,6 +2679,7 @@ const WatchHtmlPage = () => {
                   resumeAudioLang={resumeAudioLang}
                   onAudioInfo={handlePlayerAudioInfo}
                   onRefreshSource={refreshSource}
+                  onBufferFailover={handleBufferFailover}
                   sources={tmdbSources}
                   onSourceSelect={selectTmdbSource}
                   onBackClick={closeOverlay}

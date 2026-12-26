@@ -24,6 +24,7 @@ import {
   getBufferAheadSeconds,
   shouldRevivePreload,
 } from "../utils/streamBuffer";
+import { shouldTriggerBufferFailover } from "../utils/streamFailover";
 import {
   AUDIO_BOOST_LEVELS,
   clampAudioBoost,
@@ -267,6 +268,7 @@ const VideoPlayer = ({
   openPartyOnMount = false,   // open Watch together panel cleanly after party restart
   subtitles = null,           // optional [{ name, lang, url, isDefault }] for non-HLS sources (Castle / MP4)
   thumbsVttUrl = "",          // optional WebVTT storyboard URL (e.g. HDPlay4u seek thumbnails)
+  onBufferFailover = null,    // optional (atSeconds, activeLang) => silent switch after >=40s buffering
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -276,6 +278,12 @@ const VideoPlayer = ({
   const appliedAudioRef = useRef(false);   // auto-pick preferred audio once per source
   const onAudioInfoRef = useRef(onAudioInfo);
   onAudioInfoRef.current = onAudioInfo;
+  const bufferFailoverRef = useRef(onBufferFailover);
+  bufferFailoverRef.current = onBufferFailover;
+  const userPausedRef = useRef(false);
+  const stalledSinceRef = useRef(0);
+  const lastBufferEvtRef = useRef(0);
+  const failoverFiredForSrcRef = useRef("");
   const resumeAudioLangRef = useRef(resumeAudioLang);
   resumeAudioLangRef.current = resumeAudioLang;
   const lastAudioReportKeyRef = useRef("");
@@ -417,6 +425,12 @@ const VideoPlayer = ({
     const t = setTimeout(() => setShowBuffering(true), src ? 400 : 0);
     return () => clearTimeout(t);
   }, [isBuffering, src]);
+  useEffect(() => {
+    userPausedRef.current = false;
+    stalledSinceRef.current = src ? Date.now() : 0;
+    lastBufferEvtRef.current = stalledSinceRef.current;
+    failoverFiredForSrcRef.current = "";
+  }, [src]);
   const [currentTime, setCurrentTime] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -1302,6 +1316,7 @@ const VideoPlayer = ({
         return;
       }
       if (v) {
+        userPausedRef.current = false;
         if (action.position != null && Math.abs((v.currentTime || 0) - action.position) > 0.5) {
           applyLocalSeek(action.position);
         }
@@ -1315,6 +1330,8 @@ const VideoPlayer = ({
     }
 
     if (action.type === "pause") {
+      userPausedRef.current = true;
+      stalledSinceRef.current = 0;
       const pos = action.position ?? (v?.currentTime || 0);
       if (v) {
         try { v.pause(); } catch { /* ignore */ }
@@ -2579,6 +2596,51 @@ const VideoPlayer = ({
 
   // Report active audio language & multi-language availability to parent once known or changed.
   const playingVersionLang = playingVersion?.lang || "";
+
+  // Silent 40s buffering failover: if current server stalls/stutters >=40s while actively playing, hand off cleanly.
+  useEffect(() => {
+    if (!src || movieEnded) return undefined;
+    if (isBuffering && !userPausedRef.current && !document.hidden) {
+      const now = Date.now();
+      if (!stalledSinceRef.current) stalledSinceRef.current = now;
+      lastBufferEvtRef.current = now;
+    }
+    const tid = setInterval(() => {
+      if (!bufferFailoverRef.current || failoverFiredForSrcRef.current === src) return;
+      if (userPausedRef.current || document.hidden) {
+        stalledSinceRef.current = 0;
+        return;
+      }
+      const v = videoRef.current;
+      const now = Date.now();
+      const activelyStalled = isBuffering || (v && !v.paused && v.readyState < 3);
+      if (activelyStalled) {
+        if (!stalledSinceRef.current) stalledSinceRef.current = now;
+        lastBufferEvtRef.current = now;
+      } else if (v && !v.paused && v.readyState >= 3 && now - lastBufferEvtRef.current >= 5000) {
+        stalledSinceRef.current = 0;
+      }
+      if (shouldTriggerBufferFailover({
+        stalledSinceMs: stalledSinceRef.current,
+        nowMs: now,
+        thresholdMs: 40_000,
+        userPaused: userPausedRef.current,
+        hidden: document.hidden,
+        ended: movieEnded,
+      })) {
+        failoverFiredForSrcRef.current = src;
+        const track = currentAudioTrackId >= 0 ? audioTracks[currentAudioTrackId] : null;
+        const langHint = streamLangs && playingVersionLang
+          ? playingVersionLang
+          : (track?.lang || track?.name || playingVersionLang || resumeAudioLangRef.current || preferredAudioLang || "");
+        const pos = (v && Number.isFinite(v.currentTime) && v.currentTime > 1)
+          ? v.currentTime
+          : (startTimeRef.current || 0);
+        bufferFailoverRef.current(pos, langHint);
+      }
+    }, 2000);
+    return () => clearInterval(tid);
+  }, [src, isBuffering, movieEnded, currentAudioTrackId, audioTracks, streamLangs, playingVersionLang, preferredAudioLang]);
   useEffect(() => {
     if (!src || !onAudioInfoRef.current) return;
     if (pendingAutoSwitchUrlRef.current) {
