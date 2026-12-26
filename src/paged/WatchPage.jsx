@@ -21,7 +21,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet-async";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, refreshProviderStream, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -1376,11 +1376,45 @@ const WatchHtmlPage = () => {
   /* ── Re-sign an expired stream URL and carry on from the same second.
      Our R2 links are signed for 24h; if one is rejected mid-playback the
      player asks for a fresh one instead of dying. ── */
+  const lastProviderRefreshRef = useRef({ key: "", at: 0 });
   const refreshSource = useCallback(async (atSeconds) => {
-    // AnchorHD by TMDB: a refused stream is not re-signed — the next source plays.
+    // AnchorHD by TMDB: if a working provider's signed URL expired mid-movie (>=60s played),
+    // re-mint fresh URLs from that same provider first before dropping to the next fallback.
     if (tmdbIterRef.current) {
       const cur = tmdbIterRef.current;
       const failed = cur.items[cur.at];
+      const playedSeconds = Number(atSeconds) || 0;
+      if (failed && playedSeconds >= 60) {
+        const refreshKey = failed.url || failed.name || "active";
+        const recentlyRefreshed = lastProviderRefreshRef.current.key === refreshKey
+          && Date.now() - lastProviderRefreshRef.current.at < 45_000;
+        if (!recentlyRefreshed) {
+          lastProviderRefreshRef.current = { key: refreshKey, at: Date.now() };
+          const isTv = movieMeta?.content_type === "tv" || episodes.length > 0 || Boolean(currentOverlayEp);
+          const fresh = await refreshProviderStream({
+            tmdbId: movieMeta?.tmdb_id || "",
+            imdbId: movieMeta?.imdb_id || "",
+            type: isTv ? "tv" : "movie",
+            season: currentOverlayEp?.season || 1,
+            episode: currentOverlayEp?.episodeNumberInSeason || currentOverlayEp?.episode || 1,
+            title: titleForSearch(movieMeta?.title || "").name || movieMeta?.title || "",
+            year: movieMeta?.year || titleForSearch(movieMeta?.title || "").year || "",
+            backendUrl,
+          }, failed).catch(() => null);
+          if (fresh?.url && tmdbIterRef.current === cur) {
+            const nextUrl = fresh.url === failed.url
+              ? `${fresh.url}${fresh.url.includes("?") ? "&" : "?"}_r=${Date.now()}`
+              : fresh.url;
+            const updated = { ...failed, ...fresh, url: nextUrl, bad: false };
+            cur.items[cur.at] = updated;
+            lastProviderRefreshRef.current = { key: nextUrl, at: Date.now() };
+            setTmdbSources(cur.items.filter((x) => !x.bad));
+            setResumeStart(playedSeconds);
+            setFinalSource(nextUrl);
+            return;
+          }
+        }
+      }
       if (failed) {
         failed.bad = true;   // never offered again from this search
         const prov = /^Castle\b/i.test(failed.name || "") ? "castle"
@@ -1411,7 +1445,7 @@ const WatchHtmlPage = () => {
     if (!url) return;
     setResumeStart(atSeconds || 0);
     setFinalSource(maybeProxy(url));
-  }, [currentOverlayEp, movieMeta, resolveStreamLink, maybeProxy, nextTmdbStream]);
+  }, [currentOverlayEp, movieMeta, episodes.length, backendUrl, resolveStreamLink, maybeProxy, nextTmdbStream]);
 
   /* ── Continue Watching: throttled progress save (10s) + immediate on pause/unmount/hide/language change ── */
   const { handleAudioInfo, handleProgressWithAudio: handleProgress } = usePlayerAudioSync({

@@ -20,6 +20,11 @@ import { parseThumbsVtt } from "../utils/thumbSprites";
 import { isTvDevice } from "../utils/tvMode";
 import { pickAudioGapNudge, collectWarmableLangUrls } from "../utils/langSwitch";
 import {
+  computeBufferProfile,
+  getBufferAheadSeconds,
+  shouldRevivePreload,
+} from "../utils/streamBuffer";
+import {
   AUDIO_BOOST_LEVELS,
   clampAudioBoost,
   nextAudioBoostLevel,
@@ -1858,11 +1863,11 @@ const VideoPlayer = ({
         : (link.downlink ? Math.max(500e3, Math.min(proxied ? 2.5e6 : Infinity, link.downlink * 1e6 * 0.7))
                          : fallbackEst);
 
-      const tier = saveData ? "saveData" : proxied ? "proxied" : "direct";
-      // Deep lookahead buffer (up to 5-10 min like Bingr) so temporary CDNs dips never stall playback.
-      const maxBufLen = saveData ? 16 : proxied ? (smallScreen ? 20 : 30) : (smallScreen ? 90 : 300);
-      const maxMaxBufLen = saveData ? 30 : proxied ? (smallScreen ? 60 : 120) : (smallScreen ? 300 : 600);
-      const maxBufSizeMb = saveData ? 20 : proxied ? (smallScreen ? 36 : 60) : (smallScreen ? 90 : 220);
+      const { tier, maxBufLen, maxMaxBufLen, maxBufSizeMb, backBufferLength } = computeBufferProfile({
+        proxied,
+        smallScreen,
+        saveData,
+      });
 
       const partyStartAt = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -1888,7 +1893,7 @@ const VideoPlayer = ({
         maxBufferLength: maxBufLen,
         maxMaxBufferLength: maxMaxBufLen,
         maxBufferSize: maxBufSizeMb * 1000 * 1000,
-        backBufferLength: smallScreen ? 20 : 60,
+        backBufferLength,
         maxBufferHole: 0.5,
         maxFragLookUpTolerance: 0.2,
         maxStarvationDelay: 4,
@@ -2116,20 +2121,40 @@ const VideoPlayer = ({
         backoff = Math.min(8000, Math.round(backoff * 1.8));
       };
 
+      let lastAuthRefreshAt = 0;
       hls.on(Hls.Events.ERROR, (_, data) => {
+        const status = data?.response?.code;
+        if (status === 401 || status === 403 || status === 410) {
+          const now = Date.now();
+          if (now - lastAuthRefreshAt > 8000) {
+            lastAuthRefreshAt = now;
+            refreshRef.current?.(videoRef.current?.currentTime || 0);
+          }
+          if (!data?.fatal) return;
+        }
         if (!data?.fatal) {
+          if (data?.details === Hls.ErrorDetails.BUFFER_FULL_ERROR) {
+            // MSE quota reached (~15-20m on mobile/TV): evict old watched frames and prevent
+            // hls.js from permanently collapsing ahead preloading for the rest of the movie.
+            const v = videoRef.current;
+            const cur = v?.currentTime || 0;
+            if (cur > 10) {
+              try {
+                hls.trigger(Hls.Events.BUFFER_FLUSHING, { startOffset: 0, endOffset: cur - 6, type: null });
+              } catch { /* ignore */ }
+            }
+            const minHealthy = saveData ? 16 : Math.max(45, Math.round(maxBufLen * 0.6));
+            if (hls.config.maxBufferLength < minHealthy) {
+              hls.config.maxBufferLength = minHealthy;
+            }
+            try { hls.startLoad(cur > 0 ? cur : -1); } catch { /* ignore */ }
+            return;
+          }
           if (data?.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
             const v = videoRef.current;
             if (!v || v.readyState < 3) setIsBuffering(true);
           }
           return;
-        }
-        const status = data.response?.code;
-        // A signed R2 URL that has expired can only be fixed by minting a new one.
-        if (status === 401 || status === 403 || status === 410) {
-          // Ask the page for a freshly signed URL, and still retry this one in
-          // case the rejection was transient.
-          refreshRef.current?.(videoRef.current?.currentTime || 0);
         }
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           mediaRetries++;
@@ -2184,11 +2209,33 @@ const VideoPlayer = ({
       window.addEventListener("online", onOnline);
 
       /* Watchdog: never abort a 1080p segment that is still actively downloading;
-         only restart the loader if idle-stalled or stalled beyond 14 s. */
-      let lastT = 0, stuck = 0;
+         kick idle preloading if ahead buffer drains while active, or unstick playback stalls. */
+      let lastT = 0, stuck = 0, lowBufTicks = 0;
       const watchdog = setInterval(() => {
         const v = videoRef.current;
-        if (!v || v.paused || v.seeking || v.ended) { stuck = 0; return; }
+        if (!v || v.paused || v.seeking || v.ended) { stuck = 0; lowBufTicks = 0; return; }
+        const bufferAhead = getBufferAheadSeconds(v.buffered, v.currentTime);
+        if (shouldRevivePreload({
+          paused: v.paused,
+          seeking: v.seeking,
+          ended: v.ended,
+          loadStopped,
+          fragInFlight,
+          currentTime: v.currentTime,
+          duration: v.duration,
+          bufferAhead,
+        })) {
+          lowBufTicks += 1;
+          if (lowBufTicks >= 2) {
+            lowBufTicks = 0;
+            const minHealthy = saveData ? 16 : Math.max(45, Math.round(maxBufLen * 0.6));
+            if (hls.config.maxBufferLength < minHealthy) hls.config.maxBufferLength = minHealthy;
+            try { hls.startLoad(v.currentTime + bufferAhead); } catch { /* ignore */ }
+          }
+        } else {
+          lowBufTicks = 0;
+        }
+
         if (v.currentTime > lastT + 0.05) { lastT = v.currentTime; stuck = 0; return; }
         stuck += 1;
         const kickAt = fragInFlight ? 7 : 3; // 14 s while downloading 1080p, 6 s if idle

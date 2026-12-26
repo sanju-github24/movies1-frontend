@@ -247,7 +247,8 @@ const moviboxHls = (o) => async () => {
   const tv = o.type === "tv";
   const qs = new URLSearchParams({
     tmdb: String(o.tmdbId), type: tv ? "tv" : "movie",
-    ...(tv ? { se: String(o.season), ep: String(o.episode) } : {})
+    ...(tv ? { se: String(o.season), ep: String(o.episode) } : {}),
+    ...(o.refresh ? { refresh: "1" } : {}),
   });
   const d = await getJson(`${o.backendUrl}/api/mbhls/title?${qs}`, 30000);
   const fastStart = Boolean(d?.pinned || d?.cached);
@@ -454,6 +455,7 @@ const castle = (o) => async () => {
     ...(o.tmdbId ? { tmdb: String(o.tmdbId) } : {}),
     type: o.type || "movie",
     ...(o.type === "tv" ? { season: String(o.season), episode: String(o.episode) } : {}),
+    ...(o.refresh ? { refresh: "1" } : {}),
   });
   const d = await getJson(`${o.backendUrl}/api/castle/resolve?${qs}`, 20000);
   if (!d?.ok || !Array.isArray(d.servers)) return null;
@@ -484,6 +486,7 @@ const hdplay4u = (o) => async () => {
     ...(o.year ? { year: String(o.year) } : {}),
     type: o.type || "movie",
     ...(o.type === "tv" ? { season: String(o.season), episode: String(o.episode) } : {}),
+    ...(o.refresh ? { refresh: "1" } : {}),
   });
   const d = await getJson(`${o.backendUrl}/api/hdplay4u/resolve?${qs}`, 20000);
   if (!d?.ok || !Array.isArray(d.streams) || !d.streams.length) return null;
@@ -834,6 +837,36 @@ export async function* hdplay4uStreams({ tmdbId, imdbId = "", type = "movie", se
       ...(c.thumbsSpriteUrl ? { thumbsSpriteUrl: c.thumbsSpriteUrl } : {}),
     };
   }
+}
+
+/**
+ * Re-mint fresh signed stream URLs for an active provider (hdplay4u / castle / moviebox)
+ * when mid-movie playback hits token expiration (~15-30m), keeping the same provider & language.
+ */
+export async function refreshProviderStream(o, failedItem) {
+  if (!o?.backendUrl || !failedItem) return null;
+  const label = String(failedItem.name || "");
+  const provider = /^HDPlay4u\b/i.test(label) ? "hdplay4u"
+    : /^Castle\b/i.test(label) ? "castle"
+    : (failedItem.isMoviebox || /^MoviBox\b/i.test(label) || isMovieboxUrl(failedItem.url)) ? "moviebox"
+    : "";
+  if (!provider) return null;
+
+  const opts = { ...o, refresh: true };
+  const fetcher = provider === "hdplay4u" ? hdplay4u(opts)
+    : provider === "castle" ? castle(opts)
+    : moviboxHls(opts);
+  const freshList = await fetcher().catch(() => null);
+  if (!Array.isArray(freshList) || !freshList.length) return null;
+
+  const wantName = label.toLowerCase();
+  const sameFileKind = (x) => Boolean(x.file) === Boolean(failedItem.file);
+  const pool = freshList.filter((x) => x?.url && sameFileKind(x));
+  const candidates = pool.length ? pool : freshList.filter((x) => x?.url);
+  if (!candidates.length) return null;
+
+  return candidates.find((x) => String(x.name || "").toLowerCase() === wantName)
+    || candidates[0];
 }
 
 /* ── 1TamilMV, as its own server ─────────────────────────────────────────
