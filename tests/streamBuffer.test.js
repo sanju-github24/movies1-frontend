@@ -4,6 +4,7 @@ import {
   computeBufferProfile,
   getBufferAheadSeconds,
   shouldRevivePreload,
+  shouldCapAutoQuality720,
 } from "../src/utils/streamBuffer.js";
 
 test("computeBufferProfile keeps persistent forward buffer and bounded backBuffer across tiers", () => {
@@ -30,6 +31,12 @@ test("getBufferAheadSeconds reads contiguous buffered time ahead of current play
   };
   assert.equal(getBufferAheadSeconds(buffered, 1210), 35);
   assert.equal(getBufferAheadSeconds(buffered, 500), 0);
+});
+
+test("shouldCapAutoQuality720 caps small screens and HDPlay4u streams while allowing desktop direct 1080p", () => {
+  assert.equal(shouldCapAutoQuality720({ src: "https://cdn.example/master.m3u8", smallScreen: true }), true);
+  assert.equal(shouldCapAutoQuality720({ src: "https://api.1anchormovies.buzz/api/hdplay4u/master.m3u8?url=x", smallScreen: false }), true);
+  assert.equal(shouldCapAutoQuality720({ src: "https://api.1anchormovies.buzz/api/mbhls/k/master.m3u8", smallScreen: false }), false);
 });
 
 test("shouldRevivePreload detects idle preloading mid-movie and avoids triggering near end or while paused", () => {

@@ -23,6 +23,7 @@ import {
   computeBufferProfile,
   getBufferAheadSeconds,
   shouldRevivePreload,
+  shouldCapAutoQuality720,
 } from "../utils/streamBuffer";
 import { shouldTriggerBufferFailover } from "../utils/streamFailover";
 import {
@@ -2069,7 +2070,7 @@ const VideoPlayer = ({
         if (resumeAt > 1 && (videoRef.current?.currentTime || 0) < resumeAt - 2) {
           try { hls.startLoad(resumeAt); } catch { /* ignore */ }
         }
-        if (smallScreen) {
+        if (shouldCapAutoQuality720({ src, smallScreen })) {
           const cap = lvls.reduce(
             (best, l, i) => (l.height && l.height <= 720 &&
               (best < 0 || l.height >= lvls[best].height) ? i : best), -1);

@@ -1,7 +1,7 @@
 {
-  "versionCode": 2,
-  "versionName": "1.0.2",
-  "notes": "Phone quick-play bar, Android home shortcuts, background music & lock-screen controls, TV remote navigation, and 1-tap APK auto-updates.",
+  "versionCode": 3,
+  "versionName": "1.0.3",
+  "notes": "Direct HDPlay4u CDN Referer bypass in APK for ~2x faster playback, persistent 720p Auto ABR tuning, and smart audio selection.",
   "mobileUrl": "https://www.1anchormovies.buzz/downloads/1AnchorMovies-Mobile.apk",
   "tvUrl": "https://www.1anchormovies.buzz/downloads/1AnchorMovies-TV.apk"
 }

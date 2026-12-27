@@ -26,6 +26,13 @@ export const computeBufferProfile = ({ proxied = false, smallScreen = false, sav
 };
 
 /**
+ * Cap Auto ABR at 720p on small screens or on HDPlay4u streams (whose upstream CDN
+ * currently throttles around 1-2 Mbps); users can still manually select 1080p/4K.
+ */
+export const shouldCapAutoQuality720 = ({ src = "", smallScreen = false } = {}) =>
+  Boolean(smallScreen || /\/api\/hdplay4u\//i.test(src || ""));
+
+/**
  * Determine how many seconds of media remain buffered continuously ahead of `currentTime`.
  */
 export const getBufferAheadSeconds = (buffered, currentTime) => {
