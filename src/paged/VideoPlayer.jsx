@@ -2728,10 +2728,13 @@ const VideoPlayer = ({
     // Single-language stream: wait until stream metadata/tracks confirm single language
     const singleReady = audioTracks.length === 1 || (!isHlsUrl(src) && duration > 0);
     if (!singleReady) return;
-    const key = `${src}|0||`;
+    const singleTrack = audioTracks[0] || (playingVersionLang ? { name: playingVersionLang, lang: NAME_TO_CODE[playingVersionLang.toLowerCase()] || "" } : null)
+      || (originalLanguageRef.current ? { name: originalLanguageRef.current, lang: originalLanguageRef.current } : null);
+    const singleChosen = resolveAudioCodeAndLabel(singleTrack);
+    const key = `${src}|0|${singleChosen?.audioLang || ""}|${singleChosen?.audioLabel || ""}`;
     if (lastAudioReportKeyRef.current !== key) {
       lastAudioReportKeyRef.current = key;
-      onAudioInfoRef.current({ multiLang: false });
+      onAudioInfoRef.current({ multiLang: false, ...(singleChosen || {}) });
     }
   }, [src, sources, audioTracks, currentAudioTrackId, streamLangs, playingVersionLang, extraLangs.length, duration]);
 

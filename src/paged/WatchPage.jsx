@@ -1495,9 +1495,12 @@ const WatchHtmlPage = () => {
   const { handleAudioInfo, handleProgressWithAudio: handleProgress } = usePlayerAudioSync({
     initialAudioLang: resumeAudioLang,
     initialMultiLang: Boolean(savedContinueItem?.multiLang),
-    onProgressTick: (time, duration) => {
+    onProgressTick: (time, duration, _opts, audioInfo) => {
       if (!movieMeta || !(duration > 0) || !(time >= 5)) return;
       const wep = currentOverlayEp;
+      const rawLang = audioInfo?.audioLang || resumeAudioLang || tmdbMeta?.original_language || movieMeta.original_language || "";
+      const audioLabel = displayLangName(audioInfo?.audioLabel || rawLang || "");
+      const audioLang = canonicalLang(rawLang) || String(rawLang || "").slice(0, 24);
       watchTick({
         slug: movieMeta.slug || routeSlug, title: movieMeta.title,
         type: movieMeta.content_type === "tv" ? "tv" : "movie",
@@ -1506,6 +1509,8 @@ const WatchHtmlPage = () => {
         epTitle: wep ? (wep.title || wep.name || "") : "",
         tmdbId: movieMeta.tmdb_id ? String(movieMeta.tmdb_id) : "",
         poster: movieMeta.poster || "", source: activeServer?.name || "AnchorHD",
+        ...(audioLang ? { audioLang } : {}),
+        ...(audioLabel ? { audioLabel } : {}),
       }, time, duration);
     },
     canSave: (time, duration) => {

@@ -182,8 +182,12 @@ export function watchTick(meta, time, duration) {
     if (step > 0 && step <= 3) watch.sec += step;
     watch.pos = time;
     if (duration > 0) watch.dur = duration;
+    const prevLang = watch.meta?.audioLang || watch.meta?.audioLabel || "";
+    const nextLang = meta?.audioLang || meta?.audioLabel || "";
     watch.meta = meta;
-    if (Date.now() - watch.lastSent >= WATCH_EVERY_MS) flushWatch();
+    if ((prevLang && nextLang && prevLang !== nextLang && watch.sec >= 1) || Date.now() - watch.lastSent >= WATCH_EVERY_MS) {
+      flushWatch();
+    }
   } catch { /* never break playback */ }
 }
 

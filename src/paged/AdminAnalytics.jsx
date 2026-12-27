@@ -7,6 +7,7 @@ import {
 import AdminLayout from "../components/AdminLayout";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
+import { displayLangName } from "../utils/audioPref";
 
 /* Admin → Analytics.
  *
@@ -40,6 +41,7 @@ const dur = (s) => {
   if (m < 60) return `${m}m ${s % 60}s`;
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 };
+const watchAudioName = (w) => displayLangName(w?.audioLabel || w?.audioLang || "");
 const ago = (t) => {
   const s = Math.round((Date.now() - new Date(t).getTime()) / 1000);
   if (s < 60) return `${Math.max(s, 0)}s ago`;
@@ -287,6 +289,7 @@ function VisitDetails({ v }) {
                   <a href={`${SITE}/watch/${w.slug}`} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-gray-200 hover:underline">
                     {w.title}{epLabel(w) ? <span className="text-gray-500"> · {epLabel(w)}</span> : null}
                   </a>
+                  {watchAudioName(w) && <span className="rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">{watchAudioName(w)}</span>}
                   {w.lid && <span className="rounded bg-gray-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">{w.lid}</span>}
                   <span className="tabular-nums text-gray-300">{dur(w.seconds)}</span>
                   <Progress w={w} />
@@ -346,7 +349,15 @@ function VisitRow({ v, live }) {
             </>
           ) : v.playing ? (
             <>
-              <div className="flex items-center gap-1.5 truncate text-sm font-semibold text-green-400"><PlayCircle size={14} className="shrink-0" /> <span className="truncate">{v.playing.title}{epLabel(v.playing) ? ` · ${epLabel(v.playing)}` : ""}</span></div>
+              <div className="flex items-center gap-1.5 truncate text-sm font-semibold text-green-400">
+                <PlayCircle size={14} className="shrink-0" />
+                <span className="truncate">{v.playing.title}{epLabel(v.playing) ? ` · ${epLabel(v.playing)}` : ""}</span>
+                {watchAudioName(v.playing) && (
+                  <span className="shrink-0 rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                    {watchAudioName(v.playing)}
+                  </span>
+                )}
+              </div>
               <div className="truncate text-[11px] text-gray-500">watching · {dur(v.playing.seconds)} so far{pct(v.playing) != null ? ` · at ${pct(v.playing)}%` : ""}{v.user ? ` · ${v.user}` : v.vid ? ` · ${vidTag(v.vid)}` : ""}</div>
             </>
           ) : (
@@ -429,6 +440,7 @@ function TitleDetail({ slug, days }) {
               <span className="w-32 truncate text-gray-200">{w.visit?.city || w.visit?.country || "Unknown"}</span>
               <DeviceIcon type={w.visit?.deviceType} size={13} className="shrink-0 text-gray-500" />
               <span className="min-w-0 flex-1 truncate text-gray-400">{w.visit ? deviceText(w.visit) : ""}{w.visit?.user ? ` · ${w.visit.user}` : w.vid ? ` · ${vidTag(w.vid)}` : ""}</span>
+              {watchAudioName(w) && <span className="shrink-0 rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">{watchAudioName(w)}</span>}
               {w.lid && <span className="rounded bg-gray-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">{w.lid}</span>}
               {epLabel(w) && <span className="text-gray-500">{epLabel(w)}</span>}
               <span className="w-16 text-right tabular-nums text-gray-200">{dur(w.seconds)}</span>
@@ -502,6 +514,7 @@ function WatchSection({ days, watchingNow }) {
                               : x.contentType === "live_sports"
                                 ? "Live Sports"
                                 : "Movie"} · /watch/{x.slug}
+                          {Array.isArray(x.languages) && x.languages.length > 0 && ` · ${x.languages.map((l) => displayLangName(l)).filter(Boolean).join(", ")}`}
                         </div>
                       </div>
                     </div>

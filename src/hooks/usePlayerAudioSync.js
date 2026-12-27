@@ -66,6 +66,9 @@ export function usePlayerAudioSync({
     if (!sig || sig === savedLangSigRef.current) return;
 
     const { time, duration } = lastProgressRef.current;
+    if (time >= 0 && duration > 0) {
+      onTickRef.current?.(time, duration, { languageChanged: true }, audioInfoRef.current);
+    }
     if (!canSaveRef.current(time, duration)) return;
 
     const base = buildItemRef.current(time, duration);
@@ -76,13 +79,13 @@ export function usePlayerAudioSync({
   }, [attachAudio]);
 
   const handleProgressWithAudio = useCallback((time, duration, opts = {}) => {
-    onTickRef.current?.(time, duration, opts);
+    const info = audioInfoRef.current;
+    onTickRef.current?.(time, duration, opts, info);
     lastProgressRef.current = { time, duration };
     if (!canSaveRef.current(time, duration)) return;
 
     const base = buildItemRef.current(time, duration);
     if (!base) return;
-    const info = audioInfoRef.current;
     const sig = audioSigOf(info);
     const isNewLang = Boolean(sig && sig !== savedLangSigRef.current);
 
