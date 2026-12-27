@@ -466,6 +466,7 @@ const WatchListPage = () => {
       setUserLangs(langs);
       setFetchLangs(langs);
       try { localStorage.setItem("profile_langs", JSON.stringify(langs)); } catch {}  // player auto-audio
+      if (langs[0]) try { localStorage.setItem("preferred_audio_lang", langs[0]); } catch {}
       if (s?.user && !s.user.user_metadata?.hasSelectedLanguage) setShowLangPopup(true);
       setAuthChecked(true);
     });
@@ -480,6 +481,7 @@ const WatchListPage = () => {
       const { error } = await supabase.auth.updateUser({ data: { languages: userLangs, hasSelectedLanguage: true } });
       if (error) throw error;
       try { localStorage.setItem("profile_langs", JSON.stringify(userLangs)); } catch {}  // player auto-audio
+      if (userLangs[0]) try { localStorage.setItem("preferred_audio_lang", userLangs[0]); } catch {}
       setShowLangPopup(false);
       setFetchLangs(userLangs); // triggers a TMDB refetch scoped to the chosen languages
     } catch (e) { console.error(e); }

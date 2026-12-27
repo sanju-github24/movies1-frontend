@@ -23,6 +23,7 @@ import { Helmet } from "react-helmet-async";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
 import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, refreshProviderStream, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
 import { pickFailoverCandidate, classifyProvider, canonicalLang, displayLangName, itemHasLang } from "../utils/streamFailover";
+import { readProfileLangs } from "../utils/audioPref";
 import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
@@ -803,11 +804,9 @@ const WatchHtmlPage = () => {
     return i >= 0 ? i : 0;
   }, [numberedEpisodes, currentOverlayEp]);
 
-  // Profile language (persisted by WatchListPage) → the player auto-picks that audio.
-  const preferredAudioLang = useMemo(() => {
-    try { const l = JSON.parse(localStorage.getItem("profile_langs") || "[]"); return Array.isArray(l) && l.length ? l[0] : ""; }
-    catch { return ""; }
-  }, []);
+  // Profile languages (persisted by WatchListPage / ProfileSettings) → the player auto-picks in ranked order.
+  const profileLangs = useMemo(() => readProfileLangs(), []);
+  const preferredAudioLang = profileLangs[0] || "";
   const savedContinueItem = useMemo(
     () => continueList.find((x) => x.slug === progressSlug) || (progressSlug ? readOne(progressSlug) : null),
     [continueList, progressSlug]
@@ -2676,6 +2675,8 @@ const WatchHtmlPage = () => {
                   startTime={resumeStart}
                   onProgress={handleProgress}
                   preferredAudioLang={preferredAudioLang}
+                  profileLangs={profileLangs}
+                  originalLanguage={tmdbMeta?.original_language || movieMeta?.original_language || ""}
                   resumeAudioLang={resumeAudioLang}
                   onAudioInfo={handlePlayerAudioInfo}
                   onRefreshSource={refreshSource}

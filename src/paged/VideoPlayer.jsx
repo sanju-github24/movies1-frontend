@@ -26,6 +26,12 @@ import {
 } from "../utils/streamBuffer";
 import { shouldTriggerBufferFailover } from "../utils/streamFailover";
 import {
+  audioTrackMatchesLang,
+  readProfileLangs,
+  resolveSmartAudioIndex,
+  shouldUpdateGlobalAudioPref,
+} from "../utils/audioPref";
+import {
   AUDIO_BOOST_LEVELS,
   clampAudioBoost,
   nextAudioBoostLevel,
@@ -82,15 +88,7 @@ const toVtt = (text) => {
 // like "hin"/"hi")? Compares codes and names loosely so profile prefs "just work".
 const NAME_TO_CODE = { hindi:"hin", tamil:"tam", telugu:"tel", kannada:"kan", malayalam:"mal", english:"eng", bengali:"ben", marathi:"mar", punjabi:"pan", gujarati:"guj", urdu:"urd", odia:"ori", konkani:"kok", assamese:"asm", nepali:"nep" };
 const CODE_2_TO_3 = { hi:"hin", ta:"tam", te:"tel", kn:"kan", ml:"mal", en:"eng", bn:"ben", mr:"mar", pa:"pan", gu:"guj", ur:"urd", or:"ori", as:"asm", ne:"nep" };
-const audioMatchesLang = (track, pref) => {
-  if (!track || !pref) return false;
-  const p = String(pref).toLowerCase().trim();
-  const code = NAME_TO_CODE[p] || p;                    // "hindi" → "hin"
-  const lang = (track.lang || "").toLowerCase();
-  const name = (track.name || "").toLowerCase();
-  return lang === code || lang === p || lang.slice(0, 2) === code.slice(0, 2)
-      || name === p || (NAME_TO_CODE[name] && NAME_TO_CODE[name] === code);
-};
+const audioMatchesLang = audioTrackMatchesLang;
 const AUDIO_PREF_KEY = "preferred_audio_lang";
 // Last sustained throughput (bits/s) — seeds the ABR estimate on the next load so
 // the very first fragment is already the right quality. Separate keys for direct
@@ -246,6 +244,8 @@ const VideoPlayer = ({
   onProgress,         // optional (currentTime, duration) callback for resume/continue-watching
   startTime = 0,      // resume position (seconds) — seek here once the media loads
   preferredAudioLang = "",  // profile language (e.g. "Hindi") → auto-pick that audio track
+  profileLangs = null,      // ordered list of profile languages (defaults to localStorage profile_langs)
+  originalLanguage = "",    // title's original language code/name (smart fallback when default isn't available)
   resumeAudioLang = "",     // per-title saved audio code (e.g. "kan") → overrides global pref
   onAudioInfo = null,       // optional ({ audioLang, audioLabel, multiLang }) when known/changed
   onRefreshSource,    // optional (atSeconds) → parent re-signs an expired stream URL
@@ -286,6 +286,18 @@ const VideoPlayer = ({
   const failoverFiredForSrcRef = useRef("");
   const resumeAudioLangRef = useRef(resumeAudioLang);
   resumeAudioLangRef.current = resumeAudioLang;
+  const effectiveProfileLangs = useMemo(
+    () => (Array.isArray(profileLangs) && profileLangs.length ? profileLangs : readProfileLangs()),
+    [profileLangs],
+  );
+  const profileLangsRef = useRef(effectiveProfileLangs);
+  profileLangsRef.current = effectiveProfileLangs;
+  const preferredAudioLangRef = useRef(preferredAudioLang);
+  preferredAudioLangRef.current = preferredAudioLang;
+  const originalLanguageRef = useRef(originalLanguage);
+  originalLanguageRef.current = originalLanguage;
+  const userPickedStreamLangRef = useRef(false);
+  const firstStreamShownUrlRef = useRef("");
   const lastAudioReportKeyRef = useRef("");
   const pendingAutoSwitchUrlRef = useRef("");
   const appliedSubRef = useRef(false);     // auto-enable default subtitle once per source
@@ -858,7 +870,12 @@ const VideoPlayer = ({
     : [];
   const switchVersion = (v, remember = true) => {
     if (!v || v.url === src) return;
-    if (remember) { try { localStorage.setItem(AUDIO_PREF_KEY, v.lang); } catch { /* ignore */ } }
+    if (remember) {
+      userPickedStreamLangRef.current = true;
+      if (shouldUpdateGlobalAudioPref(profileLangsRef.current)) {
+        try { localStorage.setItem(AUDIO_PREF_KEY, v.lang); } catch { /* ignore */ }
+      }
+    }
     if (partyActiveRef.current) {
       needsPartySnapRef.current = true;
       localLangSwitchRef.current = true;
@@ -2019,13 +2036,16 @@ const VideoPlayer = ({
         if (!tracks.length) return;
         let saved = "";
         try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch { /* ignore */ }
-        const prefs = [resumeAudioLangRef.current, saved, preferredAudioLang].filter(Boolean);
-        for (const pref of prefs) {
-          const idx = tracks.findIndex((t) => audioMatchesLang(t, pref));
-          if (idx >= 0) {
-            if (playingAudioIndex(h, tracks) !== idx) { pickAudio(h, tracks[idx]); setCurrentAudioTrackId(idx); }
-            break;
-          }
+        const { index } = resolveSmartAudioIndex(tracks, {
+          resumeAudioLang: resumeAudioLangRef.current,
+          profileLangs: profileLangsRef.current,
+          preferredAudioLang: preferredAudioLangRef.current,
+          savedAudioLang: saved,
+          originalLanguage: originalLanguageRef.current,
+        });
+        if (index >= 0 && playingAudioIndex(h, tracks) !== index) {
+          pickAudio(h, tracks[index]);
+          setCurrentAudioTrackId(index);
         }
         appliedAudioRef.current = true;
       };
@@ -2455,7 +2475,9 @@ const VideoPlayer = ({
     clearAudioSwitchGuard();
     pickAudio(h, target);
     setCurrentAudioTrackId(i);
-    try { localStorage.setItem(AUDIO_PREF_KEY, target.lang || target.name || ""); } catch { /* ignore */ }
+    if (shouldUpdateGlobalAudioPref(profileLangsRef.current)) {
+      try { localStorage.setItem(AUDIO_PREF_KEY, target.lang || target.name || ""); } catch { /* ignore */ }
+    }
 
     if (h) {
       try { h.startLoad(Math.max(0, at - 0.1)); } catch { /* ignore */ }
@@ -2549,32 +2571,47 @@ const VideoPlayer = ({
      stream, and offering the bar again after every pick would be noise. The
      title is known by its first version. The viewer's saved language plays
      straight away when the title has it. */
-  const streamLangKey = streamLangs ? (sources[0]?.url || "") : "";
+  const streamLangKey = streamLangs ? `${sources[0]?.url || ""}|${langOptions.map((v) => v.lang).join(",")}` : "";
   const streamLangShownRef = useRef("");
   useEffect(() => {
+    const firstUrl = sources[0]?.url || "";
+    if (firstUrl && firstStreamShownUrlRef.current !== firstUrl) {
+      firstStreamShownUrlRef.current = firstUrl;
+      userPickedStreamLangRef.current = false;
+    }
     if (!streamLangKey || streamLangShownRef.current === streamLangKey) return;
     streamLangShownRef.current = streamLangKey;
-    let saved = "";
-    try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch { /* ignore */ }
-    const prefs = [resumeAudioLangRef.current, saved, preferredAudioLang].filter(Boolean);
-    let want = null;
-    for (const pref of prefs) {
-      want = langOptions.find((v) => audioMatchesLang({ name: v.lang, lang: NAME_TO_CODE[v.lang.toLowerCase()] || "" }, pref));
-      if (want) break;
+    if (!userPickedStreamLangRef.current) {
+      let saved = "";
+      try { saved = localStorage.getItem(AUDIO_PREF_KEY) || ""; } catch { /* ignore */ }
+      const langCandidates = langOptions.map((v) => ({
+        name: v.lang,
+        lang: NAME_TO_CODE[v.lang.toLowerCase()] || "",
+      }));
+      const { index } = resolveSmartAudioIndex(langCandidates, {
+        resumeAudioLang: resumeAudioLangRef.current,
+        profileLangs: profileLangsRef.current,
+        preferredAudioLang: preferredAudioLangRef.current,
+        savedAudioLang: saved,
+        originalLanguage: originalLanguageRef.current,
+      });
+      const want = index >= 0 ? langOptions[index] : null;
+      // Never yank a playing stream mid-party or well into playback; switch cleanly during startup load.
+      if (!partyActiveRef.current && want && want.url !== src && (videoRef.current?.currentTime || 0) < 15) {
+        pendingAutoSwitchUrlRef.current = want.url;
+        switchVersion(want, false);
+      }
     }
-    // Never yank a playing stream mid-party when background sources populate; offer the language bar quietly instead.
-    if (!partyActiveRef.current && want && want.url !== src) {
-      pendingAutoSwitchUrlRef.current = want.url;
-      switchVersion(want, false);
+    if (!langBarShownRef.current) {
+      langBarShownRef.current = true;
+      setLangIntro(!partyActiveRef.current);
+      setShowLangBar(true);
+      if (!partyActiveRef.current) {
+        setShowControls(false);
+        showControlsRef.current = false;
+      }
+      scheduleEndLangIntro(5000);
     }
-    langBarShownRef.current = true;
-    setLangIntro(!partyActiveRef.current);
-    setShowLangBar(true);
-    if (!partyActiveRef.current) {
-      setShowControls(false);
-      showControlsRef.current = false;
-    }
-    scheduleEndLangIntro(5000);
   }, [streamLangKey]);
 
   // Pre-warm sibling language HLS manifests once playback stabilizes so language switching doesn't choke startup.

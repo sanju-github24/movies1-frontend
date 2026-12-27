@@ -1,55 +1,22 @@
-const LANG_ALIASES = {
-  hi: "hindi", hin: "hindi", hindi: "hindi", "हिंदी": "hindi",
-  te: "telugu", tel: "telugu", telugu: "telugu", "తెలుగు": "telugu",
-  ta: "tamil", tam: "tamil", tamil: "tamil", "தமிழ்": "tamil",
-  kn: "kannada", kan: "kannada", kannada: "kannada", "ಕನ್ನಡ": "kannada",
-  ml: "malayalam", mal: "malayalam", malayalam: "malayalam", "മലയാളം": "malayalam",
-  en: "english", eng: "english", english: "english",
-  bn: "bengali", ben: "bengali", bengali: "bengali", bangla: "bengali", "বাংলা": "bengali",
-  mr: "marathi", mar: "marathi", marathi: "marathi", "मराठी": "marathi",
-  pa: "punjabi", pan: "punjabi", punjabi: "punjabi", "ਪੰਜਾਬੀ": "punjabi",
-  gu: "gujarati", guj: "gujarati", gujarati: "gujarati", "ગુજરાતી": "gujarati",
-  ur: "urdu", urd: "urdu", urdu: "urdu", "اردو": "urdu",
-  or: "odia", ori: "odia", odia: "odia", "ଓଡ଼ିଆ": "odia",
-  ko: "korean", kor: "korean", korean: "korean",
-  ja: "japanese", jpn: "japanese", japanese: "japanese",
-};
+import { canonicalLang, displayLangName } from "./audioPref.js";
 
-const CANON_TITLE = {
-  hindi: "Hindi",
-  telugu: "Telugu",
-  tamil: "Tamil",
-  kannada: "Kannada",
-  malayalam: "Malayalam",
-  english: "English",
-  bengali: "Bengali",
-  marathi: "Marathi",
-  punjabi: "Punjabi",
-  gujarati: "Gujarati",
-  urdu: "Urdu",
-  odia: "Odia",
-  korean: "Korean",
-  japanese: "Japanese",
-};
+export { canonicalLang, displayLangName };
 
-/**
- * Normalize an ISO code, English name, or native-script language label into a canonical lowercase name.
- */
-export const canonicalLang = (raw) => {
-  const s = String(raw || "").trim().toLowerCase();
-  if (!s) return "";
-  if (LANG_ALIASES[s]) return LANG_ALIASES[s];
-  for (const [alias, canon] of Object.entries(LANG_ALIASES)) {
-    if (alias.length <= 3) continue;
-    if (s.includes(alias)) return canon;
-  }
-  const firstTok = s.split(/[\s,·•|()/]+/)[0];
-  return LANG_ALIASES[firstTok] || "";
-};
-
-export const displayLangName = (canonOrRaw) => {
-  const c = canonicalLang(canonOrRaw);
-  return (c && CANON_TITLE[c]) || String(canonOrRaw || "").trim();
+const FAILOVER_WORD_ALIASES = {
+  hindi: ["hindi", "hin", "हिंदी"],
+  telugu: ["telugu", "tel", "తెలుగు"],
+  tamil: ["tamil", "tam", "தமிழ்"],
+  kannada: ["kannada", "kan", "ಕನ್ನಡ"],
+  malayalam: ["malayalam", "mal", "മലയാളം"],
+  english: ["english", "eng"],
+  bengali: ["bengali", "ben", "bangla", "বাংলা"],
+  marathi: ["marathi", "mar", "मराठी"],
+  punjabi: ["punjabi", "pan", "ਪੰਜਾਬੀ"],
+  gujarati: ["gujarati", "guj", "ગુજરાતી"],
+  urdu: ["urdu", "urd", "اردو"],
+  odia: ["odia", "ori", "oriya", "ଓଡ଼ିଆ"],
+  korean: ["korean", "kor"],
+  japanese: ["japanese", "jpn"],
 };
 
 /**
@@ -81,8 +48,8 @@ export const itemHasLang = (item, targetLang) => {
     }
   }
   const name = String(item.name || "").toLowerCase();
-  for (const [alias, canon] of Object.entries(LANG_ALIASES)) {
-    if (canon !== target || alias.length <= 2) continue;
+  const aliases = FAILOVER_WORD_ALIASES[target] || [target];
+  for (const alias of aliases) {
     if (new RegExp(`(?:^|[^a-z])${alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z])`, "i").test(name) || name.includes(alias)) {
       return true;
     }

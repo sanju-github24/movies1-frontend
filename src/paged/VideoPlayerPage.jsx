@@ -307,6 +307,7 @@ const VideoPlayerPage = () => {
               currentEpisodeIndex={passedState?.currentEpisodeIndex}
               onEpisodeClick={passedState?.onEpisodeClick}
               startTime={resumeStartTime}
+              originalLanguage={(movieRow || passedMovieMeta)?.original_language || ""}
               resumeAudioLang={resumeAudioLang}
               onAudioInfo={handlePlayerAudioInfo}
               onProgress={handleProgressWithAudio}
