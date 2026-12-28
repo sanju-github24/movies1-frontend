@@ -14,20 +14,24 @@ import { backendUrl as apiBase } from "../utils/api";
 
 const RELAY = import.meta.env.VITE_DL_RELAY || "";
 
-/** The title's files: { loading, files }. A title from the latest releases
+/** The title's files: { loading, files, screenshots }. A title from the latest releases
     is known by its TMDB id; any other is searched for by name and year. */
 export function useTamilmv(tmdbId, contentType, title = "", year = "") {
-  const [state, setState] = useState({ loading: !!(tmdbId || title), files: [] });
+  const [state, setState] = useState({ loading: !!(tmdbId || title), files: [], screenshots: [] });
   useEffect(() => {
-    if (!tmdbId && !title) { setState({ loading: false, files: [] }); return; }
+    if (!tmdbId && !title) { setState({ loading: false, files: [], screenshots: [] }); return; }
     let alive = true;
-    setState({ loading: true, files: [] });
+    setState({ loading: true, files: [], screenshots: [] });
     const type = contentType === "tv" ? "tv" : "movie";
     const qs = new URLSearchParams({ tmdb: `${type}:${tmdbId || 0}`, title: title || "", year: String(year || "") });
     fetch(`${apiBase}/api/fresh/files?${qs}`)
       .then((r) => r.json())
-      .then((d) => alive && setState({ loading: false, files: Array.isArray(d?.files) ? d.files : [] }))
-      .catch(() => alive && setState({ loading: false, files: [] }));
+      .then((d) => alive && setState({
+        loading: false,
+        files: Array.isArray(d?.files) ? d.files : [],
+        screenshots: Array.isArray(d?.screenshots) ? d.screenshots : [],
+      }))
+      .catch(() => alive && setState({ loading: false, files: [], screenshots: [] }));
     return () => { alive = false; };
   }, [tmdbId, contentType, title, year]);
   return state;

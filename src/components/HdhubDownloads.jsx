@@ -22,19 +22,24 @@ const viaRelay = (url, name) => {
 
    useHdhub() fetches; the parent holds it, beside useBollyflix. */
 
-/** The matching post's files: { loading, post, files }. */
+/** The matching post's files: { loading, post, files, screenshots }. */
 export function useHdhub(title, year = "", imdb = "") {
-  const [state, setState] = useState({ loading: !!(title || imdb), post: null, files: [] });
+  const [state, setState] = useState({ loading: !!(title || imdb), post: null, files: [], screenshots: [] });
 
   useEffect(() => {
-    if (!title && !imdb) { setState({ loading: false, post: null, files: [] }); return; }
+    if (!title && !imdb) { setState({ loading: false, post: null, files: [], screenshots: [] }); return; }
     let alive = true;
-    setState({ loading: true, post: null, files: [] });
+    setState({ loading: true, post: null, files: [], screenshots: [] });
     const qs = new URLSearchParams({ q: title || "", year: String(year || ""), imdb: imdb || "" });
     fetch(`${apiBase}/api/hdhub/files?${qs}`)
       .then((r) => r.json())
-      .then((d) => alive && setState({ loading: false, post: d.post || null, files: d.files || [] }))
-      .catch(() => alive && setState({ loading: false, post: null, files: [] }));
+      .then((d) => alive && setState({
+        loading: false,
+        post: d.post || null,
+        files: d.files || [],
+        screenshots: Array.isArray(d?.screenshots) ? d.screenshots : [],
+      }))
+      .catch(() => alive && setState({ loading: false, post: null, files: [], screenshots: [] }));
     return () => { alive = false; };
   }, [title, year, imdb]);
 

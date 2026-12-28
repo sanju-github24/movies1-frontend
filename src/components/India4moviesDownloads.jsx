@@ -32,22 +32,26 @@ const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, "
 
    useIndia4movies() fetches; the parent holds it, beside useHdhub. */
 
-/** The title's posts: { loading, posts }. */
+/** The title's posts: { loading, posts, screenshots }. */
 export function useIndia4movies(title, year = "", tv = false) {
-  const [state, setState] = useState({ loading: !!title, posts: [] });
+  const [state, setState] = useState({ loading: !!title, posts: [], screenshots: [] });
 
   useEffect(() => {
-    if (!title) { setState({ loading: false, posts: [] }); return; }
+    if (!title) { setState({ loading: false, posts: [], screenshots: [] }); return; }
     let alive = true;
-    setState({ loading: true, posts: [] });
+    setState({ loading: true, posts: [], screenshots: [] });
     /* A series is asked for as one: its posts are "… Season 1", which a
        film's search leaves out. tv "any" — a search box, which cannot tell —
        takes both. */
     const qs = new URLSearchParams({ q: title, year: String(year || ""), ...(tv ? { type: tv === "any" ? "any" : "tv" } : {}) });
     fetch(`${apiBase}/api/i4m/files?${qs}`)
       .then((r) => r.json())
-      .then((d) => alive && setState({ loading: false, posts: (d.posts || []).filter((p) => p.files?.length) }))
-      .catch(() => alive && setState({ loading: false, posts: [] }));
+      .then((d) => alive && setState({
+        loading: false,
+        posts: (d.posts || []).filter((p) => p.files?.length),
+        screenshots: Array.isArray(d?.screenshots) ? d.screenshots : [],
+      }))
+      .catch(() => alive && setState({ loading: false, posts: [], screenshots: [] }));
     return () => { alive = false; };
   }, [title, year, tv]);
 

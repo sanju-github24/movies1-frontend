@@ -26,19 +26,19 @@ function pickPost(results, title, year) {
   return scored[0]?.r || null;
 }
 
-/** The matching post's Google Drive files: { loading, post, files }. */
+/** The matching post's Google Drive files: { loading, post, files, screenshots }. */
 export function useBollyflix(title, year = "") {
-  const [state, setState] = useState({ loading: !!title, post: null, files: [] });
+  const [state, setState] = useState({ loading: !!title, post: null, files: [], screenshots: [] });
 
   useEffect(() => {
-    if (!title) { setState({ loading: false, post: null, files: [] }); return; }
+    if (!title) { setState({ loading: false, post: null, files: [], screenshots: [] }); return; }
     let alive = true;
-    setState({ loading: true, post: null, files: [] });
+    setState({ loading: true, post: null, files: [], screenshots: [] });
     (async () => {
       try {
         const s = await fetch(`${apiBase}/api/bollyflix/search?q=${encodeURIComponent(nameOf(title))}`).then((r) => r.json());
         const post = pickPost(s.results || [], title, year);
-        if (!post) { if (alive) setState({ loading: false, post: null, files: [] }); return; }
+        if (!post) { if (alive) setState({ loading: false, post: null, files: [], screenshots: [] }); return; }
         const p = await fetch(`${apiBase}/api/bollyflix/post?url=${encodeURIComponent(post.url)}`).then((r) => r.json());
         /* Google Drive where there is one. A series post has none — each
            quality is a "Download Links" page listing its episodes — so a file
@@ -51,9 +51,14 @@ export function useBollyflix(title, year = "") {
             return drive.length ? { ...f, links: drive, kind: "Google Drive" } : { ...f, links: (f.links || []).slice(0, 1), kind: f.links?.[0]?.name || "Download" };
           })
           .filter((f) => f.links.length);
-        if (alive) setState({ loading: false, post, files });
+        if (alive) setState({
+          loading: false,
+          post,
+          files,
+          screenshots: Array.isArray(p?.screenshots) ? p.screenshots : [],
+        });
       } catch {
-        if (alive) setState({ loading: false, post: null, files: [] });
+        if (alive) setState({ loading: false, post: null, files: [], screenshots: [] });
       }
     })();
     return () => { alive = false; };

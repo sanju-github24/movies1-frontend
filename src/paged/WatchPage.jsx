@@ -32,12 +32,14 @@ import BollyflixDownloads, { useBollyflix } from "../components/BollyflixDownloa
 import HdhubDownloads, { useHdhub } from "../components/HdhubDownloads";
 import India4moviesDownloads, { useIndia4movies } from "../components/India4moviesDownloads";
 import TamilmvDownloads, { useTamilmv } from "../components/TamilmvDownloads";
+import CamScreenshotsModal from "../components/CamScreenshotsModal";
+import { bundleCamScreenshots } from "../utils/camScreenshots";
 import MoviboxFrame from "../components/MoviboxFrame";
 import LiveViewer from "../components/LiveViewer";
 import { absUrl, jsonLd, titleForSearch, downloadFacets, facetPhrase, languagesFrom, humanList } from "../utils/seo.js";
 import {
   Loader2, Star, Play, ShieldCheck, ArrowLeft, List, MonitorPlay, Video, Zap, Database, Clock, Globe, AlertCircle, ChevronDown, Monitor, Cpu, Download, X, Languages, Settings, Eye, Film, Tv2, Shield, Signal, Users, VolumeX, Volume2, Pause,
-  Search, LayoutList, LayoutGrid, ArrowDownNarrowWide, ArrowUpNarrowWide, ChevronUp, Plus, Check, GripVertical
+  Search, LayoutList, LayoutGrid, ArrowDownNarrowWide, ArrowUpNarrowWide, ChevronUp, Plus, Check, GripVertical, Camera
 } from "lucide-react";
 
 /* ===== Safe URI ===== */
@@ -501,6 +503,7 @@ const WatchHtmlPage = () => {
   const [loading, setLoading] = useState(true);
   const [movieMeta, setMovieMeta] = useState(null);
   const [showDownloads, setShowDownloads] = useState(false);
+  const [showCamShots, setShowCamShots] = useState(false);
   // Opened from an episode's own button: { season, ep } — that episode's links only.
   const [downloadEp, setDownloadEp] = useState(null);
   // Hold the page still behind the downloads dialog, so only the dialog scrolls.
@@ -901,6 +904,10 @@ const WatchHtmlPage = () => {
     if (hdhub.files.some((f) => !hdEp || (f.episode > 0 && (!downloadEp?.ep || f.episode === downloadEp.ep)))) n++;
     return { tmv: tmvNo, bolly: bollyNo, hdhub: hdhubNo, i4m: n };
   })();
+  const camBundle = useMemo(
+    () => bundleCamScreenshots({ tmv, i4m, hdhub, bolly, backendUrl }),
+    [tmv, i4m, hdhub, bolly, backendUrl],
+  );
 
   /* ── fetch full TMDB detail (cast + episodes + runtime etc.) ── */
   const fetchFullTmdb = useCallback(async (tmdbId, imdbId, contentType) => {
@@ -3191,6 +3198,27 @@ const WatchHtmlPage = () => {
                       {latestDate && <span className="font-medium text-white/60">{latestDate}</span>}
                     </button>
                   )}
+
+                  {/* Bundled CAM / PreDVD sample screenshots extracted from sources. */}
+                  {camBundle.count > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCamShots(true)}
+                      title="Preview uploaded CAM / PreDVD screenshots from all matched sources"
+                      className={`w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 rounded-full border border-amber-400/30 bg-amber-500/15 hover:bg-amber-500/25 ${blurFineClass} px-5 py-2.5 text-amber-100 text-[13px] sm:text-sm font-bold transition-[transform,opacity,background-color] active:scale-[0.98] touch-manipulation`}
+                    >
+                      <Camera className="w-4 h-4 text-amber-300 shrink-0" />
+                      <span>Sample Screenshots</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 text-[11px] font-extrabold">
+                        {camBundle.count}
+                      </span>
+                      {camBundle.prints[0] && (
+                        <span className="hidden min-[380px]:inline text-[11px] font-semibold text-amber-200/80 uppercase tracking-wider">
+                          · {camBundle.prints[0]}
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
               );
             })()}
@@ -3543,11 +3571,18 @@ const WatchHtmlPage = () => {
                 <div className="sticky top-0 z-20 -mx-5 sm:-mx-7 px-5 sm:px-7 py-3.5 mb-4 flex items-center justify-between
                               bg-[#0f0f14]/95 backdrop-blur-md border-b border-white/[0.06]">
                   <span className="sm:hidden mx-auto absolute left-1/2 -translate-x-1/2 top-1.5 h-1 w-10 rounded-full bg-white/15" aria-hidden="true" />
-                  <span className="flex items-center gap-3 min-w-0">
+                  <span className="flex items-center gap-3 min-w-0 flex-wrap">
                     <span className="text-sm font-black uppercase tracking-[0.15em] text-white">Downloads{downloadEp?.ep ? ` · S${downloadEp.season} E${downloadEp.ep}` : ""}</span>
                     {downloadEp?.ep && (
                       <button type="button" onClick={() => setDownloadEp(null)}
                         className="text-[11px] font-bold text-gray-400 hover:text-white underline underline-offset-2">All episodes</button>
+                    )}
+                    {camBundle.count > 0 && (
+                      <button type="button" onClick={() => setShowCamShots(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-200 hover:bg-amber-500/25 text-[11px] font-bold transition-colors">
+                        <Camera size={12} className="text-amber-300" />
+                        <span>Screenshots ({camBundle.count})</span>
+                      </button>
                     )}
                   </span>
                   <button onClick={() => setShowDownloads(false)} aria-label="Close"
@@ -3643,6 +3678,13 @@ const WatchHtmlPage = () => {
           )}
         </main>
       </div>
+
+      <CamScreenshotsModal
+        open={showCamShots}
+        onClose={() => setShowCamShots(false)}
+        title={movieMeta?.title || ""}
+        bundle={camBundle}
+      />
 
       <WatchTogetherModal
         open={showWatchTogether}
