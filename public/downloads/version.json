@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "1.0.3",
-  "notes": "Direct HDPlay4u CDN Referer bypass in APK for ~2x faster playback, persistent 720p Auto ABR tuning, and smart audio selection.",
+  "versionCode": 4,
+  "versionName": "1.0.4",
+  "notes": "Android TV upgrades: web focus handoff, AnchorTV UA, native ExoPlayer HLS/MP4 fallback with D-pad seek acceleration and track switching, voice & keyboard bridge, deep links, and offline Settings.",
   "mobileUrl": "https://www.1anchormovies.buzz/downloads/1AnchorMovies-Mobile.apk",
   "tvUrl": "https://www.1anchormovies.buzz/downloads/1AnchorMovies-TV.apk"
 }
