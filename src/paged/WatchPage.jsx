@@ -1305,14 +1305,17 @@ const WatchHtmlPage = () => {
     setTmdbSources(preloaded);
     setMxResolving(false);
     setResolvingLabel("");
-    // Launch the VideoPlayer immediately without blocking behind a full-page "Finding best server" overlay.
+    // Launch the VideoPlayer immediately; if we already resolved streams (e.g. Back → Resume), start playing at once.
+    const cachedIdx = search.items.findIndex((x) => !x.bad && (x.isMoviebox || !isNoticeUrl(x.url)));
+    const cachedFirst = cachedIdx >= 0 ? search.items[cachedIdx] : null;
+    if (cachedFirst) search.at = cachedIdx;
     if (ep) setCurrentOverlayEp(ep);
     setResumeStart(resumeAt);
-    setFinalSource("");
+    setFinalSource(cachedFirst ? cachedFirst.url : "");
     setSourceType("hls");
     setVideoTitle(TV ? `${movieMeta.title || routeSlug} — S${s}E${e}` : (movieMeta.title || routeSlug));
     setShowOverlay(true);
-    const found = await nextTmdbStream();
+    const found = cachedFirst || (await nextTmdbStream());
     if (seq !== playSeqRef.current || tmdbIterRef.current !== search) return;   // another pick meanwhile
     if (!found) {
       tmdbIterRef.current = null;

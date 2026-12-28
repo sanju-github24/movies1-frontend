@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Download, Loader2, Film } from "lucide-react";
 import { backendUrl as apiBase } from "../utils/api";
+import { resolveMoviesdaCached } from "../utils/anchorTmdb";
 import { isTamilOnlyTitle } from "../utils/tamilOnly";
 
 /** Direct Tamil MP4 files from Moviesda when the title only carries Tamil audio. */
@@ -16,16 +17,16 @@ export function useMoviesda(title, year = "", { original = "", languages = [], t
     }
     let alive = true;
     setState({ loading: true, matched: null, streams: [] });
-    const qs = new URLSearchParams({
+    resolveMoviesdaCached({
       title,
       year: String(year || ""),
       original: String(original || ""),
       languages: langKey,
       type: tv ? "tv" : "movie",
-      ...(tv ? { season: String(season || 1), episode: String(episode || 1) } : {}),
-    });
-    fetch(`${apiBase}/api/moviesda/resolve?${qs}`)
-      .then((r) => r.json())
+      season: season || 1,
+      episode: episode || 1,
+      backendUrl: apiBase,
+    })
       .then((d) => alive && setState({
         loading: false,
         matched: d?.matched || null,
@@ -76,7 +77,7 @@ export default function MoviesdaDownloads({ state, serverNo = 1 }) {
         {state.streams.map((s) => (
           <a
             key={s.playPath}
-            href={`${apiBase}${s.playPath}`}
+            href={s.directUrl || `${apiBase}${s.playPath}`}
             target="_blank"
             rel="noopener"
             className="group p-4 min-h-[44px] rounded-xl bg-white/[0.02] border border-white/[0.05] hover:border-amber-500/35 hover:bg-amber-500/5 transition-all flex items-center gap-3 active:scale-[0.98] touch-manipulation"

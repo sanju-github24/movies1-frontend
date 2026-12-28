@@ -22,8 +22,64 @@ const viaWorker = (url, { ref = "", ua = "" } = {}) =>
   + (ua ? "&ua=" + encodeURIComponent(ua) : "");
 
 import { isTamilOnlyTitle } from "./tamilOnly.js";
+import { isApkClient, applyApkServerOrder } from "./streamOrder.js";
 
-export { isTamilOnlyTitle };
+export { isTamilOnlyTitle, isApkClient, applyApkServerOrder };
+
+const MOVIESDA_CACHE_TTL_MS = 45 * 60_000;
+const moviesdaMemCache = new Map();
+const moviesdaInFlight = new Map();
+
+export async function resolveMoviesdaCached({ title = "", year = "", original = "", languages = [], type = "movie", season = 1, episode = 1, backendUrl = "" } = {}) {
+  if (!backendUrl || !title || !isTamilOnlyTitle({ original, languages })) return null;
+  const tv = type === "tv";
+  const normKey = `anchor_moviesda_v1:${tv ? `tv:${season}x${episode}` : "m"}:${String(title).trim().toLowerCase()}:${String(year || "").slice(0, 4)}`;
+
+  const mem = moviesdaMemCache.get(normKey);
+  if (mem && Date.now() - mem.at < MOVIESDA_CACHE_TTL_MS) return mem.data;
+
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const raw = sessionStorage.getItem(normKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.data && Date.now() - Number(parsed.at || 0) < MOVIESDA_CACHE_TTL_MS) {
+          moviesdaMemCache.set(normKey, { at: parsed.at, data: parsed.data });
+          return parsed.data;
+        }
+      }
+    }
+  } catch { /* ignore storage errors */ }
+
+  if (moviesdaInFlight.has(normKey)) return moviesdaInFlight.get(normKey);
+
+  const qs = new URLSearchParams({
+    title,
+    ...(year ? { year: String(year) } : {}),
+    ...(original ? { original: String(original) } : {}),
+    ...(languages?.length ? { languages: Array.isArray(languages) ? languages.join(",") : String(languages) } : {}),
+    type: tv ? "tv" : "movie",
+    ...(tv ? { season: String(season || 1), episode: String(episode || 1) } : {}),
+  });
+
+  const p = getJson(`${backendUrl}/api/moviesda/resolve?${qs}`, 25000)
+    .then((d) => {
+      if (d?.streams?.length) {
+        const now = Date.now();
+        moviesdaMemCache.set(normKey, { at: now, data: d });
+        try {
+          if (typeof sessionStorage !== "undefined") {
+            sessionStorage.setItem(normKey, JSON.stringify({ at: now, data: d }));
+          }
+        } catch { /* ignore storage quota */ }
+      }
+      return d;
+    })
+    .finally(() => moviesdaInFlight.delete(normKey));
+
+  moviesdaInFlight.set(normKey, p);
+  return p;
+}
 
 const getJson = async (url, ms) => {
   const r = await fetch(url, { cache: "no-store", ...(ms ? { signal: AbortSignal.timeout(ms) } : {}) });
@@ -517,20 +573,19 @@ const hdplay4u = (o) => async () => {
    without waiting on global server order. */
 const moviesda = (o) => async () => {
   if (!o.backendUrl || !o.title) return null;
-  if (!isTamilOnlyTitle({ original: o.original, languages: o.languages })) return null;
-  const tv = o.type === "tv";
-  const qs = new URLSearchParams({
+  const d = await resolveMoviesdaCached({
     title: o.title,
-    ...(o.year ? { year: String(o.year) } : {}),
-    ...(o.original ? { original: String(o.original) } : {}),
-    ...(o.languages?.length ? { languages: Array.isArray(o.languages) ? o.languages.join(",") : String(o.languages) } : {}),
-    type: tv ? "tv" : "movie",
-    ...(tv ? { season: String(o.season || 1), episode: String(o.episode || 1) } : {}),
+    year: o.year || "",
+    original: o.original || "",
+    languages: o.languages || [],
+    type: o.type || "movie",
+    season: o.season || 1,
+    episode: o.episode || 1,
+    backendUrl: o.backendUrl,
   });
-  const d = await getJson(`${o.backendUrl}/api/moviesda/resolve?${qs}`, 25000);
-  const streams = (d?.streams || []).filter((s) => s?.playPath).map((s, i) => ({
+  const streams = (d?.streams || []).filter((s) => s?.directUrl || s?.playPath).map((s, i) => ({
     name: s.name || "Moviesda • Tamil",
-    url: `${o.backendUrl}${s.playPath}`,
+    url: s.directUrl || `${o.backendUrl}${s.playPath}`,
     own: true,
     file: true,
     lang: "Tamil",
@@ -748,11 +803,14 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
   const seen = new Set();
   const base = { tmdbId, imdbId: /^tt\d+$/.test(imdbId || "") ? imdbId : "", type, season, episode, year: String(year || "").slice(0, 4), original, languages, backendUrl };
   const tamilOnly = isTamilOnlyTitle({ original, languages });
+  const apkClient = isApkClient();
   const [{ order }, warm] = await Promise.all([
     tamilOnly ? Promise.resolve({ order: null }) : fetchAnchorConfig(backendUrl),   // admin saved order unless Tamil-only direct fetch
     withTimeout(warmAnchor({ tmdbId, type, title, year: base.year, season, episode, onlyIfCached: true, backendUrl }), 2500),
   ]);
-  const effectiveOrder = prioritizePinnedOrder(order, warm?.pinned);
+  const adminOrder = prioritizePinnedOrder(order, warm?.pinned);
+  // APK clients always keep own -> hdplay4u -> moviebox -> castle; web keeps admin-configured order.
+  const effectiveOrder = apkClient ? applyApkServerOrder(adminOrder) : adminOrder;
 
   /* Ask every provider for one title, best first. Shared across the title
      fallbacks so a stream already seen is never offered twice. */

@@ -26,7 +26,15 @@ async function call(method, path, body) {
   return d;
 }
 
-const PLACEHOLDER = { tamilmv: "www.1tamilmv.example", hdhub: "new9.hdhub4u.example", i4m: "go7.india4movies.example", movibox: "movibox.example" };
+const PLACEHOLDER = {
+  tamilmv: "www.1tamilmv.example",
+  hdhub: "new9.hdhub4u.example",
+  i4m: "go7.india4movies.example",
+  movibox: "movibox.example",
+  tblasters: "www.1tamilblasters.example",
+  hdplay4u: "hdplay4u.net",
+  moviesda: "moviesda39.com",
+};
 
 function CheckLine({ check, onUse }) {
   if (!check) return null;
