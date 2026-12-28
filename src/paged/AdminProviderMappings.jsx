@@ -47,7 +47,7 @@ export default function AdminProviderMappings() {
   const [savingPin, setSavingPin] = useState(false);
   const [refetchForm, setRefetchForm] = useState({ tmdbId: "", title: "", type: "movie", provider: "" });
   const [refetchingTitle, setRefetchingTitle] = useState(false);
-  const [syncingHdLatest, setSyncingHdLatest] = useState(false);
+  const [syncingLatest, setSyncingLatest] = useState("");
 
   // Upstream ID Lookup (MoviBox subjectId/detailPath & Castle movieId)
   const [lookupForm, setLookupForm] = useState({ q: "", tmdbId: "", type: "movie", provider: "all" });
@@ -71,20 +71,20 @@ export default function AdminProviderMappings() {
     setLoading(false);
   }, [q, provider, status]);
 
-  const syncHdplay4uLatest = async () => {
-    setSyncingHdLatest(true);
+  const syncLatestProvider = async (prov) => {
+    setSyncingLatest(prov);
     try {
-      const r = await fetch(`${backendUrl}/api/provider-mappings/hdplay4u/sync-latest`, {
+      const r = await fetch(`${backendUrl}/api/provider-mappings/${prov}/sync-latest`, {
         method: "POST",
         headers: await authHeaders(),
         body: JSON.stringify({ pages: 2, warmLimit: 20 }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.success) throw new Error(d.message || `Sync failed (${r.status})`);
-      toast.success(d.message || "HDPlay4u latest synced");
+      toast.success(d.message || `${prov} latest synced`);
       load();
     } catch (e) { toast.error(e.message); }
-    setSyncingHdLatest(false);
+    setSyncingLatest("");
   };
 
   useEffect(() => { load(); }, [load]);
@@ -266,15 +266,26 @@ export default function AdminProviderMappings() {
               Pin custom overrides here instead of editing code.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={syncHdplay4uLatest}
-            disabled={syncingHdLatest}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white disabled:opacity-50 shrink-0"
-          >
-            {syncingHdLatest ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Pin className="w-3.5 h-3.5" />}
-            {syncingHdLatest ? "Syncing Latest…" : "Sync HDPlay4u Latest"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => syncLatestProvider("moviebox")}
+              disabled={Boolean(syncingLatest)}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {syncingLatest === "moviebox" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Pin className="w-3.5 h-3.5" />}
+              {syncingLatest === "moviebox" ? "Syncing MoviBox…" : "Sync MoviBox Latest"}
+            </button>
+            <button
+              type="button"
+              onClick={() => syncLatestProvider("hdplay4u")}
+              disabled={Boolean(syncingLatest)}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {syncingLatest === "hdplay4u" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Pin className="w-3.5 h-3.5" />}
+              {syncingLatest === "hdplay4u" ? "Syncing HDPlay4u…" : "Sync HDPlay4u Latest"}
+            </button>
+          </div>
         </div>
 
         {/* Summary pills */}
