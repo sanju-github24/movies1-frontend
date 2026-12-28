@@ -28,6 +28,7 @@ import { useRecommendations } from "../utils/recommendations";
 import { recordTrendingHit } from "../utils/trending";
 import { freshEntry } from "../utils/freshCatalog";
 import { useMp4Trailer } from "../utils/useMp4Trailer";
+import { isTvDevice, TV_MODE_EVENT } from "../utils/tvMode";
 import BollyflixDownloads, { useBollyflix } from "../components/BollyflixDownloads";
 import HdhubDownloads, { useHdhub } from "../components/HdhubDownloads";
 import India4moviesDownloads, { useIndia4movies } from "../components/India4moviesDownloads";
@@ -520,7 +521,16 @@ const WatchHtmlPage = () => {
   const [heroHover, setHeroHover] = useState(false);
   const heroRef = useRef(null);
   const heroVideoRef = useRef(null);
-  const isTvUa = typeof navigator !== "undefined" && /TV|Tizen|Web0S|WebOS|SmartTV|BRAVIA|AFT|CrKey|Roku/i.test(navigator.userAgent || "");
+  const [isTvUa, setIsTvUa] = useState(() => isTvDevice());
+  useEffect(() => {
+    const sync = () => setIsTvUa(isTvDevice());
+    window.addEventListener(TV_MODE_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(TV_MODE_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
   const blurFineClass = isTvUa ? "" : "pointer-fine:backdrop-blur-sm";
   const [isPhoneServerLayout, setIsPhoneServerLayout] = useState(() => {
     if (typeof window === "undefined" || !window.matchMedia) return true;

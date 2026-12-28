@@ -17,7 +17,7 @@ import { Avatar } from "../utils/avatars";
 import { backendUrl as apiBase } from "../utils/api";
 import { isNoticeUrl, isMovieboxUrl, getMovieboxSkipShort, getCachedMovieboxSkipShort } from "../utils/anchorTmdb";
 import { parseThumbsVtt } from "../utils/thumbSprites";
-import { isTvDevice } from "../utils/tvMode";
+import { isTvDevice, toggleTvMode, TV_MODE_EVENT } from "../utils/tvMode";
 import { pickAudioGapNudge, collectWarmableLangUrls } from "../utils/langSwitch";
 import {
   computeBufferProfile,
@@ -46,7 +46,7 @@ import {
   Volume1, Loader2, Check, Music, Layers, Activity,
   Timer, Captions, X as CloseIcon, UploadCloud, ListVideo, ChevronRight,
   Clock, Layers3, Sparkles, MonitorPlay, MessageSquare, ChevronUp, Plus,
-  Lock, Unlock, Sun, Ratio, PictureInPicture2, Cast, Users, Copy, Crown, LogOut, Smile
+  Lock, Unlock, Sun, Ratio, PictureInPicture2, Cast, Users, Copy, Crown, LogOut, Smile, Tv
 } from "lucide-react";
 // The main controls in JioHotstar's style (our own drawings, same names and props).
 import {
@@ -331,7 +331,16 @@ const VideoPlayer = ({
     audioSwitchGuardRef.current = { active: false, at: 0, wasPlaying: false, timers: [] };
   }, []);
   const playBtnRef = useRef(null);
-  const tvMode = useMemo(() => isTvDevice(), []);
+  const [tvMode, setTvModeState] = useState(() => isTvDevice());
+  useEffect(() => {
+    const sync = () => setTvModeState(isTvDevice());
+    window.addEventListener(TV_MODE_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(TV_MODE_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
   const internalParty = useWatchParty();
   const party = watchParty || internalParty;
   const partyRef = useRef(party);
@@ -5069,6 +5078,19 @@ const VideoPlayer = ({
                 {sleepTimer && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" aria-label="Sleep timer active" />}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => { const next = toggleTvMode(); setTvModeState(next); bumpControls(true); }}
+              aria-label={tvMode ? "Exit TV Mode" : "Switch to TV Mode"}
+              aria-pressed={tvMode}
+              title={tvMode ? "TV Mode active — click to exit" : "Switch to TV Mode"}
+              className={`min-h-11 min-w-11 inline-flex items-center justify-center gap-1 px-2 py-2 rounded-full hover:bg-white/10 transition-all text-[11px] sm:text-xs font-semibold active:scale-90 ${
+                tvMode ? "text-sky-400 bg-sky-500/15" : "text-white/85 hover:text-white"
+              }`}
+            >
+              <Tv className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
+              <span className="hidden md:inline">TV</span>
+            </button>
             {!tvMode && (
               <button onClick={handleFullscreen} aria-label={isFullScreen || cssFullScreen ? "Exit fullscreen" : "Fullscreen"}
                 className="min-h-11 min-w-11 flex items-center justify-center p-2 sm:p-2.5 rounded-full hover:bg-white/10 transition-all text-white active:scale-90">{isFullScreen || cssFullScreen

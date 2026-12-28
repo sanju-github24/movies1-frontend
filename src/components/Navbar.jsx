@@ -6,10 +6,10 @@ import { MobileBackButton } from "./BackBar";
 import { supabase } from "../utils/supabaseClient";
 import { backendUrl } from "../utils/api";
 import { useMusicPlayer } from "../context/MusicPlayerContext";
-import { X, LogOut, Settings, Download } from "lucide-react";
+import { X, LogOut, Settings, Download, Tv } from "lucide-react";
 import { Avatar } from "../utils/avatars";
 import { openAppDownloadModal } from "../utils/appDownloads";
-import { isTvDevice } from "../utils/tvMode";
+import { isTvDevice, toggleTvMode, TV_MODE_EVENT } from "../utils/tvMode";
 import { readProfiles } from "../utils/profiles";
 /* The rail runs on Material icons rather than Lucide, because it needs a
    matched outline/filled pair for every destination and Lucide ships stroke
@@ -106,8 +106,19 @@ const Navbar = ({ overHero: overHeroProp }) => {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(false);   // desktop: rail is hovered
+  const [tvMode, setTvModeState] = useState(() => isTvDevice());
   const [heroScrolledPast, setHeroScrolledPast] = useState(false);
   const heroSolidRef = useRef(false);
+
+  useEffect(() => {
+    const sync = () => setTvModeState(isTvDevice());
+    window.addEventListener(TV_MODE_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(TV_MODE_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOverHero) {
@@ -294,7 +305,7 @@ const Navbar = ({ overHero: overHeroProp }) => {
 
         <div
           onMouseEnter={() => setRailOpen(true)}
-          onFocus={() => { if (isTvDevice()) setRailOpen(true); }}
+          onFocus={() => { if (tvMode) setRailOpen(true); }}
           onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setRailOpen(false); }}
           /* Transparent at rest. A permanent dark panel down the left edge cut
              the page in two and fought the hero for the same strip of screen —
@@ -372,6 +383,25 @@ const Navbar = ({ overHero: overHeroProp }) => {
               <button type="button" onClick={openAppDownloadModal} className={railItem(false)}>
                 <Download size={26} className="shrink-0" />
                 <span className={railLabel(railOpen)} style={labelDelay(railOpen, RAIL_LINKS.length + 1)}>Download APK</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => { const next = toggleTvMode(); setTvModeState(next); }}
+                aria-pressed={tvMode}
+                title={tvMode ? "TV Mode active — click to switch off" : "Switch to TV Mode"}
+                className={railItem(tvMode)}
+              >
+                <span className="relative shrink-0">
+                  <Tv size={26} className={tvMode ? "text-sky-400" : ""} />
+                  {tvMode && (
+                    <span className="absolute -top-0.5 -right-1 w-2.5 h-2.5 rounded-full bg-sky-400 ring-2 ring-black" aria-hidden="true" />
+                  )}
+                </span>
+                <span className={`${railLabel(railOpen)} ${tvMode ? "text-sky-300" : ""}`} style={labelDelay(railOpen, RAIL_LINKS.length + 2)}>
+                  {tvMode ? "TV Mode: On" : "TV Mode"}
+                </span>
               </button>
             </li>
           </ul>
@@ -528,6 +558,26 @@ const Navbar = ({ overHero: overHeroProp }) => {
                 <Link to="/blogs" onClick={() => setMobileOpen(false)} className="flex items-center gap-4 p-3 hover:bg-blue-50 rounded-xl transition">
                   <BlogsIcon size={22} className="text-blue-600" /> Blogs
                 </Link>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => { const next = toggleTvMode(); setTvModeState(next); setMobileOpen(false); }}
+                  aria-pressed={tvMode}
+                  className={`w-full flex items-center justify-between p-3 rounded-xl transition ${
+                    tvMode ? "bg-sky-500/15 text-sky-700 border border-sky-400/40" : "bg-gray-100 text-gray-800 hover:bg-gray-200"
+                  }`}
+                >
+                  <div className="flex items-center gap-4">
+                    <Tv size={22} className={tvMode ? "text-sky-600" : ""} />
+                    <span>{tvMode ? "TV Mode: On" : "Switch to TV Mode"}</span>
+                  </div>
+                  <span className={`text-[11px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                    tvMode ? "bg-sky-600 text-white" : "bg-black/10 text-gray-600"
+                  }`}>
+                    {tvMode ? "ON" : "OFF"}
+                  </span>
+                </button>
               </li>
               <li>
                 <button
