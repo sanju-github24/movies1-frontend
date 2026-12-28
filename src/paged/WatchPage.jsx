@@ -1243,7 +1243,7 @@ const WatchHtmlPage = () => {
     const s = ep?.season || 1, e = ep?.episodeNumberInSeason || ep?.episode || 1;
     const key = `${kind}:${movieMeta.tmdb_id || movieMeta.imdb_id || routeSlug}:${TV ? `${s}x${e}` : "movie"}:${isTamilOnly ? "ta" : "all"}`;
     const hit = tmdbCacheRef.current.get(key);
-    if (hit && Date.now() - hit.created < 30 * 60e3 && !(hit.done && !hit.items.some((x) => !x.bad))) return hit;
+    if (hit && Date.now() - hit.created < 8 * 60e3 && !(hit.done && !hit.items.some((x) => !x.bad))) return hit;
     const streamFns = { movibox: moviboxStreams, tamilmv: tamilmvStreams, hdplay4u: hdplay4uStreams };
     const streamFn = streamFns[kind] || tmdbStreams;
     const search = {
