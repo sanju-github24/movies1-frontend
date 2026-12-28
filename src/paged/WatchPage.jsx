@@ -21,7 +21,7 @@ import { watchTick, flushWatch } from "../utils/analytics";
 import { toast } from "react-toastify";
 import { Helmet } from "react-helmet-async";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
-import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, refreshProviderStream, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider } from "../utils/anchorTmdb";
+import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, refreshProviderStream, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider, isTamilOnlyTitle } from "../utils/anchorTmdb";
 import { pickFailoverCandidate, classifyProvider, canonicalLang, displayLangName, itemHasLang } from "../utils/streamFailover";
 import { readProfileLangs } from "../utils/audioPref";
 import { useRecommendations } from "../utils/recommendations";
@@ -32,7 +32,8 @@ import { isTvDevice, TV_MODE_EVENT } from "../utils/tvMode";
 import BollyflixDownloads, { useBollyflix } from "../components/BollyflixDownloads";
 import HdhubDownloads, { useHdhub } from "../components/HdhubDownloads";
 import India4moviesDownloads, { useIndia4movies } from "../components/India4moviesDownloads";
-import TamilmvDownloads, { useTamilmv } from "../components/TamilmvDownloads";
+import TamilmvDownloads, { useTamilmv, releaseLabel } from "../components/TamilmvDownloads";
+import MoviesdaDownloads, { useMoviesda } from "../components/MoviesdaDownloads";
 import CamScreenshotsModal from "../components/CamScreenshotsModal";
 import { bundleCamScreenshots } from "../utils/camScreenshots";
 import MoviboxFrame from "../components/MoviboxFrame";
@@ -899,6 +900,34 @@ const WatchHtmlPage = () => {
   // by name and year for any other.
   const tmv = useTamilmv(bollyTitle ? movieMeta?.tmdb_id : null, movieMeta?.content_type,
     bollyTitle, movieMeta?.year || titleForSearch(movieMeta?.title || "").year || "");
+  /* Collect every known audio language from metadata, downloads and sibling sources
+     so Moviesda only triggers when the title strictly carries Tamil alone. */
+  const detectedTitleLangs = useMemo(() => {
+    const out = [];
+    const pushLangs = (arr) => {
+      for (const item of arr || []) {
+        const clean = String(item || "").trim();
+        if (clean && !out.includes(clean)) out.push(clean);
+      }
+    };
+    const rowLangs = Array.isArray(movieMeta?.language)
+      ? movieMeta.language
+      : String(movieMeta?.language || "").split(/[,/|·+]+/);
+    pushLangs(rowLangs);
+    pushLangs(Array.isArray(movieMeta?.languages) ? movieMeta.languages : []);
+    for (const f of tmv.files || []) pushLangs(releaseLabel(f.name).langs);
+    for (const p of i4m.posts || []) pushLangs(String(p.lang || "").split(/[,/|·+&]+/));
+    return out;
+  }, [movieMeta?.language, movieMeta?.languages, tmv.files, i4m.posts]);
+  const titleOrigLang = tmdbMeta?.original_language || movieMeta?.original_language || "";
+  const isTamilOnly = isTamilOnlyTitle({ original: titleOrigLang, languages: detectedTitleLangs });
+  const moviesdaDl = useMoviesda(bollyTitle, movieMeta?.year || titleForSearch(movieMeta?.title || "").year || "", {
+    original: titleOrigLang,
+    languages: detectedTitleLangs,
+    tv: movieMeta?.content_type === "tv",
+    season: downloadEp?.season || 1,
+    episode: downloadEp?.ep || 1,
+  });
   const hasOwnDownloads = movieMeta?.download_links?.length > 0;
   /* The button is there from the start for any title that is not on air: the
      dialog opens on our own files at once, and the rest load in beneath. */
@@ -907,12 +936,13 @@ const WatchHtmlPage = () => {
      the order they show — a source with nothing (for this episode) skipped. */
   const serverNos = (() => {
     let n = 1;
+    const moviesdaNo = n; if (moviesdaDl.streams.length) n++;
     const tmvNo = n; if (tmv.files.length) n++;
     const bollyNo = n; if (bolly.files.length) n++;
     const hdhubNo = n;
     const hdEp = hdhub.files.some((f) => f.episode > 0);
     if (hdhub.files.some((f) => !hdEp || (f.episode > 0 && (!downloadEp?.ep || f.episode === downloadEp.ep)))) n++;
-    return { tmv: tmvNo, bolly: bollyNo, hdhub: hdhubNo, i4m: n };
+    return { moviesda: moviesdaNo, tmv: tmvNo, bolly: bollyNo, hdhub: hdhubNo, i4m: n };
   })();
   const camBundle = useMemo(
     () => bundleCamScreenshots({ tmv, i4m, hdhub, bolly, backendUrl }),
@@ -1211,7 +1241,7 @@ const WatchHtmlPage = () => {
   const tmdbSearchFor = useCallback((ep, kind = "anchor") => {
     const TV = movieMeta.content_type === "tv" || episodes.length > 0 || !!ep;
     const s = ep?.season || 1, e = ep?.episodeNumberInSeason || ep?.episode || 1;
-    const key = `${kind}:${movieMeta.tmdb_id || movieMeta.imdb_id || routeSlug}:${TV ? `${s}x${e}` : "movie"}`;
+    const key = `${kind}:${movieMeta.tmdb_id || movieMeta.imdb_id || routeSlug}:${TV ? `${s}x${e}` : "movie"}:${isTamilOnly ? "ta" : "all"}`;
     const hit = tmdbCacheRef.current.get(key);
     if (hit && Date.now() - hit.created < 30 * 60e3 && !(hit.done && !hit.items.some((x) => !x.bad))) return hit;
     const streamFns = { movibox: moviboxStreams, tamilmv: tamilmvStreams, hdplay4u: hdplay4uStreams };
@@ -1225,13 +1255,14 @@ const WatchHtmlPage = () => {
         title: titleForSearch(movieMeta.title || "").name || movieMeta.title || "",
         year: movieMeta.year || titleForSearch(movieMeta.title || "").year || "",
         // The title's own language: a multi-audio file names that track "(original)" and lists it first.
-        original: tmdbMeta?.original_language || movieMeta.original_language || "",
+        original: titleOrigLang,
+        languages: detectedTitleLangs,
         backendUrl,
       }),
     };
     tmdbCacheRef.current.set(key, search);
     return search;
-  }, [movieMeta, episodes, backendUrl, tmdbMeta?.original_language, routeSlug]);
+  }, [movieMeta, episodes, backendUrl, titleOrigLang, detectedTitleLangs, isTamilOnly, routeSlug]);
   // The viewer picked one from the player's Sources menu.
   const selectTmdbSource = useCallback((src, atSeconds) => {
     const search = tmdbIterRef.current;
@@ -3669,15 +3700,15 @@ const WatchHtmlPage = () => {
                       })}
                     </div>
                   </>)}
-                  {/* After ours: the newest release's direct files, then the BollyFlix
-                post's Google Drive files, loading in beneath while the dialog
-                is already open. */}
-                  {hasOwnDownloads && (tmv.loading || tmv.files.length > 0) && <div className="h-px bg-white/[0.06]" />}
+                  {/* Direct Tamil MP4s appear immediately ahead of other servers when Tamil-only. */}
+                  {hasOwnDownloads && (moviesdaDl.loading || moviesdaDl.streams.length > 0) && <div className="h-px bg-white/[0.06]" />}
+                  <MoviesdaDownloads state={moviesdaDl} serverNo={serverNos.moviesda} />
+                  {(hasOwnDownloads || moviesdaDl.streams.length > 0) && (tmv.loading || tmv.files.length > 0) && <div className="h-px bg-white/[0.06]" />}
                   {/* Every source past our own is "Server N", numbered down the
                 dialog as each one shows. */}
                   <TamilmvDownloads state={tmv} serverNo={serverNos.tmv} />
-                  {(hasOwnDownloads || tmv.files.length > 0) && (bolly.loading || bolly.files.length > 0) && <div className="h-px bg-white/[0.06]" />}
-                  <BollyflixDownloads state={bolly} serverNo={serverNos.bolly} empty={hasOwnDownloads || tmv.loading || tmv.files.length || hdhub.loading || hdhub.files.length || i4m.loading || i4m.posts.length ? "" : "No downloads for this title yet."} />
+                  {(hasOwnDownloads || moviesdaDl.streams.length > 0 || tmv.files.length > 0) && (bolly.loading || bolly.files.length > 0) && <div className="h-px bg-white/[0.06]" />}
+                  <BollyflixDownloads state={bolly} serverNo={serverNos.bolly} empty={hasOwnDownloads || moviesdaDl.loading || moviesdaDl.streams.length || tmv.loading || tmv.files.length || hdhub.loading || hdhub.files.length || i4m.loading || i4m.posts.length ? "" : "No downloads for this title yet."} />
                   {(hasOwnDownloads || bolly.loading || bolly.files.length > 0) && (hdhub.loading || hdhub.files.length > 0) && <div className="h-px bg-white/[0.06]" />}
                   <HdhubDownloads state={hdhub} serverNo={serverNos.hdhub} episode={downloadEp?.ep || null} />
                   {(hasOwnDownloads || bolly.files.length > 0 || hdhub.loading || hdhub.files.length > 0) && (i4m.loading || i4m.posts.length > 0) && <div className="h-px bg-white/[0.06]" />}

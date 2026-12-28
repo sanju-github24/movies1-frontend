@@ -21,6 +21,10 @@ const viaWorker = (url, { ref = "", ua = "" } = {}) =>
   + (ref ? "&ref=" + encodeURIComponent(ref) : "")
   + (ua ? "&ua=" + encodeURIComponent(ua) : "");
 
+import { isTamilOnlyTitle } from "./tamilOnly.js";
+
+export { isTamilOnlyTitle };
+
 const getJson = async (url, ms) => {
   const r = await fetch(url, { cache: "no-store", ...(ms ? { signal: AbortSignal.timeout(ms) } : {}) });
   if (!r.ok) return null;
@@ -509,6 +513,32 @@ const hdplay4u = (o) => async () => {
     });
 };
 
+/* Moviesda (direct Tamil MP4s): used directly for strictly Tamil-only titles
+   without waiting on global server order. */
+const moviesda = (o) => async () => {
+  if (!o.backendUrl || !o.title) return null;
+  if (!isTamilOnlyTitle({ original: o.original, languages: o.languages })) return null;
+  const tv = o.type === "tv";
+  const qs = new URLSearchParams({
+    title: o.title,
+    ...(o.year ? { year: String(o.year) } : {}),
+    ...(o.original ? { original: String(o.original) } : {}),
+    ...(o.languages?.length ? { languages: Array.isArray(o.languages) ? o.languages.join(",") : String(o.languages) } : {}),
+    type: tv ? "tv" : "movie",
+    ...(tv ? { season: String(o.season || 1), episode: String(o.episode || 1) } : {}),
+  });
+  const d = await getJson(`${o.backendUrl}/api/moviesda/resolve?${qs}`, 25000);
+  const streams = (d?.streams || []).filter((s) => s?.playPath).map((s, i) => ({
+    name: s.name || "Moviesda • Tamil",
+    url: `${o.backendUrl}${s.playPath}`,
+    own: true,
+    file: true,
+    lang: "Tamil",
+    score: 120 - i,
+  }));
+  return streams.length ? streams : null;
+};
+
 // Our own CDN. A title can be on it without this page's row knowing it.
 const ownStream = (o) => async () => {
   const qs = new URLSearchParams({ tmdbId: String(o.tmdbId), type: o.type, season: String(o.season), episode: String(o.episode) });
@@ -714,11 +744,12 @@ export function signalAnchorProvider({ tmdbId, type = "movie", title = "", year 
   }).catch(() => {});
 }
 
-export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", original = "", backendUrl }) {
+export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", original = "", languages = [], backendUrl }) {
   const seen = new Set();
-  const base = { tmdbId, imdbId: /^tt\d+$/.test(imdbId || "") ? imdbId : "", type, season, episode, year: String(year || "").slice(0, 4), original, backendUrl };
+  const base = { tmdbId, imdbId: /^tt\d+$/.test(imdbId || "") ? imdbId : "", type, season, episode, year: String(year || "").slice(0, 4), original, languages, backendUrl };
+  const tamilOnly = isTamilOnlyTitle({ original, languages });
   const [{ order }, warm] = await Promise.all([
-    fetchAnchorConfig(backendUrl),   // admin saved order, else the default
+    tamilOnly ? Promise.resolve({ order: null }) : fetchAnchorConfig(backendUrl),   // admin saved order unless Tamil-only direct fetch
     withTimeout(warmAnchor({ tmdbId, type, title, year: base.year, season, episode, onlyIfCached: true, backendUrl }), 2500),
   ]);
   const effectiveOrder = prioritizePinnedOrder(order, warm?.pinned);
@@ -727,7 +758,11 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
      fallbacks so a stream already seen is never offered twice. */
   async function* askFor(o) {
     const mbSkipShort = await getMovieboxSkipShort(o.backendUrl);
-    const asked = providers(o, effectiveOrder).map(({ key, fn }) => {
+    const providerList = tamilOnly
+      // Tamil-only titles bypass server order and hit Moviesda direct first, keeping fallback behind it.
+      ? [{ key: "moviesda", fn: moviesda(o) }, ...providers(o, effectiveOrder)]
+      : providers(o, effectiveOrder);
+    const asked = providerList.map(({ key, fn }) => {
       const p = Promise.resolve().then(fn).catch(() => null);
       return key === "own" ? withTimeout(p, OWN_TIMEOUT) : p;
     });
