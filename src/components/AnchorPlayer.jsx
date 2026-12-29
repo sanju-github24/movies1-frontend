@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw, SlidersHorizontal, ChevronDown } from "lucide-react";
+import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw, SlidersHorizontal, ChevronDown, Captions, PictureInPicture2, Cast } from "lucide-react";
 import { useLiveState, formatLiveDelay, getLiveEdgeTarget, NO_DVR_RESUME_JUMP_SEC, STALL_AUTO_SWITCH_SEC } from "../utils/useLiveState";
 import { useLiveScoreTicker } from "../utils/liveScore";
+import { getLanguageName } from "../utils/audioLabels";
 
 /* AnchorHD's own live player.
  *
@@ -134,7 +135,16 @@ export default function AnchorPlayer({
   const [err, setErr] = useState("");
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [volOpen, setVolOpen] = useState(false);
   const [full, setFull] = useState(false);
+  const [canPiP, setCanPiP] = useState(false);
+  const [isPiP, setIsPiP] = useState(false);
+  const [castMode, setCastMode] = useState(null);
+  const [engineAudioTracks, setEngineAudioTracks] = useState([]);
+  const [activeAudioKey, setActiveAudioKey] = useState("");
+  const [textTracks, setTextTracks] = useState([]);
+  const [activeTextKey, setActiveTextKey] = useState("off");
   const [engineIsLive, setEngineIsLive] = useState(isLive ? null : false);
   const [playlistEnded, setPlaylistEnded] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
@@ -146,13 +156,18 @@ export default function AnchorPlayer({
   const [playingH, setPlayingH] = useState(0);   // what Auto has actually picked
   const [qOpen, setQOpen] = useState(false);
   const [lOpen, setLOpen] = useState(false);
+  const [cOpen, setCOpen] = useState(false);
   const [sOpen, setSOpen] = useState(false);
   const hideTimer = useRef(null);
   const menuOpen = useRef(false);
+  const volTimerRef = useRef(null);
+  const wakeLockRef = useRef(null);
+  const audioPrefKey = `anchor_live_audio:${String(title || source?.title || "live").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60)}`;
   useEffect(() => {
-    menuOpen.current = qOpen || lOpen || sOpen || chipFocused;
-    if (qOpen || lOpen || sOpen || chipFocused) setChrome(true);
-  }, [qOpen, lOpen, sOpen, chipFocused]);
+    menuOpen.current = qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused;
+    if (qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused) setChrome(true);
+  }, [qOpen, lOpen, cOpen, sOpen, volOpen, chipFocused]);
+  useEffect(() => () => clearTimeout(volTimerRef.current), []);
 
   const showToast = useCallback((msg) => {
     setToastMsg(msg);
@@ -198,7 +213,9 @@ export default function AnchorPlayer({
     const v = vid.current;
     firstFrameRef.current = false;
     setState("loading"); setErr(""); setEngineIsLive(isLive ? null : false); setPlaylistEnded(false);
-    setLevels([]); setChoice("auto"); setPlayingH(0); setQOpen(false); setSOpen(false);
+    setLevels([]); setChoice("auto"); setPlayingH(0);
+    setEngineAudioTracks([]); setActiveAudioKey(""); setTextTracks([]); setActiveTextKey("off");
+    setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false);
 
     const teardown = () => {
       const e = engine.current;
@@ -273,9 +290,40 @@ export default function AnchorPlayer({
                 fail("This stream could not be played.");
               }
             });
+            const syncHlsTracks = () => {
+              const atr = (hls.audioTracks || []).map((t, i) => ({
+                key: `hls:${i}`,
+                ref: i,
+                code: String(t.lang || "").toLowerCase() || `t${i}`,
+                label: getLanguageName(t),
+              }));
+              setEngineAudioTracks(atr);
+              if (atr.length) {
+                let saved = "";
+                try { saved = localStorage.getItem(audioPrefKey) || ""; } catch { /* ignore */ }
+                const matchIdx = saved ? atr.findIndex((a) => a.code === saved || a.label.toLowerCase() === saved.toLowerCase()) : -1;
+                if (matchIdx >= 0 && hls.audioTrack !== matchIdx) {
+                  hls.audioTrack = matchIdx;
+                }
+                const curA = atr[hls.audioTrack >= 0 ? hls.audioTrack : 0];
+                if (curA) setActiveAudioKey(curA.key);
+              }
+              const str = (hls.subtitleTracks || []).map((t, i) => ({
+                key: `hls:${i}`,
+                ref: i,
+                label: getLanguageName(t),
+              }));
+              setTextTracks(str);
+              setActiveTextKey(hls.subtitleTrack >= 0 ? `hls:${hls.subtitleTrack}` : "off");
+            };
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
               setLevels(rungs(hls.levels.map((l, i) => ({ ref: i, height: l.height, bitrate: l.bitrate }))));
+              syncHlsTracks();
             });
+            hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncHlsTracks);
+            hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, syncHlsTracks);
+            hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, syncHlsTracks);
+            hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, syncHlsTracks);
             hls.on(Hls.Events.LEVEL_SWITCHED, (_e, d) => {
               setPlayingH(hls.levels[d.level]?.height || 0);
             });
@@ -392,10 +440,39 @@ export default function AnchorPlayer({
             const same = active ? all.filter((t) => t.language === active.language) : all;
             setLevels(rungs(same.map((t) => ({ ref: t.id, height: t.height, bitrate: t.bandwidth }))));
             if (active?.height) setPlayingH(active.height);
+
+            const langsSeen = [];
+            for (const t of all) {
+              const lc = String(t.language || "").toLowerCase() || "und";
+              if (!langsSeen.some((x) => x.code === lc)) {
+                langsSeen.push({ key: `dash:${lc}`, ref: lc, code: lc, label: getLanguageName({ lang: lc, name: t.label || "" }) });
+              }
+            }
+            setEngineAudioTracks(langsSeen);
+            if (langsSeen.length > 1) {
+              let saved = "";
+              try { saved = localStorage.getItem(audioPrefKey) || ""; } catch { /* ignore */ }
+              const hit = saved ? langsSeen.find((a) => a.code === saved) : null;
+              if (hit && active?.language && hit.ref !== active.language) {
+                try { player.selectAudioLanguage(hit.ref); } catch { /* ignore */ }
+              }
+              const curCode = hit?.ref || active?.language || langsSeen[0]?.code || "";
+              setActiveAudioKey(curCode ? `dash:${curCode.toLowerCase()}` : "");
+            }
+
+            const tTracks = (player.getTextTracks?.() || []).map((t) => ({
+              key: `dash:${t.id}`,
+              ref: t,
+              label: getLanguageName({ lang: t.language, name: t.label || "" }),
+            }));
+            setTextTracks(tTracks);
+            const activeTxt = (player.getTextTracks?.() || []).find((t) => t.active);
+            setActiveTextKey(player.isTextTrackVisible?.() && activeTxt ? `dash:${activeTxt.id}` : "off");
           };
           readLadder();
           player.addEventListener("adaptation", readLadder);
           player.addEventListener("variantchanged", readLadder);
+          player.addEventListener("trackschanged", readLadder);
 
           /* Far enough back to have something buffered, near enough to be
              live. Two seconds left nothing in hand and stalled on the first
@@ -448,7 +525,10 @@ export default function AnchorPlayer({
     const onWaitingEv = () => {
       if (firstFrameRef.current) onHealthRef.current?.("amber");
     };
-    const onVol = () => setMuted(v.muted);
+    const onVol = () => {
+      setMuted(v.muted);
+      setVolume(v.muted ? 0 : (Number.isFinite(v.volume) ? v.volume : 1));
+    };
     v.addEventListener("play", onPlay);
     v.addEventListener("pause", onPause);
     v.addEventListener("playing", onPlayingEv);
@@ -550,8 +630,174 @@ export default function AnchorPlayer({
     }
   };
 
-  const toggle = () => { const v = vid.current; if (v.paused) v.play().catch(() => {}); else v.pause(); };
-  const mute = () => { vid.current.muted = !vid.current.muted; };
+  const toggle = useCallback(() => { const v = vid.current; if (v.paused) v.play().catch(() => {}); else v.pause(); }, []);
+  const mute = useCallback(() => { vid.current.muted = !vid.current.muted; }, []);
+  const setVol = useCallback((val) => {
+    const v = vid.current;
+    if (!v) return;
+    const clamped = Math.max(0, Math.min(1, Number(val)));
+    v.volume = clamped;
+    v.muted = clamped === 0;
+    setVolume(clamped);
+    setMuted(v.muted);
+  }, []);
+
+  // PiP & Cast / AirPlay detection (hidden on TV)
+  useEffect(() => {
+    const v = vid.current;
+    if (!v) return undefined;
+    let cancelled = false;
+    let watchId = null;
+    const syncCap = () => {
+      if (cancelled) return;
+      let pipOk = false;
+      try {
+        pipOk = Boolean(
+          (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function")
+          || (typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture")),
+        );
+      } catch { /* ignore */ }
+      setCanPiP(pipOk);
+    };
+    syncCap();
+    try {
+      if (typeof v.webkitShowPlaybackTargetPicker === "function") {
+        setCastMode("airplay");
+      } else if (v.remote && typeof v.remote.prompt === "function") {
+        if (typeof v.remote.watchAvailability === "function") {
+          v.remote.watchAvailability((avail) => { if (!cancelled) setCastMode(avail ? "remote" : null); })
+            .then((id) => { watchId = id; })
+            .catch(() => { if (!cancelled) setCastMode("remote"); });
+        } else {
+          setCastMode("remote");
+        }
+      }
+    } catch { /* ignore */ }
+    const onEnterPip = () => setIsPiP(true);
+    const onLeavePip = () => setIsPiP(false);
+    const onWebkitPip = () => {
+      try { setIsPiP(v.webkitPresentationMode === "picture-in-picture"); } catch { /* ignore */ }
+    };
+    const onAirplayAvail = (ev) => {
+      if (!cancelled && ev?.availability) setCastMode(ev.availability === "available" ? "airplay" : null);
+    };
+    v.addEventListener("loadedmetadata", syncCap);
+    v.addEventListener("enterpictureinpicture", onEnterPip);
+    v.addEventListener("leavepictureinpicture", onLeavePip);
+    v.addEventListener("webkitpresentationmodechanged", onWebkitPip);
+    v.addEventListener("webkitplaybacktargetavailabilitychanged", onAirplayAvail);
+    return () => {
+      cancelled = true;
+      v.removeEventListener("loadedmetadata", syncCap);
+      v.removeEventListener("enterpictureinpicture", onEnterPip);
+      v.removeEventListener("leavepictureinpicture", onLeavePip);
+      v.removeEventListener("webkitpresentationmodechanged", onWebkitPip);
+      v.removeEventListener("webkitplaybacktargetavailabilitychanged", onAirplayAvail);
+      try { if (watchId != null) v.remote?.cancelWatchAvailability?.(watchId)?.catch?.(() => {}); } catch { /* ignore */ }
+    };
+  }, []);
+
+  const togglePiP = async () => {
+    const v = vid.current;
+    if (!v) return;
+    try {
+      if (document.pictureInPictureElement === v) await document.exitPictureInPicture?.();
+      else if (document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function") await v.requestPictureInPicture();
+      else if (typeof v.webkitSetPresentationMode === "function") {
+        v.webkitSetPresentationMode(v.webkitPresentationMode === "picture-in-picture" ? "inline" : "picture-in-picture");
+      }
+    } catch { /* ignore */ }
+  };
+
+  const openCastPicker = async () => {
+    const v = vid.current;
+    if (!v) return;
+    try {
+      if (typeof v.webkitShowPlaybackTargetPicker === "function") v.webkitShowPlaybackTargetPicker();
+      else if (v.remote && typeof v.remote.prompt === "function") await v.remote.prompt();
+    } catch { /* ignore */ }
+  };
+
+  // Media Session & Wake Lock
+  useEffect(() => {
+    if (standby || typeof navigator === "undefined" || !("mediaSession" in navigator)) return undefined;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: title || "Live Stream",
+        artist: "AnchorMovies Live",
+        ...(poster ? { artwork: [{ src: poster, sizes: "512x512", type: "image/jpeg" }] } : {}),
+      });
+      navigator.mediaSession.setActionHandler("play", () => vid.current?.play?.().catch(() => {}));
+      navigator.mediaSession.setActionHandler("pause", () => vid.current?.pause?.());
+    } catch { /* ignore */ }
+    return () => {
+      try { navigator.mediaSession.setActionHandler("play", null); navigator.mediaSession.setActionHandler("pause", null); } catch { /* ignore */ }
+    };
+  }, [standby, title, poster]);
+
+  useEffect(() => {
+    if (standby || typeof navigator === "undefined" || !navigator.wakeLock?.request) return undefined;
+    let active = true;
+    const release = () => {
+      const s = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (s && !s.released) s.release?.().catch?.(() => {});
+    };
+    const syncWakeLock = async () => {
+      if (!active || paused || state === "error" || document.visibilityState !== "visible") { release(); return; }
+      if (wakeLockRef.current && !wakeLockRef.current.released) return;
+      try { wakeLockRef.current = await navigator.wakeLock.request("screen"); } catch { /* ignore */ }
+    };
+    syncWakeLock();
+    const onVis = () => syncWakeLock();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVis);
+      release();
+    };
+  }, [standby, paused, state]);
+
+  const pickAudioOption = (opt) => {
+    setLOpen(false);
+    if (!opt) return;
+    try { localStorage.setItem(audioPrefKey, opt.code || opt.label || ""); } catch { /* ignore */ }
+    if (languages?.length > 1 && onLanguage && !String(opt.key || "").startsWith("hls:") && !String(opt.key || "").startsWith("dash:")) {
+      if (opt.code !== lang) onLanguage(opt.id);
+      return;
+    }
+    const e = engine.current;
+    if (!e) return;
+    if (e.kind === "hls") {
+      e.inst.audioTrack = opt.ref;
+      setActiveAudioKey(opt.key);
+    } else if (e.kind === "dash") {
+      try { e.inst.selectAudioLanguage(opt.ref); } catch { /* ignore */ }
+      setActiveAudioKey(opt.key);
+    }
+  };
+
+  const pickTextTrack = (opt) => {
+    setCOpen(false);
+    const e = engine.current;
+    if (!e) return;
+    if (e.kind === "hls") {
+      e.inst.subtitleTrack = opt ? opt.ref : -1;
+      e.inst.subtitleDisplay = Boolean(opt);
+      setActiveTextKey(opt ? opt.key : "off");
+    } else if (e.kind === "dash") {
+      try {
+        if (!opt) {
+          e.inst.setTextTrackVisibility(false);
+          setActiveTextKey("off");
+        } else {
+          e.inst.setTextTrackVisibility(true);
+          e.inst.selectTextTrack(opt.ref);
+          setActiveTextKey(opt.key);
+        }
+      } catch { /* ignore */ }
+    }
+  };
 
   /* Full screen, the whole screen: the browser's own bars go, and a phone
      turns on its side. Android and desktop take the player itself; an
@@ -676,7 +922,12 @@ export default function AnchorPlayer({
   }, [standby, live.hasDvr, live.atLiveEdge, seekRelative, goLive, wake]);
 
   const atLive = live.atLiveEdge;
-  const shown = chrome || paused || qOpen || lOpen || sOpen || chipFocused || dragFrac !== null;
+  const shown = chrome || paused || qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused || dragFrac !== null;
+  const isTv = typeof document !== "undefined" && document.documentElement.classList.contains("is-tv");
+  const audioOptions = (languages?.length > 1)
+    ? languages.map((l) => ({ ...l, key: l.id || l.code, label: getLanguageName(l) }))
+    : engineAudioTracks;
+  const currentAudioLabel = (languages?.length > 1 ? lang : audioOptions.find((a) => a.key === activeAudioKey)?.code) || "";
   const win = live.windowSeconds;
   const pos = !live.hasDvr || (atLive && dragFrac === null)
     ? 1
@@ -896,80 +1147,185 @@ export default function AnchorPlayer({
               )}
             </button>
           </div>
-          <div className="flex items-center gap-2 sm:gap-4 pb-1">
-            <button type="button" onClick={toggle} aria-label={paused ? "Play" : "Pause"}
-              className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-              {paused ? <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-white" /> : <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-white" />}
-            </button>
-            {live.hasDvr && (
-              <button type="button" onClick={() => seekRelative(-10)} aria-label="Back 10 seconds" title="Back 10s"
-                className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white flex items-center gap-0.5">
-                <RotateCcw className="w-5 h-5" />
-                <span className="text-[10px] font-black tabular-nums">10</span>
+          <div className="flex items-center justify-between gap-2 pb-1">
+            {/* Left group: Play/Pause, Back 10 / Forward 10 (DVR), Volume, LIVE/GO LIVE */}
+            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+              <button type="button" onClick={toggle} aria-label={paused ? "Play" : "Pause"}
+                className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                {paused ? <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-white" /> : <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-white" />}
               </button>
-            )}
-            {live.hasDvr && !atLive && (
-              <button type="button" onClick={() => seekRelative(10)} aria-label="Forward 10 seconds" title="Forward 10s"
-                className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white flex items-center gap-0.5">
-                <RotateCw className="w-5 h-5" />
-                <span className="text-[10px] font-black tabular-nums">10</span>
-              </button>
-            )}
-            <button type="button" onClick={mute} aria-label={muted ? "Unmute" : "Mute"}
-              className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-              {muted ? <VolumeX className="w-5 h-5 sm:w-6 sm:h-6" /> : <Volume2 className="w-5 h-5 sm:w-6 sm:h-6" />}
-            </button>
-            <span className="flex-1" />
-            {languages?.length > 1 && (
-              <div className="relative shrink-0">
-                <button type="button" onClick={() => { setQOpen(false); setSOpen(false); setLOpen((o) => !o); }}
-                  aria-haspopup="menu" aria-expanded={lOpen} aria-label="Audio language"
-                  className="min-h-11 min-w-11 flex items-center justify-center gap-1.5 px-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                  <Languages className="w-5 h-5" />
-                  <span className="text-[11px] font-black uppercase">{lang}</span>
+              {live.hasDvr && (
+                <button type="button" onClick={() => seekRelative(-10)} aria-label="Back 10 seconds" title="Back 10s"
+                  className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white gap-0.5">
+                  <RotateCcw className="w-5 h-5" />
+                  <span className="text-[10px] font-black tabular-nums">10</span>
                 </button>
-                {lOpen && (
-                  <div role="menu" className={upMenuCls} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
-                    <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Audio language</p>
-                    {languages.map((l) => (
-                      <button key={l.code} type="button" role="menuitemradio" aria-checked={l.code === lang}
-                        onClick={() => { setLOpen(false); if (l.code !== lang && onLanguage) onLanguage(l.id); }}
+              )}
+              {live.hasDvr && !atLive && (
+                <button type="button" onClick={() => seekRelative(10)} aria-label="Forward 10 seconds" title="Forward 10s"
+                  className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white gap-0.5">
+                  <RotateCw className="w-5 h-5" />
+                  <span className="text-[10px] font-black tabular-nums">10</span>
+                </button>
+              )}
+              {!isTv && (
+                <div
+                  className="tv:hidden relative flex items-center"
+                  onMouseEnter={() => { clearTimeout(volTimerRef.current); setVolOpen(true); }}
+                  onMouseLeave={() => { clearTimeout(volTimerRef.current); volTimerRef.current = setTimeout(() => setVolOpen(false), 250); }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const coarse = window.matchMedia?.("(pointer: coarse)")?.matches;
+                      if (coarse && !volOpen) { setVolOpen(true); return; }
+                      mute();
+                    }}
+                    aria-label={muted ? "Unmute" : "Mute"}
+                    className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    {muted || volume === 0 ? <VolumeX className="w-5 h-5 sm:w-6 sm:h-6" /> : <Volume2 className="w-5 h-5 sm:w-6 sm:h-6" />}
+                  </button>
+                  {volOpen && (
+                    <div className="ml-1 w-20 sm:w-24 flex items-center pr-2" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={muted ? 0 : volume}
+                        onChange={(e) => setVol(e.target.value)}
+                        aria-label="Volume"
+                        className="hs-volume w-full cursor-pointer"
+                        style={{ "--fill": `${Math.round((muted ? 0 : volume) * 100)}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={goLive}
+                aria-current={atLive ? "true" : undefined}
+                aria-label={atLive ? "Watching live" : `Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
+                className={`shrink-0 min-h-9 px-2.5 py-1 rounded-full hidden sm:inline-flex items-center gap-1.5 text-xs font-bold tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                  atLive ? "cursor-default text-white" : "cursor-pointer bg-white/15 hover:bg-white/25 text-white"
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${atLive ? "bg-red-500" : "bg-white/55"}`} />
+                {atLive ? "LIVE" : `GO LIVE -${formatLiveDelay(live.behindSeconds)}`}
+              </button>
+            </div>
+
+            {/* Right group: Audio/Commentary, Captions, Quality, PiP, Cast/AirPlay, Settings, Fullscreen */}
+            <div className="flex items-center justify-end gap-0.5 sm:gap-1.5 min-w-0">
+              {audioOptions.length > 1 && (
+                <div className="relative shrink-0">
+                  <button type="button" onClick={() => { setQOpen(false); setCOpen(false); setSOpen(false); setLOpen((o) => !o); }}
+                    aria-haspopup="menu" aria-expanded={lOpen} aria-label="Audio commentary language"
+                    className="min-h-11 min-w-11 flex items-center justify-center gap-1 px-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                    <Languages className="w-5 h-5" />
+                    {currentAudioLabel && <span className="text-[11px] font-black uppercase">{currentAudioLabel}</span>}
+                  </button>
+                  {lOpen && (
+                    <div role="menu" className={upMenuCls} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
+                      <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Audio language</p>
+                      {audioOptions.map((l) => {
+                        const selected = (languages?.length > 1) ? l.code === lang : l.key === activeAudioKey;
+                        return (
+                          <button key={l.key} type="button" role="menuitemradio" aria-checked={selected}
+                            onClick={() => pickAudioOption(l)}
+                            className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-white/10">
+                            <span className="w-4 shrink-0">{selected && <Check className="w-4 h-4" />}</span>
+                            <span className="flex-1">{l.label}</span>
+                            <span className="text-[10px] text-gray-500 uppercase">{l.code}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {textTracks.length > 0 && (
+                <div className="relative shrink-0">
+                  <button type="button" onClick={() => { setQOpen(false); setLOpen(false); setSOpen(false); setCOpen((o) => !o); }}
+                    aria-haspopup="menu" aria-expanded={cOpen} aria-label="Captions"
+                    className={`min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${activeTextKey !== "off" ? "text-sky-400" : ""}`}>
+                    <Captions className="w-5 h-5" />
+                  </button>
+                  {cOpen && (
+                    <div role="menu" className={upMenuCls} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
+                      <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Captions</p>
+                      <button type="button" role="menuitemradio" aria-checked={activeTextKey === "off"}
+                        onClick={() => pickTextTrack(null)}
                         className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-white/10">
-                        <span className="w-4 shrink-0">{l.code === lang && <Check className="w-4 h-4" />}</span>
-                        <span className="flex-1">{l.label}</span>
-                        <span className="text-[10px] text-gray-500">{l.code}</span>
+                        <span className="w-4 shrink-0">{activeTextKey === "off" && <Check className="w-4 h-4" />}</span>
+                        <span className="flex-1">Off</span>
                       </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {typeof onToggleAutoSwitch === "function" && (
-              <div className="relative shrink-0">
-                <button type="button" onClick={() => { setQOpen(false); setLOpen(false); setSOpen((o) => !o); }}
-                  aria-haspopup="menu" aria-expanded={sOpen} aria-label="Live settings"
-                  className="min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                  <SlidersHorizontal className="w-5 h-5" />
+                      {textTracks.map((t) => (
+                        <button key={t.key} type="button" role="menuitemradio" aria-checked={activeTextKey === t.key}
+                          onClick={() => pickTextTrack(t)}
+                          className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-white/10">
+                          <span className="w-4 shrink-0">{activeTextKey === t.key && <Check className="w-4 h-4" />}</span>
+                          <span className="flex-1">{t.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {levels.length > 1 && (
+                <button type="button" onClick={() => { setLOpen(false); setCOpen(false); setSOpen(false); setQOpen((o) => !o); }}
+                  aria-label="Quality"
+                  className="sm:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                  <MonitorPlay className="w-5 h-5" />
                 </button>
-                {sOpen && (
-                  <div role="menu" className={`${upMenuCls} w-56`} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
-                    <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Live settings</p>
-                    <button type="button" role="menuitemcheckbox" aria-checked={autoSwitch}
-                      onClick={() => onToggleAutoSwitch()}
-                      className="w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/10">
-                      <span>Auto switch servers</span>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${autoSwitch ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-gray-400"}`}>
-                        {autoSwitch ? "On" : "Off"}
-                      </span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            <button type="button" onClick={fullscreen} aria-label={full ? "Exit full screen" : "Full screen"}
-              className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-              {full ? <Minimize className="w-5 h-5 sm:w-6 sm:h-6" /> : <Maximize className="w-5 h-5 sm:w-6 sm:h-6" />}
-            </button>
+              )}
+
+              {canPiP && !isTv && (
+                <button type="button" onClick={togglePiP} aria-label={isPiP ? "Exit Picture in Picture" : "Picture in Picture"}
+                  className={`tv:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${isPiP ? "text-sky-400" : ""}`}>
+                  <PictureInPicture2 className="w-5 h-5" />
+                </button>
+              )}
+
+              {castMode && !isTv && (
+                <button type="button" onClick={openCastPicker} aria-label={castMode === "airplay" ? "AirPlay" : "Cast"}
+                  className="tv:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                  <Cast className="w-5 h-5" />
+                </button>
+              )}
+
+              {typeof onToggleAutoSwitch === "function" && (
+                <div className="relative shrink-0">
+                  <button type="button" onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen((o) => !o); }}
+                    aria-haspopup="menu" aria-expanded={sOpen} aria-label="Live settings"
+                    className="min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                    <SlidersHorizontal className="w-5 h-5" />
+                  </button>
+                  {sOpen && (
+                    <div role="menu" className={`${upMenuCls} w-56`} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
+                      <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Live settings</p>
+                      <button type="button" role="menuitemcheckbox" aria-checked={autoSwitch}
+                        onClick={() => onToggleAutoSwitch()}
+                        className="w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/10">
+                        <span>Auto switch servers</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${autoSwitch ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-gray-400"}`}>
+                          {autoSwitch ? "On" : "Off"}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button type="button" onClick={fullscreen} aria-label={full ? "Exit full screen" : "Full screen"}
+                className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                {full ? <Minimize className="w-5 h-5 sm:w-6 sm:h-6" /> : <Maximize className="w-5 h-5 sm:w-6 sm:h-6" />}
+              </button>
+            </div>
           </div>
         </div>
       </div>

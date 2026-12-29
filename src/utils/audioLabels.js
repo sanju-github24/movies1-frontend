@@ -56,3 +56,35 @@ export const THUMBNAIL_AUDIO_LABEL_STYLE = {
   textShadow: "0 1px 3px rgba(0,0,0,0.9), 0 0 8px rgba(0,0,0,0.6)",
   fontFamily: '"Inter", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Kannada", "Noto Sans Malayalam", system-ui, -apple-system, sans-serif',
 };
+
+const NATIVE_LANG_MAP = {
+  en: "English", eng: "English", english: "English",
+  hi: "हिंदी", hin: "हिंदी", hindi: "हिंदी",
+  bn: "বাংলা", ben: "বাংলা", bengali: "বাংলা",
+  ta: "தமிழ்", tam: "தமிழ்", tamil: "தமிழ்",
+  te: "తెలుగు", tel: "తెలుగు", telugu: "తెలుగు",
+  kn: "ಕನ್ನಡ", kan: "ಕನ್ನಡ", kannada: "ಕನ್ನಡ",
+  ml: "മലയാളം", mal: "മലയാളം", malayalam: "മലയാളം",
+  mr: "मराठी", mar: "मराठी", marathi: "मराठी",
+  pa: "ਪੰਜਾਬੀ", pan: "ਪੰਜਾਬੀ", punjabi: "ਪੰਜਾਬੀ",
+  ur: "اردو", urd: "اردو", urdu: "اردو",
+  gu: "ગુજરાતી", guj: "ગુજરાતી", gujarati: "ગુજરાતી",
+  or: "ଓଡ଼ିଆ", ori: "ଓଡ଼ିଆ", odia: "ଓଡ଼ିଆ",
+  as: "অসমীয়া", asm: "অসমীয়া", assamese: "অসমীয়া",
+  ne: "नेपाली", nep: "नेपाली", nepali: "नेपाली",
+};
+
+const LANG_WORDS_RE = /\b(English|Hindi|Tamil|Telugu|Malayalam|Kannada|Bengali|Marathi|Punjabi|Gujarati|Urdu|Odia)\b/i;
+
+export function getLanguageName(track) {
+  if (!track) return "Audio";
+  const code = String(track.lang || track.language || track.code || "").toLowerCase().trim();
+  const name = String(track.name || track.label || "").trim();
+  if (NATIVE_LANG_MAP[code]) return NATIVE_LANG_MAP[code];
+  const m = name.match(LANG_WORDS_RE);
+  if (m) return NATIVE_LANG_MAP[m[1].toLowerCase()] || m[1];
+  if (name && !/^(?:audio|track|stream|und|unknown)[\s_-]*\d*$/i.test(name) && Number.isNaN(Number(name))) {
+    return name;
+  }
+  return code && code !== "und" ? code.toUpperCase() : "Audio";
+}
