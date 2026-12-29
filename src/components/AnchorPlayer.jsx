@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw, SlidersHorizontal } from "lucide-react";
+import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw, SlidersHorizontal, ChevronDown } from "lucide-react";
 import { useLiveState, formatLiveDelay, getLiveEdgeTarget, NO_DVR_RESUME_JUMP_SEC, STALL_AUTO_SWITCH_SEC } from "../utils/useLiveState";
+import { useLiveScoreTicker } from "../utils/liveScore";
 
 /* AnchorHD's own live player.
  *
@@ -115,7 +116,7 @@ export default function AnchorPlayer({
   source, title, poster, onPlaying, onError, onStall, onHealthChange, onAutoSwitchTrigger,
   languages, lang, onLanguage, standby = false,
   onBack, note = "", topExtra = null, autoFull = false,
-  isLive = true, autoSwitch = true, onToggleAutoSwitch, chipFocused = false,
+  isLive = true, isSports = false, matchContext = "", autoSwitch = true, onToggleAutoSwitch, chipFocused = false,
 }) {
   const wrap = useRef(null);
   const vid = useRef(null);
@@ -613,14 +614,25 @@ export default function AnchorPlayer({
 
   /* Controls fade after a few seconds of stillness, the way every player's
      do, and come back on any movement or touch. */
+  const isLowEndTv = typeof document !== "undefined" && document.documentElement.classList.contains("tv-low");
+  const liveScore = useLiveScoreTicker({
+    title,
+    enabled: Boolean(isLive && isSports && !standby),
+    intervalMs: isLowEndTv ? 30_000 : 20_000,
+  });
+  const contextLine = [
+    matchContext || liveScore?.contextLine || "",
+    liveScore?.result || "",
+  ].filter(Boolean).join(" · ");
+
   const wake = useCallback(() => {
     setChrome(true);
     clearTimeout(hideTimer.current);
+    const delay = typeof document !== "undefined" && document.documentElement.classList.contains("is-tv") ? 5000 : 3000;
     hideTimer.current = setTimeout(() => {
-      // Not while a menu is open: it lives in the bar, and fading the bar
-      // took the menu away under a finger that was still scrolling it.
+      // Not while a menu or server chip has focus.
       if (!vid.current?.paused && !menuOpen.current) setChrome(false);
-    }, 3000);
+    }, delay);
   }, []);
   useEffect(() => () => clearTimeout(hideTimer.current), []);
 
@@ -688,8 +700,9 @@ export default function AnchorPlayer({
   };
   const activePreviewFrac = dragFrac !== null ? dragFrac : hoverFrac;
   const previewBehindSec = activePreviewFrac !== null && win > 0 ? Math.max(0, (1 - activePreviewFrac) * win) : 0;
-  const qText = choice === "auto" ? (playingH ? `Auto · ${qLabel(playingH)}` : "Auto") : qLabel(choice);
+  const qText = choice === "auto" ? (playingH ? `Auto - ${qLabel(playingH)}` : "Auto") : qLabel(choice);
   const menuCls = "absolute top-full right-0 mt-2 w-44 rounded-xl bg-gray-900/95 ring-1 ring-white/10 shadow-2xl p-1 backdrop-blur overflow-y-auto overscroll-contain z-20";
+  const upMenuCls = "absolute bottom-full right-0 mb-2 w-48 rounded-xl bg-gray-900/95 ring-1 ring-white/10 shadow-2xl p-1 backdrop-blur overflow-y-auto overscroll-contain z-30";
   const menuStyle = { maxHeight: MENU_MAX, touchAction: "pan-y", WebkitOverflowScrolling: "touch" };
 
   return (
@@ -733,31 +746,53 @@ export default function AnchorPlayer({
         </div>
       )}
 
-      {/* ── top: back and title; quality and language, Hotstar's way ── */}
+      {/* Keep small Go Live pill visible when controls are hidden and viewer is behind live */}
+      {!shown && !atLive && (
+        <button
+          type="button"
+          onClick={goLive}
+          aria-label={`Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
+          className="absolute bottom-4 left-4 sm:bottom-6 sm:left-8 z-30 min-h-9 px-3 py-1.5 rounded-full bg-black/75 border border-white/20 text-xs font-bold text-white flex items-center gap-1.5 shadow-xl hover:bg-black/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          <span className="w-2 h-2 rounded-full bg-white/60" />
+          <span>GO LIVE</span>
+          <span className="text-white/70 tabular-nums">-{formatLiveDelay(live.behindSeconds)}</span>
+        </button>
+      )}
+
+      {/* ── top: back and title; only Quality keeps its top-right spot (avoids broadcaster logo zone) ── */}
       <div className={`absolute inset-x-0 top-0 transition-opacity duration-300 ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
         style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
-        <div className="absolute inset-0 h-32 bg-gradient-to-b from-black/80 to-transparent pointer-events-none" />
-        <div className="relative flex items-start gap-2 sm:gap-4 px-3 sm:px-8 pt-2 sm:pt-4">
-          {onBack && (
-            <button type="button" onClick={back} aria-label="Back"
-              className="shrink-0 p-1.5 -ml-1 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-              <ArrowLeft className="w-6 h-6 sm:w-7 sm:h-7" />
-            </button>
-          )}
-          <div className="min-w-0 flex-1 pt-1">
-            <p className="text-base sm:text-2xl font-semibold leading-tight truncate">{title}</p>
-            {note && <p className="mt-0.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white/60">{note}</p>}
-            {topExtra}
+        <div className="absolute inset-x-0 top-0 h-[160px] bg-gradient-to-b from-black/70 via-black/30 to-transparent pointer-events-none" />
+        <div className="relative flex items-start justify-between gap-3 px-3 sm:px-8 pt-2 sm:pt-4">
+          <div className="min-w-0 flex-1 flex items-start gap-2 sm:gap-4 sm:max-w-[76%]">
+            {onBack && (
+              <button type="button" onClick={back} aria-label="Back"
+                className="shrink-0 min-h-11 min-w-11 flex items-center justify-center p-1.5 -ml-1 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                <ArrowLeft className="w-6 h-6 sm:w-7 sm:h-7" />
+              </button>
+            )}
+            <div className="min-w-0 flex-1 pt-0.5">
+              <p className="text-base sm:text-2xl touch-land:text-sm font-semibold leading-tight truncate">{title}</p>
+              {contextLine && (
+                <p className="mt-0.5 text-[11px] sm:text-xs font-medium text-white/75 truncate">
+                  {contextLine}
+                </p>
+              )}
+              {note && <p className="mt-0.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-amber-300/90">{note}</p>}
+              {topExtra}
+            </div>
           </div>
 
           {levels.length > 1 && (
             <div className="relative shrink-0">
               <button type="button" onClick={() => { setLOpen(false); setSOpen(false); setQOpen((o) => !o); }}
-                aria-haspopup="menu" aria-expanded={qOpen} aria-label="Quality"
-                className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                <MonitorPlay className="w-5 h-5 sm:w-6 sm:h-6" />
-                <span className="hidden sm:inline text-base font-semibold">Quality</span>
-                <span className="hidden sm:inline text-base text-white/50 tabular-nums">{qText}</span>
+                aria-haspopup="menu" aria-expanded={qOpen} aria-label={`Quality ${qText}`}
+                className="min-h-11 flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                <MonitorPlay className="w-5 h-5" />
+                <span className="hidden sm:inline text-sm font-semibold">Quality</span>
+                <span className="text-xs sm:text-sm text-white/75 tabular-nums">{qText}</span>
+                <ChevronDown className="w-4 h-4 text-white/70" />
               </button>
               {qOpen && (
                 <div role="menu" className={menuCls} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
@@ -774,55 +809,6 @@ export default function AnchorPlayer({
                       {l?.bitrate ? <span className="text-[10px] text-gray-500 tabular-nums">{(l.bitrate / 1e6).toFixed(1)} Mb/s</span> : null}
                     </button>
                   ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {languages?.length > 1 && (
-            <div className="relative shrink-0">
-              <button type="button" onClick={() => { setQOpen(false); setSOpen(false); setLOpen((o) => !o); }}
-                aria-haspopup="menu" aria-expanded={lOpen} aria-label="Audio language"
-                className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                <Languages className="w-5 h-5 sm:w-6 sm:h-6" />
-                <span className="hidden sm:inline text-base font-semibold">Audio Language</span>
-                <span className="sm:hidden text-[11px] font-black">{lang}</span>
-              </button>
-              {lOpen && (
-                <div role="menu" className={menuCls} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
-                  <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Audio language</p>
-                  {languages.map((l) => (
-                    <button key={l.code} type="button" role="menuitemradio" aria-checked={l.code === lang}
-                      onClick={() => { setLOpen(false); if (l.code !== lang && onLanguage) onLanguage(l.id); }}
-                      className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-white/10">
-                      <span className="w-4 shrink-0">{l.code === lang && <Check className="w-4 h-4" />}</span>
-                      <span className="flex-1">{l.label}</span>
-                      <span className="text-[10px] text-gray-500">{l.code}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {typeof onToggleAutoSwitch === "function" && (
-            <div className="relative shrink-0">
-              <button type="button" onClick={() => { setQOpen(false); setLOpen(false); setSOpen((o) => !o); }}
-                aria-haspopup="menu" aria-expanded={sOpen} aria-label="Live settings"
-                className="min-h-11 min-w-11 flex items-center justify-center p-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                <SlidersHorizontal className="w-5 h-5" />
-              </button>
-              {sOpen && (
-                <div role="menu" className={`${menuCls} w-56`} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
-                  <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Live settings</p>
-                  <button type="button" role="menuitemcheckbox" aria-checked={autoSwitch}
-                    onClick={() => onToggleAutoSwitch()}
-                    className="w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/10">
-                    <span>Auto switch servers</span>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${autoSwitch ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-gray-400"}`}>
-                      {autoSwitch ? "On" : "Off"}
-                    </span>
-                  </button>
                 </div>
               )}
             </div>
@@ -934,6 +920,52 @@ export default function AnchorPlayer({
               {muted ? <VolumeX className="w-5 h-5 sm:w-6 sm:h-6" /> : <Volume2 className="w-5 h-5 sm:w-6 sm:h-6" />}
             </button>
             <span className="flex-1" />
+            {languages?.length > 1 && (
+              <div className="relative shrink-0">
+                <button type="button" onClick={() => { setQOpen(false); setSOpen(false); setLOpen((o) => !o); }}
+                  aria-haspopup="menu" aria-expanded={lOpen} aria-label="Audio language"
+                  className="min-h-11 min-w-11 flex items-center justify-center gap-1.5 px-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                  <Languages className="w-5 h-5" />
+                  <span className="text-[11px] font-black uppercase">{lang}</span>
+                </button>
+                {lOpen && (
+                  <div role="menu" className={upMenuCls} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
+                    <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Audio language</p>
+                    {languages.map((l) => (
+                      <button key={l.code} type="button" role="menuitemradio" aria-checked={l.code === lang}
+                        onClick={() => { setLOpen(false); if (l.code !== lang && onLanguage) onLanguage(l.id); }}
+                        className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-white/10">
+                        <span className="w-4 shrink-0">{l.code === lang && <Check className="w-4 h-4" />}</span>
+                        <span className="flex-1">{l.label}</span>
+                        <span className="text-[10px] text-gray-500">{l.code}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {typeof onToggleAutoSwitch === "function" && (
+              <div className="relative shrink-0">
+                <button type="button" onClick={() => { setQOpen(false); setLOpen(false); setSOpen((o) => !o); }}
+                  aria-haspopup="menu" aria-expanded={sOpen} aria-label="Live settings"
+                  className="min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                  <SlidersHorizontal className="w-5 h-5" />
+                </button>
+                {sOpen && (
+                  <div role="menu" className={`${upMenuCls} w-56`} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
+                    <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Live settings</p>
+                    <button type="button" role="menuitemcheckbox" aria-checked={autoSwitch}
+                      onClick={() => onToggleAutoSwitch()}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/10">
+                      <span>Auto switch servers</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${autoSwitch ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-gray-400"}`}>
+                        {autoSwitch ? "On" : "Off"}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <button type="button" onClick={fullscreen} aria-label={full ? "Exit full screen" : "Full screen"}
               className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
               {full ? <Minimize className="w-5 h-5 sm:w-6 sm:h-6" /> : <Maximize className="w-5 h-5 sm:w-6 sm:h-6" />}

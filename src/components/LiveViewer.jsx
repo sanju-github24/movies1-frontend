@@ -40,7 +40,7 @@ function prioritizeWillowAlt(items) {
   return preferred.length ? [...preferred, ...rest] : items;
 }
 
-const LiveViewer = ({ open, title, src, sources, poster, streamType = "", section = "", onClose }) => {
+const LiveViewer = ({ open, title, src, sources, poster, streamType = "", section = "", matchContext = "", onClose }) => {
   const list = prioritizeWillowAlt(sources && sources.length ? sources : (src ? [{ label: "Live", src }] : []));
   const [idx, setIdx] = useState(0);
   const [err, setErr] = useState("");
@@ -355,6 +355,8 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
                   languages={x.source.languages?.filter((l) => l.code === x.source.lang || !failedIds.includes(l.id))}
                   lang={x.source.lang}
                   standby={x.key !== live}
+                  isSports={streamType === "live_sports" || section === "Live Sports" || section === "Live Now" || section === "Scheduled"}
+                  matchContext={matchContext || x.source?.event || x.source?.category || ""}
                   autoSwitch={autoSwitch}
                   onToggleAutoSwitch={toggleAutoSwitch}
                   chipFocused={chipFocused}
