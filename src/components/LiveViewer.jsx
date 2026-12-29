@@ -388,10 +388,22 @@ const LiveViewer = ({
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e) => { if (e.key === "Escape") onCloseRef.current(); };
+    const onKey = (e) => {
+      if (e.defaultPrevented) return;
+      const k = String(e.key || "");
+      const isBack = k === "Escape" || k === "Backspace" || k === "GoBack" || e.keyCode === 10009;
+      if (!isBack) return;
+      if (k === "Backspace") {
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+      }
+      if (partyModalOpen) { setPartyModalOpen(false); return; }
+      if (moreOpen) { setMoreOpen(false); return; }
+      onCloseRef.current();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, partyModalOpen, moreOpen]);
 
   // Stamp URL with a unique per-click live identifier (?live=<slug>&lt=<tv|sports>&lid=<id>)
   // and report live playback to analytics while this stream viewer is active.
@@ -538,6 +550,7 @@ const LiveViewer = ({
                   autoSwitch={autoSwitch}
                   onToggleAutoSwitch={toggleAutoSwitch}
                   chipFocused={chipFocused}
+                  overlayOpen={moreOpen || partyModalOpen}
                   onOpenMoreLive={openMoreLive}
                   partyActive={party.active}
                   isPartyHost={party.isHost}

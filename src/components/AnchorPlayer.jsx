@@ -104,7 +104,7 @@ export default function AnchorPlayer({
   languages, lang, onLanguage, standby = false,
   onBack, note = "", switchPill = "", topExtra = null, autoFull = false,
   isLive = true, isSports = false, matchContext = "", autoSwitch = true, onToggleAutoSwitch, chipFocused = false,
-  onOpenMoreLive, hasMoreLive = true,
+  overlayOpen = false, onOpenMoreLive, hasMoreLive = true,
   partyActive = false, isPartyHost = false, isPartyGuest = false, partyRoomState = null,
   onPartyAction, onOpenWatchTogether, currentUserId = "",
   reactionSprites = [], onRemoveReactionSprite, reactionPickerOpen = false, onToggleReactionPicker,
@@ -114,6 +114,8 @@ export default function AnchorPlayer({
   const vid = useRef(null);
   const engine = useRef(null);            // { kind, inst }
   const trackRef = useRef(null);
+  const goLiveBtnRef = useRef(null);
+  const seekHoldRef = useRef({ dir: 0, count: 0, lastAt: 0 });
   const pausedAtMsRef = useRef(0);
   const lastManualSeekAtRef = useRef(0);
   const toastTimerRef = useRef(null);
@@ -121,6 +123,7 @@ export default function AnchorPlayer({
   const wasStalledRef = useRef(false);
   const loadStoppedRef = useRef(false);
   const isPartyGuestRef = useRef(false);
+  const [tvHidden, setTvHidden] = useState(false);
   const onHealthRef = useRef(onHealthChange);
   onHealthRef.current = onHealthChange;
   const onAutoSwitchRef = useRef(onAutoSwitchTrigger);
@@ -995,6 +998,7 @@ export default function AnchorPlayer({
   ].filter(Boolean).join(" · ");
 
   const wake = useCallback(() => {
+    setTvHidden(false);
     setChrome(true);
     clearTimeout(hideTimer.current);
     const delay = typeof document !== "undefined" && document.documentElement.classList.contains("is-tv") ? 5000 : 3000;
@@ -1005,23 +1009,85 @@ export default function AnchorPlayer({
   }, []);
   useEffect(() => () => clearTimeout(hideTimer.current), []);
 
+  const isTv = typeof document !== "undefined" && document.documentElement.classList.contains("is-tv");
+  const atLive = live.atLiveEdge;
+  const shown = (chrome || paused || showBuffering || state === "reconnecting" || Boolean(switchPill) || qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused || dragFrac !== null)
+    && !(tvHidden && !qOpen && !lOpen && !cOpen && !sOpen && dragFrac === null);
+  const wasShownRef = useRef(shown);
+
+  // On TV, first focus target when controls open is GO LIVE
+  useEffect(() => {
+    if (isTv && shown && !wasShownRef.current && !standby && !overlayOpen) {
+      const raf = requestAnimationFrame(() => {
+        goLiveBtnRef.current?.focus?.();
+      });
+      wasShownRef.current = shown;
+      return () => cancelAnimationFrame(raf);
+    }
+    wasShownRef.current = shown;
+    return undefined;
+  }, [isTv, shown, standby, overlayOpen]);
+
   useEffect(() => {
     if (standby) return undefined;
+    const accelStep = (dir) => {
+      const now = Date.now();
+      const prev = seekHoldRef.current;
+      const count = prev.dir === dir && now - prev.lastAt < 600 ? prev.count + 1 : 0;
+      seekHoldRef.current = { dir, count, lastAt: now };
+      if (count >= 9) return 60;
+      if (count >= 5) return 30;
+      if (count >= 2) return 20;
+      return 10;
+    };
     const onKey = (e) => {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const k = String(e.key || "");
       const low = k.toLowerCase();
-      if (k === "ArrowLeft" || low === "j") {
+
+      // Back / Escape: close open player menu, or hide TV controls before exiting
+      if ((k === "Escape" || k === "Backspace" || k === "GoBack" || e.keyCode === 10009) && !overlayOpen) {
+        if (qOpen || lOpen || cOpen || sOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false);
+          return;
+        }
+        if (isTv && shown) {
+          e.preventDefault();
+          e.stopPropagation();
+          clearTimeout(hideTimer.current);
+          setChrome(false);
+          setTvHidden(true);
+          return;
+        }
+      }
+
+      if (overlayOpen) return;
+
+      if (isTv && (k === "Enter" || k === "NumpadEnter") && tag !== "BUTTON" && tag !== "A") {
+        e.preventDefault();
+        if (!shown) {
+          wake();
+          requestAnimationFrame(() => goLiveBtnRef.current?.focus?.());
+        } else {
+          toggle();
+        }
+        return;
+      }
+
+      const canDpadSeek = !isTv || !shown || document.activeElement === trackRef.current || document.activeElement === vid.current || document.activeElement === document.body;
+      if ((k === "ArrowLeft" && canDpadSeek) || low === "j") {
         if (!live.hasDvr) return;
         e.preventDefault();
         wake();
-        seekRelative(-10);
-      } else if (k === "ArrowRight" || low === "l") {
+        seekRelative(-(k === "ArrowLeft" ? accelStep(-1) : 10));
+      } else if ((k === "ArrowRight" && canDpadSeek) || low === "l") {
         if (!live.hasDvr || live.atLiveEdge) return;
         e.preventDefault();
         wake();
-        seekRelative(10);
+        seekRelative(k === "ArrowRight" ? accelStep(1) : 10);
       } else if (low === "g" || k === "End") {
         e.preventDefault();
         wake();
@@ -1030,7 +1096,8 @@ export default function AnchorPlayer({
         if (tag === "BUTTON" || tag === "A") return;
         e.preventDefault();
         wake();
-        toggle();
+        if (isTv && !shown) requestAnimationFrame(() => goLiveBtnRef.current?.focus?.());
+        else toggle();
       } else if (low === "m") {
         e.preventDefault();
         wake();
@@ -1040,12 +1107,9 @@ export default function AnchorPlayer({
         fullscreen();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [standby, live.hasDvr, live.atLiveEdge, seekRelative, goLive, wake]);
-
-  const atLive = live.atLiveEdge;
-  const shown = chrome || paused || showBuffering || state === "reconnecting" || Boolean(switchPill) || qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused || dragFrac !== null;
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [standby, isTv, shown, overlayOpen, qOpen, lOpen, cOpen, sOpen, live.hasDvr, live.atLiveEdge, seekRelative, goLive, wake, toggle, mute]);
   const activeTopPill = switchPill || (state === "reconnecting" ? "Reconnecting…" : showBuffering ? "Buffering…" : "");
   const replayFromStart = useCallback(() => {
     const v = vid.current;
@@ -1054,7 +1118,6 @@ export default function AnchorPlayer({
     try { v.currentTime = live.seekableStart; } catch { /* ignore */ }
     v.play().catch(() => {});
   }, [live.hasDvr, live.seekableStart]);
-  const isTv = typeof document !== "undefined" && document.documentElement.classList.contains("is-tv");
   const audioOptions = (languages?.length > 1)
     ? languages.map((l) => ({ ...l, key: l.id || l.code, label: getLanguageName(l) }))
     : engineAudioTracks;
@@ -1180,9 +1243,10 @@ export default function AnchorPlayer({
       {!shown && !atLive && (
         <button
           type="button"
+          data-tv-focus="true"
           onClick={goLive}
           aria-label={`Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
-          className="absolute bottom-4 left-4 sm:bottom-6 sm:left-8 z-30 min-h-9 px-3 py-1.5 rounded-full bg-black/75 border border-white/20 text-xs font-bold text-white flex items-center gap-1.5 shadow-xl hover:bg-black/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          className="absolute bottom-4 left-4 sm:bottom-6 sm:left-8 z-30 min-h-9 tv:min-h-12 px-3 tv:px-4 py-1.5 rounded-full bg-black/75 border border-white/20 text-xs tv:text-base font-bold text-white flex items-center gap-1.5 shadow-xl hover:bg-black/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >
           <span className="w-2 h-2 rounded-full bg-white/60" />
           <span>GO LIVE</span>
@@ -1191,37 +1255,37 @@ export default function AnchorPlayer({
       )}
 
       {/* ── top: back and title; only Quality keeps its top-right spot (avoids broadcaster logo zone) ── */}
-      <div className={`absolute inset-x-0 top-0 transition-opacity duration-300 ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+      <div className={`absolute inset-x-0 top-0 transition-opacity duration-300 tv-low:transition-none ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
         style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
-        <div className="absolute inset-x-0 top-0 h-[160px] bg-gradient-to-b from-black/70 via-black/30 to-transparent pointer-events-none" />
-        <div className="relative flex items-start justify-between gap-3 px-3 sm:px-8 pt-2 sm:pt-4">
+        <div className="absolute inset-x-0 top-0 h-[160px] touch-land:h-[110px] bg-gradient-to-b from-black/70 via-black/30 to-transparent pointer-events-none" />
+        <div className="relative flex items-start justify-between gap-3 px-3 sm:px-8 touch-land:px-3 pt-2 sm:pt-4 touch-land:pt-1.5">
           <div className="min-w-0 flex-1 flex items-start gap-2 sm:gap-4 sm:max-w-[76%]">
             {onBack && (
-              <button type="button" onClick={back} aria-label="Back"
-                className="shrink-0 min-h-11 min-w-11 flex items-center justify-center p-1.5 -ml-1 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                <ArrowLeft className="w-6 h-6 sm:w-7 sm:h-7" />
+              <button type="button" data-tv-focus="true" onClick={back} aria-label="Back"
+                className="shrink-0 min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-1.5 -ml-1 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                <ArrowLeft className="w-6 h-6 sm:w-7 sm:h-7 tv:w-8 tv:h-8" />
               </button>
             )}
             <div className="min-w-0 flex-1 pt-0.5">
-              <p className="text-base sm:text-2xl touch-land:text-sm font-semibold leading-tight truncate">{title}</p>
+              <p className="text-base sm:text-2xl touch-land:text-sm tv:text-3xl font-semibold leading-tight truncate">{title}</p>
               {contextLine && (
-                <p className="mt-0.5 text-[11px] sm:text-xs font-medium text-white/75 truncate">
+                <p className="mt-0.5 text-[11px] sm:text-xs touch-land:text-[10px] tv:text-sm font-medium text-white/75 truncate">
                   {contextLine}
                 </p>
               )}
-              {note && <p className="mt-0.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-amber-300/90">{note}</p>}
+              {note && <p className="mt-0.5 text-[11px] sm:text-xs tv:text-sm font-bold uppercase tracking-wider text-amber-300/90">{note}</p>}
               {topExtra}
             </div>
           </div>
 
           {levels.length > 1 && (
             <div className="relative shrink-0">
-              <button type="button" onClick={() => { setLOpen(false); setSOpen(false); setQOpen((o) => !o); }}
+              <button type="button" data-tv-focus="true" onClick={() => { setLOpen(false); setSOpen(false); setQOpen((o) => !o); }}
                 aria-haspopup="menu" aria-expanded={qOpen} aria-label={`Quality ${qText}`}
-                className="min-h-11 flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                <MonitorPlay className="w-5 h-5" />
-                <span className="hidden sm:inline text-sm font-semibold">Quality</span>
-                <span className="text-xs sm:text-sm text-white/75 tabular-nums">{qText}</span>
+                className="min-h-11 tv:min-h-12 flex items-center gap-1.5 sm:gap-2 px-2.5 tv:px-3.5 py-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                <MonitorPlay className="w-5 h-5 tv:w-6 tv:h-6" />
+                <span className="hidden sm:inline text-sm tv:text-base font-semibold">Quality</span>
+                <span className="text-xs sm:text-sm tv:text-base text-white/75 tabular-nums">{qText}</span>
                 <ChevronDown className="w-4 h-4 text-white/70" />
               </button>
               {qOpen && (
@@ -1250,12 +1314,12 @@ export default function AnchorPlayer({
       <div className={`absolute inset-x-0 bottom-0 transition-opacity duration-300 tv-low:transition-none ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
         style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
-        <div className="relative px-3 sm:px-8 pt-10">
+        <div className="relative px-3 sm:px-8 touch-land:px-3 pt-10 touch-land:pt-4">
           {liveScore?.tickerText && (
             <div
               role="status"
               aria-label={`${liveScore.tickerText} — updated ${liveScore.ageSec}s ago`}
-              className="mb-1.5 inline-flex max-w-full sm:max-w-[72%] h-8 items-center gap-2 rounded-lg bg-black/75 border border-white/15 px-3 text-xs font-semibold text-white/95 shadow tv-low:transition-none tv-low:animate-none"
+              className="mb-1.5 touch-land:mb-1 inline-flex max-w-full sm:max-w-[72%] h-8 tv:h-9 touch-land:h-7 items-center gap-2 rounded-lg bg-black/75 border border-white/15 px-3 text-xs tv:text-sm font-semibold text-white/95 shadow tv-low:transition-none tv-low:animate-none"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
               <span className="truncate tabular-nums">{liveScore.tickerText}</span>
@@ -1317,12 +1381,14 @@ export default function AnchorPlayer({
               </div>
             )}
             <button
+              ref={goLiveBtnRef}
               type="button"
+              data-tv-focus="true"
               onClick={goLive}
               aria-current={atLive ? "true" : undefined}
               aria-label={atLive ? "Watching live" : `Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
               title={atLive ? "Watching live" : "Jump to live edge"}
-              className={`shrink-0 min-h-9 px-2.5 py-1 rounded-full flex items-center gap-1.5 text-xs sm:text-sm font-bold tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+              className={`shrink-0 min-h-9 tv:min-h-12 px-2.5 tv:px-4 py-1 rounded-full flex items-center gap-1.5 text-xs sm:text-sm tv:text-base font-bold tracking-wide transition-colors tv-low:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                 atLive
                   ? "cursor-default bg-transparent text-white"
                   : "cursor-pointer bg-white/15 hover:bg-white/25 text-white/95"
@@ -1336,25 +1402,25 @@ export default function AnchorPlayer({
               )}
             </button>
           </div>
-          <div className="flex items-center justify-between gap-2 pb-1">
+          <div className="flex items-center justify-between gap-2 pb-1 touch-land:pb-0">
             {/* Left group: Play/Pause, Back 10 / Forward 10 (DVR), Volume, LIVE/GO LIVE */}
             <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
-              <button type="button" onClick={toggle} aria-label={paused ? "Play" : "Pause"}
-                className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                {paused ? <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-white" /> : <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-white" />}
+              <button type="button" data-tv-focus="true" onClick={toggle} aria-label={paused ? "Play" : "Pause"}
+                className="min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                {paused ? <Play className="w-6 h-6 sm:w-7 sm:h-7 tv:w-8 tv:h-8 fill-white" /> : <Pause className="w-6 h-6 sm:w-7 sm:h-7 tv:w-8 tv:h-8 fill-white" />}
               </button>
               {live.hasDvr && (
-                <button type="button" onClick={() => seekRelative(-10)} aria-label="Back 10 seconds" title="Back 10s"
-                  className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white gap-0.5">
-                  <RotateCcw className="w-5 h-5" />
-                  <span className="text-[10px] font-black tabular-nums">10</span>
+                <button type="button" data-tv-focus="true" onClick={() => seekRelative(-10)} aria-label="Back 10 seconds" title="Back 10s"
+                  className="min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white gap-0.5">
+                  <RotateCcw className="w-5 h-5 tv:w-6 tv:h-6" />
+                  <span className="text-[10px] tv:text-xs font-black tabular-nums">10</span>
                 </button>
               )}
               {live.hasDvr && !atLive && (
-                <button type="button" onClick={() => seekRelative(10)} aria-label="Forward 10 seconds" title="Forward 10s"
-                  className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white gap-0.5">
-                  <RotateCw className="w-5 h-5" />
-                  <span className="text-[10px] font-black tabular-nums">10</span>
+                <button type="button" data-tv-focus="true" onClick={() => seekRelative(10)} aria-label="Forward 10 seconds" title="Forward 10s"
+                  className="min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white gap-0.5">
+                  <RotateCw className="w-5 h-5 tv:w-6 tv:h-6" />
+                  <span className="text-[10px] tv:text-xs font-black tabular-nums">10</span>
                 </button>
               )}
               {!isTv && (
@@ -1410,11 +1476,11 @@ export default function AnchorPlayer({
             <div className="flex items-center justify-end gap-0.5 sm:gap-1.5 min-w-0">
               {audioOptions.length > 1 && (
                 <div className="relative shrink-0">
-                  <button type="button" onClick={() => { setQOpen(false); setCOpen(false); setSOpen(false); setLOpen((o) => !o); }}
+                  <button type="button" data-tv-focus="true" onClick={() => { setQOpen(false); setCOpen(false); setSOpen(false); setLOpen((o) => !o); }}
                     aria-haspopup="menu" aria-expanded={lOpen} aria-label="Audio commentary language"
-                    className="min-h-11 min-w-11 flex items-center justify-center gap-1 px-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                    <Languages className="w-5 h-5" />
-                    {currentAudioLabel && <span className="text-[11px] font-black uppercase">{currentAudioLabel}</span>}
+                    className="min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center gap-1 px-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                    <Languages className="w-5 h-5 tv:w-6 tv:h-6" />
+                    {currentAudioLabel && <span className="text-[11px] tv:text-sm font-black uppercase">{currentAudioLabel}</span>}
                   </button>
                   {lOpen && (
                     <div role="menu" className={upMenuCls} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
@@ -1438,10 +1504,10 @@ export default function AnchorPlayer({
 
               {textTracks.length > 0 && (
                 <div className="relative shrink-0">
-                  <button type="button" onClick={() => { setQOpen(false); setLOpen(false); setSOpen(false); setCOpen((o) => !o); }}
+                  <button type="button" data-tv-focus="true" onClick={() => { setQOpen(false); setLOpen(false); setSOpen(false); setCOpen((o) => !o); }}
                     aria-haspopup="menu" aria-expanded={cOpen} aria-label="Captions"
-                    className={`min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${activeTextKey !== "off" ? "text-sky-400" : ""}`}>
-                    <Captions className="w-5 h-5" />
+                    className={`min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${activeTextKey !== "off" ? "text-sky-400" : ""}`}>
+                    <Captions className="w-5 h-5 tv:w-6 tv:h-6" />
                   </button>
                   {cOpen && (
                     <div role="menu" className={upMenuCls} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
@@ -1466,9 +1532,9 @@ export default function AnchorPlayer({
               )}
 
               {levels.length > 1 && (
-                <button type="button" onClick={() => { setLOpen(false); setCOpen(false); setSOpen(false); setQOpen((o) => !o); }}
+                <button type="button" data-tv-focus="true" onClick={() => { setLOpen(false); setCOpen(false); setSOpen(false); setQOpen((o) => !o); }}
                   aria-label="Quality"
-                  className="sm:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                  className="sm:hidden min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                   <MonitorPlay className="w-5 h-5" />
                 </button>
               )}
@@ -1536,10 +1602,10 @@ export default function AnchorPlayer({
 
               {typeof onToggleAutoSwitch === "function" && (
                 <div className="relative shrink-0">
-                  <button type="button" onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen((o) => !o); }}
+                  <button type="button" data-tv-focus="true" onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen((o) => !o); }}
                     aria-haspopup="menu" aria-expanded={sOpen} aria-label="Live settings"
-                    className="min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                    <SlidersHorizontal className="w-5 h-5" />
+                    className="min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                    <SlidersHorizontal className="w-5 h-5 tv:w-6 tv:h-6" />
                   </button>
                   {sOpen && (
                     <div role="menu" className={`${upMenuCls} w-56`} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
@@ -1557,9 +1623,9 @@ export default function AnchorPlayer({
                 </div>
               )}
 
-              <button type="button" onClick={fullscreen} aria-label={full ? "Exit full screen" : "Full screen"}
-                className="min-h-11 min-w-11 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                {full ? <Minimize className="w-5 h-5 sm:w-6 sm:h-6" /> : <Maximize className="w-5 h-5 sm:w-6 sm:h-6" />}
+              <button type="button" data-tv-focus="true" onClick={fullscreen} aria-label={full ? "Exit full screen" : "Full screen"}
+                className="min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                {full ? <Minimize className="w-5 h-5 sm:w-6 sm:h-6 tv:w-7 tv:h-7" /> : <Maximize className="w-5 h-5 sm:w-6 sm:h-6 tv:w-7 tv:h-7" />}
               </button>
             </div>
           </div>
