@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw } from "lucide-react";
-import { useLiveState, formatLiveDelay, getLiveEdgeTarget, NO_DVR_RESUME_JUMP_SEC } from "../utils/useLiveState";
+import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw, SlidersHorizontal } from "lucide-react";
+import { useLiveState, formatLiveDelay, getLiveEdgeTarget, NO_DVR_RESUME_JUMP_SEC, STALL_AUTO_SWITCH_SEC } from "../utils/useLiveState";
 
 /* AnchorHD's own live player.
  *
@@ -112,9 +112,10 @@ const TUNING = {
 };
 
 export default function AnchorPlayer({
-  source, title, poster, onPlaying, onError, onStall, languages, lang, onLanguage, standby = false,
+  source, title, poster, onPlaying, onError, onStall, onHealthChange, onAutoSwitchTrigger,
+  languages, lang, onLanguage, standby = false,
   onBack, note = "", topExtra = null, autoFull = false,
-  isLive = true,
+  isLive = true, autoSwitch = true, onToggleAutoSwitch, chipFocused = false,
 }) {
   const wrap = useRef(null);
   const vid = useRef(null);
@@ -123,6 +124,11 @@ export default function AnchorPlayer({
   const pausedAtMsRef = useRef(0);
   const lastManualSeekAtRef = useRef(0);
   const toastTimerRef = useRef(null);
+  const firstFrameRef = useRef(false);
+  const onHealthRef = useRef(onHealthChange);
+  onHealthRef.current = onHealthChange;
+  const onAutoSwitchRef = useRef(onAutoSwitchTrigger);
+  onAutoSwitchRef.current = onAutoSwitchTrigger;
   const [state, setState] = useState("loading");   // loading | playing | reconnecting | error
   const [err, setErr] = useState("");
   const [paused, setPaused] = useState(false);
@@ -139,12 +145,13 @@ export default function AnchorPlayer({
   const [playingH, setPlayingH] = useState(0);   // what Auto has actually picked
   const [qOpen, setQOpen] = useState(false);
   const [lOpen, setLOpen] = useState(false);
+  const [sOpen, setSOpen] = useState(false);
   const hideTimer = useRef(null);
   const menuOpen = useRef(false);
   useEffect(() => {
-    menuOpen.current = qOpen || lOpen;
-    if (qOpen || lOpen) setChrome(true);
-  }, [qOpen, lOpen]);
+    menuOpen.current = qOpen || lOpen || sOpen || chipFocused;
+    if (qOpen || lOpen || sOpen || chipFocused) setChrome(true);
+  }, [qOpen, lOpen, sOpen, chipFocused]);
 
   const showToast = useCallback((msg) => {
     setToastMsg(msg);
@@ -161,6 +168,7 @@ export default function AnchorPlayer({
 
   const fail = useCallback((msg) => {
     setErr(msg); setState("error");
+    onHealthRef.current?.("red", msg);
     if (onError) onError(msg);
   }, [onError]);
 
@@ -170,6 +178,7 @@ export default function AnchorPlayer({
   const onStallRef = useRef(onStall);
   useEffect(() => { onStallRef.current = onStall; }, [onStall]);
   const giveUp = useCallback((msg) => {
+    onHealthRef.current?.("red", msg);
     if (onStallRef.current) onStallRef.current(msg);
     else fail(msg);
   }, [fail]);
@@ -186,8 +195,9 @@ export default function AnchorPlayer({
     if (!source?.url) return;
     let dead = false;
     const v = vid.current;
+    firstFrameRef.current = false;
     setState("loading"); setErr(""); setEngineIsLive(isLive ? null : false); setPlaylistEnded(false);
-    setLevels([]); setChoice("auto"); setPlayingH(0); setQOpen(false);
+    setLevels([]); setChoice("auto"); setPlayingH(0); setQOpen(false); setSOpen(false);
 
     const teardown = () => {
       const e = engine.current;
@@ -428,19 +438,65 @@ export default function AnchorPlayer({
       setPaused(true);
       pausedAtMsRef.current = Date.now();
     };
-    const onPlayingEv = () => { setState("playing"); if (onPlaying) onPlaying(); };
+    const onPlayingEv = () => {
+      firstFrameRef.current = true;
+      setState("playing");
+      onHealthRef.current?.("green");
+      if (onPlaying) onPlaying();
+    };
+    const onWaitingEv = () => {
+      if (firstFrameRef.current) onHealthRef.current?.("amber");
+    };
     const onVol = () => setMuted(v.muted);
     v.addEventListener("play", onPlay);
     v.addEventListener("pause", onPause);
     v.addEventListener("playing", onPlayingEv);
+    v.addEventListener("waiting", onWaitingEv);
     v.addEventListener("volumechange", onVol);
     return () => {
       v.removeEventListener("play", onPlay);
       v.removeEventListener("pause", onPause);
       v.removeEventListener("playing", onPlayingEv);
+      v.removeEventListener("waiting", onWaitingEv);
       v.removeEventListener("volumechange", onVol);
     };
   }, [onPlaying, live.hasDvr, showToast]);
+
+  // Health & stall monitor: 10s without first frame OR 10s without currentTime progress
+  useEffect(() => {
+    if (standby || !source?.url || state === "error") return undefined;
+    const attachAt = Date.now();
+    let lastTime = Number(vid.current?.currentTime) || 0;
+    let lastAdvanceAt = Date.now();
+    let triggered = false;
+    const id = setInterval(() => {
+      const v = vid.current;
+      if (!v || v.paused || triggered) {
+        lastAdvanceAt = Date.now();
+        return;
+      }
+      const now = Date.now();
+      const cur = Number(v.currentTime) || 0;
+      if (!firstFrameRef.current) {
+        if (now - attachAt >= STALL_AUTO_SWITCH_SEC * 1000) {
+          triggered = true;
+          onHealthRef.current?.("amber", "No first frame within 10s");
+          onAutoSwitchRef.current?.("no_first_frame");
+        }
+        return;
+      }
+      if (Math.abs(cur - lastTime) > 0.05) {
+        lastTime = cur;
+        lastAdvanceAt = now;
+        onHealthRef.current?.("green");
+      } else if (now - lastAdvanceAt >= STALL_AUTO_SWITCH_SEC * 1000) {
+        triggered = true;
+        onHealthRef.current?.("amber", "Stalled 10s");
+        onAutoSwitchRef.current?.("stalled_10s");
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [standby, source?.url, state]);
 
   const goLive = useCallback(() => {
     const v = vid.current;
@@ -608,7 +664,7 @@ export default function AnchorPlayer({
   }, [standby, live.hasDvr, live.atLiveEdge, seekRelative, goLive, wake]);
 
   const atLive = live.atLiveEdge;
-  const shown = chrome || paused || qOpen || lOpen || dragFrac !== null;
+  const shown = chrome || paused || qOpen || lOpen || sOpen || chipFocused || dragFrac !== null;
   const win = live.windowSeconds;
   const pos = !live.hasDvr || (atLive && dragFrac === null)
     ? 1
@@ -696,7 +752,7 @@ export default function AnchorPlayer({
 
           {levels.length > 1 && (
             <div className="relative shrink-0">
-              <button type="button" onClick={() => { setLOpen(false); setQOpen((o) => !o); }}
+              <button type="button" onClick={() => { setLOpen(false); setSOpen(false); setQOpen((o) => !o); }}
                 aria-haspopup="menu" aria-expanded={qOpen} aria-label="Quality"
                 className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                 <MonitorPlay className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -725,7 +781,7 @@ export default function AnchorPlayer({
 
           {languages?.length > 1 && (
             <div className="relative shrink-0">
-              <button type="button" onClick={() => { setQOpen(false); setLOpen((o) => !o); }}
+              <button type="button" onClick={() => { setQOpen(false); setSOpen(false); setLOpen((o) => !o); }}
                 aria-haspopup="menu" aria-expanded={lOpen} aria-label="Audio language"
                 className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                 <Languages className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -744,6 +800,29 @@ export default function AnchorPlayer({
                       <span className="text-[10px] text-gray-500">{l.code}</span>
                     </button>
                   ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {typeof onToggleAutoSwitch === "function" && (
+            <div className="relative shrink-0">
+              <button type="button" onClick={() => { setQOpen(false); setLOpen(false); setSOpen((o) => !o); }}
+                aria-haspopup="menu" aria-expanded={sOpen} aria-label="Live settings"
+                className="min-h-11 min-w-11 flex items-center justify-center p-1.5 rounded-lg hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                <SlidersHorizontal className="w-5 h-5" />
+              </button>
+              {sOpen && (
+                <div role="menu" className={`${menuCls} w-56`} style={menuStyle} onTouchMove={(e) => e.stopPropagation()}>
+                  <p className="px-3 pt-2 pb-1 text-[10px] font-black uppercase tracking-widest text-gray-500">Live settings</p>
+                  <button type="button" role="menuitemcheckbox" aria-checked={autoSwitch}
+                    onClick={() => onToggleAutoSwitch()}
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-white/10">
+                    <span>Auto switch servers</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${autoSwitch ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-gray-400"}`}>
+                      {autoSwitch ? "On" : "Off"}
+                    </span>
+                  </button>
                 </div>
               )}
             </div>

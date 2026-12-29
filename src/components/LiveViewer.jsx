@@ -1,9 +1,20 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Loader2 } from "lucide-react";
 import AnchorPlayer from "./AnchorPlayer";
+import ServerChipsRow from "./live/ServerChipsRow";
 import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSources";
 import { startLiveStreamTracking, stopLiveStreamTracking } from "../utils/analytics";
+import { pickNextServerIndex } from "../utils/livePlayerHelpers";
+import { MANUAL_CHIP_LOCK_SEC } from "../utils/useLiveState";
+
+const AUTOSWITCH_KEY = "anchor_live_autoswitch";
+function readAutoSwitchPref() {
+  try {
+    const v = localStorage.getItem(AUTOSWITCH_KEY);
+    return v === null ? true : v !== "false";
+  } catch { return true; }
+}
 
 /* Plays without leaving the site, in AnchorHD's own player.
  *
@@ -34,6 +45,28 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
   const [idx, setIdx] = useState(0);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
+  const [healthMap, setHealthMap] = useState({});
+  const [chipFocused, setChipFocused] = useState(false);
+  const [autoSwitch, setAutoSwitch] = useState(() => readAutoSwitchPref());
+  const manualPickAtRef = useRef(0);
+  const switchTimerRef = useRef(null);
+  const healthMapRef = useRef(healthMap);
+  healthMapRef.current = healthMap;
+
+  const toggleAutoSwitch = useCallback(() => {
+    setAutoSwitch((prev) => {
+      const next = !prev;
+      try { localStorage.setItem(AUTOSWITCH_KEY, next ? "true" : "false"); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+
+  const showSwitchPill = useCallback((msg) => {
+    setNote(msg);
+    clearTimeout(switchTimerRef.current);
+    if (msg) switchTimerRef.current = setTimeout(() => setNote((cur) => (cur === msg ? "" : cur)), 3000);
+  }, []);
+  useEffect(() => () => clearTimeout(switchTimerRef.current), []);
 
   const current = list[idx] || list[0];
   const link = current?.src || "";
@@ -57,8 +90,63 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
     link, ids: [...(f.link === link ? f.ids : []), id],
   }));
 
-  // A new fixture starts at its first source.
-  useEffect(() => { setIdx(0); }, [src, sources, open]);
+  // A new fixture starts at its first source with fresh health status.
+  useEffect(() => {
+    setIdx(0);
+    setHealthMap({});
+    manualPickAtRef.current = 0;
+  }, [src, sources, open]);
+
+  const updateHealth = useCallback((targetLink, status) => {
+    if (!targetLink) return;
+    setHealthMap((prev) => {
+      const prevRec = prev[targetLink];
+      const now = Date.now();
+      if (status === "green" && prevRec?.status === "green" && now - (prevRec.lastOkAt || 0) < 10_000) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [targetLink]: {
+          status,
+          lastOkAt: status === "green" ? now : (prevRec?.lastOkAt || 0),
+        },
+      };
+    });
+  }, []);
+
+  const selectServer = useCallback((nextIdx, { manual = true } = {}) => {
+    if (manual) manualPickAtRef.current = Date.now();
+    setErr("");
+    setIdx(nextIdx);
+  }, []);
+
+  const tryAutoSwitch = useCallback((failedLink, reasonMsg, { markRed = true } = {}) => {
+    const target = failedLink || link;
+    const nextHealth = {
+      ...healthMapRef.current,
+      [target]: {
+        status: markRed ? "red" : "amber",
+        lastOkAt: healthMapRef.current[target]?.lastOkAt || 0,
+      },
+    };
+    setHealthMap(nextHealth);
+
+    const lockedManual = Date.now() - manualPickAtRef.current < MANUAL_CHIP_LOCK_SEC * 1000;
+    if (!autoSwitch || lockedManual) {
+      if (markRed) setErr(reasonMsg || "Could not start this stream.");
+      return false;
+    }
+
+    const nextIdx = pickNextServerIndex(list, idx, nextHealth);
+    if (nextIdx >= 0) {
+      showSwitchPill(`Switching to ${list[nextIdx].label}…`);
+      setIdx(nextIdx);
+      return true;
+    }
+    setErr(reasonMsg || "All live servers failed to respond.");
+    return false;
+  }, [autoSwitch, idx, link, list, showSwitchPill]);
 
   /* Players, by key. Normally one. Switching language, or recovering a
      stream that died, adds a second that loads silently behind the one on
@@ -116,12 +204,10 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
         if (!liveRef.current) { liveRef.current = key; setLive(key); }
       } catch (e) {
         if (dead) return;
-        if (idx + 1 < list.length) {
-          setIdx((i) => (i + 1 < list.length ? i + 1 : i));
-          return;
-        }
-        if (liveRef.current) setNote(e.message || "Could not switch.");
-        else setErr(e.message || "Could not start this stream.");
+        const msg = e.message || "Could not start this stream.";
+        if (tryAutoSwitch(link, msg, { markRed: true })) return;
+        if (liveRef.current) setNote(msg);
+        else setErr(msg);
       }
     })();
     return () => { dead = true; };
@@ -159,14 +245,10 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
         setNote(`${lang.label} is not available — playing ${next.label}`);
         return;
       }
-      if (idx + 1 < list.length) {
+      if (tryAutoSwitch(link, msg, { markRed: true })) {
         revived.current = 0;
-        const nextIdx = idx + 1;
-        setIdx(nextIdx);
-        setNote(`Switching to ${list[nextIdx].label}…`);
         return;
       }
-      setErr(msg);
       return;
     }
     revived.current += 1;
@@ -242,7 +324,21 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
         {err ? (
           <div className="w-full h-full flex flex-col items-center justify-center gap-4 p-6">
             <p className="max-w-md text-center text-sm text-gray-200 leading-relaxed">{err}</p>
-            <button type="button" onClick={() => onCloseRef.current()} className="px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-sm font-bold text-white">Go back</button>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => { setErr(""); setHealthMap({}); setGen((g) => g + 1); }}
+                className="min-h-11 px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-sm font-bold text-black"
+              >
+                Retry
+              </button>
+              <button type="button" onClick={() => onCloseRef.current()} className="min-h-11 px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-sm font-bold text-white">Go back</button>
+            </div>
+            {list.length > 1 && (
+              <div className="w-full max-w-xl flex justify-center">
+                <ServerChipsRow sources={list} activeIndex={idx} healthMap={healthMap} onSelect={(i) => selectServer(i, { manual: true })} />
+              </div>
+            )}
           </div>
         ) : slots.length ? (
           <div className="relative w-full h-full">
@@ -259,22 +355,31 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
                   languages={x.source.languages?.filter((l) => l.code === x.source.lang || !failedIds.includes(l.id))}
                   lang={x.source.lang}
                   standby={x.key !== live}
-                  onPlaying={() => promote(x.key)}
+                  autoSwitch={autoSwitch}
+                  onToggleAutoSwitch={toggleAutoSwitch}
+                  chipFocused={chipFocused}
+                  onPlaying={() => {
+                    updateHealth(link, "green");
+                    promote(x.key);
+                  }}
+                  onHealthChange={(st) => updateHealth(link, st)}
+                  onAutoSwitchTrigger={(why) => {
+                    if (x.key !== liveRef.current) return;
+                    tryAutoSwitch(link, `Stream ${why === "no_first_frame" ? "timed out" : "stalled"}`, { markRed: true });
+                  }}
                   onStall={(msg) => stalled(x.key, msg)}
                   onLanguage={(id) => setPick({ link, id })}
                   onBack={() => onCloseRef.current()}
                   note={note}
                   autoFull
                   topExtra={(list.length > 1 ? (
-                    <div className="flex gap-2 overflow-x-auto mt-2 pointer-events-auto">
-                      {list.map((s, i) => (
-                        <button key={s.src} type="button" onClick={() => setIdx(i)}
-                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-black uppercase tracking-wider transition-colors
-                            ${i === idx ? "bg-white text-black" : "bg-white/15 text-white hover:bg-white/25"}`}>
-                          {s.label}
-                        </button>
-                      ))}
-                    </div>
+                    <ServerChipsRow
+                      sources={list}
+                      activeIndex={idx}
+                      healthMap={healthMap}
+                      onSelect={(i) => selectServer(i, { manual: true })}
+                      onFocusChange={setChipFocused}
+                    />
                   ) : null)}
                 />
               </div>
