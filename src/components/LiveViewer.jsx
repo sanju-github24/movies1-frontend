@@ -63,6 +63,14 @@ const LiveViewer = ({
 
   const list = prioritizeWillowAlt(effSources && effSources.length ? effSources : (effSrc ? [{ label: "Live", src: effSrc }] : []));
   const [idx, setIdx] = useState(0);
+  const [gen, setGen] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const current = list[idx] || list[0];
+  const link = current?.src || "";
+  const isScheduled = Boolean(effScheduledMs && effScheduledMs > nowTick && !link);
+  const canRemind = typeof window !== "undefined" && "Notification" in window;
+  const currentRef = useRef({ current, title: effTitle });
+  currentRef.current = { current, title: effTitle };
   const [err, setErr] = useState("");
   const [errStatus, setErrStatus] = useState(0);
   const [reported, setReported] = useState(false);
@@ -71,7 +79,6 @@ const LiveViewer = ({
   const [healthMap, setHealthMap] = useState({});
   const [chipFocused, setChipFocused] = useState(false);
   const [autoSwitch, setAutoSwitch] = useState(() => readAutoSwitchPref());
-  const [nowTick, setNowTick] = useState(() => Date.now());
   const [remindOn, setRemindOn] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreLoading, setMoreLoading] = useState(false);
@@ -173,13 +180,6 @@ const LiveViewer = ({
   }, []);
   useEffect(() => () => clearTimeout(switchTimerRef.current), []);
 
-  const current = list[idx] || list[0];
-  const link = current?.src || "";
-  const isScheduled = Boolean(effScheduledMs && effScheduledMs > nowTick && !link);
-  const canRemind = typeof window !== "undefined" && "Notification" in window;
-  const currentRef = useRef({ current, title: effTitle });
-  currentRef.current = { current, title: effTitle };
-
   /* A language picked in the player. Each commentary is a separate stream
      with its own id, so choosing one means resolving and loading that one.
      Held against the link it was chosen on, so moving to another source or
@@ -277,7 +277,6 @@ const LiveViewer = ({
   /* A stream that stops answering is looked up again from the feed — a new
      token, a new proxy — up to twice in a row. Any successful start resets
      that, so a long match can recover as often as it needs to. */
-  const [gen, setGen] = useState(0);
   const revived = useRef(0);
 
   /* Worked out afresh for each source. Tokens in these feeds expire in hours,
