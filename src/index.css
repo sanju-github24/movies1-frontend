@@ -6,6 +6,8 @@
 @import "tailwindcss";
 @custom-variant touch-land (@media (pointer: coarse) and (max-height: 500px));
 @custom-variant pointer-fine (@media (hover: hover) and (pointer: fine));
+@custom-variant tv (&:where(html.is-tv, html.is-tv *));
+@custom-variant tv-low (&:where(html.tv-low, html.tv-low *));
 
 
 
