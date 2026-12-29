@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw, SlidersHorizontal, ChevronDown, Captions, PictureInPicture2, Cast } from "lucide-react";
-import { useLiveState, formatLiveDelay, getLiveEdgeTarget, NO_DVR_RESUME_JUMP_SEC, STALL_AUTO_SWITCH_SEC } from "../utils/useLiveState";
+import { useLiveState, formatLiveDelay, getLiveEdgeTarget, NO_DVR_RESUME_JUMP_SEC, STALL_AUTO_SWITCH_SEC, LIVE_PAUSE_STOP_LOAD_SEC } from "../utils/useLiveState";
 import { useLiveScoreTicker } from "../utils/liveScore";
 import { getLanguageName } from "../utils/audioLabels";
+import { computeCatchUpRate } from "../utils/livePlayerHelpers";
 
 /* AnchorHD's own live player.
  *
@@ -77,41 +78,23 @@ const REVIVES = 5;
  * picture appears at once, climb only when the bandwidth is really there, and
  * keep a deeper buffer further from the edge. The cost is a few more seconds
  * behind live. The gain is that it plays.  */
-const TUNING = {
-  direct: {
-    lowLatencyMode: true,
-    liveSyncDurationCount: 2,
-    liveMaxLatencyDurationCount: 6,
-    maxBufferLength: 30,
-    backBufferLength: 60,
-    startLevel: -1,
-  },
-  proxied: {
-    /* Four segments back, pulled forward at twelve: at a four second target
-       that is sixteen seconds of cushion, which is about what one slow
-       segment through a public exit costs. */
-    lowLatencyMode: false,
-    liveSyncDurationCount: 4,
-    liveMaxLatencyDurationCount: 12,
-    maxBufferLength: 60,
-    maxMaxBufferLength: 120,
-    backBufferLength: 30,
-    /* The lowest rung first. Auto still climbs within seconds if the line can
-       take it, but the first picture arrives in one small segment rather than
-       after a 1080p one has crawled through the proxy. */
-    startLevel: 0,
-    /* hls.js otherwise assumes 500kbps and steps up on a single fast segment.
-       Through a proxy that is how you get a rung that cannot be sustained and
-       a stall ten seconds later — so it starts from what the path actually
-       gives and needs real headroom before it climbs. */
+const buildLiveHlsTuning = ({ proxied = false, smallOrTv = false } = {}) => ({
+  lowLatencyMode: false,
+  liveSyncDuration: 6,
+  liveMaxLatencyDuration: 14,
+  liveDurationInfinity: true,
+  maxLiveSyncPlaybackRate: 1.05,
+  maxBufferLength: proxied ? 30 : 24,
+  maxMaxBufferLength: 36,
+  backBufferLength: smallOrTv ? 20 : 60,
+  startLevel: proxied ? 0 : -1,
+  ...(proxied ? {
     abrEwmaDefaultEstimate: 2_000_000,
     abrBandWidthFactor: 0.8,
     abrBandWidthUpFactor: 0.6,
-    /* A gap through a proxy is jitter, not a hole in the stream: nudge harder
-       before giving up on it. */
     nudgeMaxRetry: 8,
-  },
-};
+  } : {}),
+});
 
 export default function AnchorPlayer({
   source, title, poster, onPlaying, onError, onStall, onHealthChange, onAutoSwitchTrigger,
@@ -127,6 +110,9 @@ export default function AnchorPlayer({
   const lastManualSeekAtRef = useRef(0);
   const toastTimerRef = useRef(null);
   const firstFrameRef = useRef(false);
+  const wasStalledRef = useRef(false);
+  const loadStoppedRef = useRef(false);
+  const isPartyGuestRef = useRef(false);
   const onHealthRef = useRef(onHealthChange);
   onHealthRef.current = onHealthChange;
   const onAutoSwitchRef = useRef(onAutoSwitchTrigger);
@@ -236,9 +222,11 @@ export default function AnchorPlayer({
           const url = source.proxy ? viaProxy(source.proxy, source.url) : source.url;
 
           if (Hls.isSupported()) {
+            const smallOrTv = (typeof window !== "undefined" && Math.min(window.innerWidth, window.innerHeight) <= 820)
+              || (typeof document !== "undefined" && document.documentElement.classList.contains("is-tv"));
             const hls = new Hls({
               enableWorker: true,
-              ...(source.proxy ? TUNING.proxied : TUNING.direct),
+              ...buildLiveHlsTuning({ proxied: Boolean(source.proxy), smallOrTv }),
               fragLoadPolicy: LOAD_POLICY(25000),
               playlistLoadPolicy: LOAD_POLICY(20000),
               manifestLoadPolicy: LOAD_POLICY(25000),
@@ -263,6 +251,9 @@ export default function AnchorPlayer({
               clearTimeout(graceTimer); graceTimer = null;
               if (data?.details) {
                 if (typeof data.details.live === "boolean") setEngineIsLive(data.details.live);
+                if (data.details.live && Number(data.details.partTarget) > 0 && hls.config) {
+                  hls.config.lowLatencyMode = true;
+                }
                 if (!data.details.live && data.details.endList) setPlaylistEnded(true);
               }
             });
@@ -362,19 +353,25 @@ export default function AnchorPlayer({
             return Object.keys(out).length ? out : null;
           })();
 
+          const smallOrTv = (typeof window !== "undefined" && Math.min(window.innerWidth, window.innerHeight) <= 820)
+            || (typeof document !== "undefined" && document.documentElement.classList.contains("is-tv"));
           player.configure({
             streaming: {
-              bufferingGoal: 12, rebufferingGoal: 3, bufferBehind: 60,
+              bufferingGoal: smallOrTv ? 8 : 10,
+              rebufferingGoal: 2,
+              bufferBehind: smallOrTv ? 20 : 60,
+              liveSync: {
+                enabled: true,
+                targetLatency: 8,
+                minPlaybackRate: 0.95,
+                maxPlaybackRate: 1.05,
+              },
               retryParameters: { maxAttempts: 6, baseDelay: 800, backoffFactor: 2 },
               ignoreTextStreamFailures: true,
             },
             manifest: {
               retryParameters: { maxAttempts: 6, baseDelay: 800 },
-              /* These manifests ask to be played most of a minute behind the
-                 edge. Shaka honours that, so its "live" is already a minute
-                 late and a seek to two seconds behind it lands a minute
-                 behind in fact. Ignored; the distance is ours to choose. */
-              defaultPresentationDelay: 6,
+              defaultPresentationDelay: 8,
               dash: { ignoreSuggestedPresentationDelay: true },
             },
             ...(clearKeys ? { drm: { clearKeys } } : {}),
@@ -500,6 +497,10 @@ export default function AnchorPlayer({
     const v = vid.current;
     const onPlay = () => {
       setPaused(false);
+      if (loadStoppedRef.current && engine.current?.kind === "hls") {
+        loadStoppedRef.current = false;
+        try { engine.current.inst.startLoad(v.currentTime ?? -1); } catch { /* ignore */ }
+      }
       if (pausedAtMsRef.current) {
         const pausedFor = Date.now() - pausedAtMsRef.current;
         pausedAtMsRef.current = 0;
@@ -515,6 +516,9 @@ export default function AnchorPlayer({
     const onPause = () => {
       setPaused(true);
       pausedAtMsRef.current = Date.now();
+      if (v.playbackRate !== 1) {
+        try { v.playbackRate = 1; } catch { /* ignore */ }
+      }
     };
     const onPlayingEv = () => {
       firstFrameRef.current = true;
@@ -523,7 +527,10 @@ export default function AnchorPlayer({
       if (onPlaying) onPlaying();
     };
     const onWaitingEv = () => {
-      if (firstFrameRef.current) onHealthRef.current?.("amber");
+      if (firstFrameRef.current) {
+        wasStalledRef.current = true;
+        onHealthRef.current?.("amber");
+      }
     };
     const onVol = () => {
       setMuted(v.muted);
@@ -578,6 +585,44 @@ export default function AnchorPlayer({
     }, 1000);
     return () => clearInterval(id);
   }, [standby, source?.url, state]);
+
+  // 30s live pause policy: stopLoad if no DVR; with DVR keep loading with capped buffer
+  useEffect(() => {
+    if (!paused || standby) return undefined;
+    const t = setTimeout(() => {
+      const e = engine.current;
+      if (!e || e.kind !== "hls" || !e.inst) return;
+      if (!live.hasDvr) {
+        loadStoppedRef.current = true;
+        try { e.inst.stopLoad(); } catch { /* ignore */ }
+      } else if (e.inst.config) {
+        e.inst.config.maxBufferLength = Math.min(e.inst.config.maxBufferLength || 30, 30);
+      }
+    }, LIVE_PAUSE_STOP_LOAD_SEC * 1000);
+    return () => clearTimeout(t);
+  }, [paused, standby, live.hasDvr]);
+
+  // Post-stall 1.05x catch-up when behind > 10s (disabled when paused, recent rewind, or party guest)
+  useEffect(() => {
+    const v = vid.current;
+    if (!v || standby) return;
+    if (state === "reconnecting") wasStalledRef.current = true;
+    const nextRate = computeCatchUpRate({
+      isLive: live.isLive,
+      paused,
+      behindSeconds: live.behindSeconds,
+      wasStalled: wasStalledRef.current,
+      lastManualSeekAt: lastManualSeekAtRef.current,
+      isPartyGuest: isPartyGuestRef.current,
+      currentRate: v.playbackRate || 1,
+    });
+    if (Math.abs((v.playbackRate || 1) - nextRate) > 0.01) {
+      try { v.playbackRate = nextRate; } catch { /* ignore */ }
+    }
+    if (nextRate === 1 && live.behindSeconds <= 4) {
+      wasStalledRef.current = false;
+    }
+  }, [standby, state, live.isLive, live.behindSeconds, paused]);
 
   const goLive = useCallback(() => {
     const v = vid.current;
