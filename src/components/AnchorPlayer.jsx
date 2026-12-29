@@ -99,8 +99,9 @@ const buildLiveHlsTuning = ({ proxied = false, smallOrTv = false } = {}) => ({
 export default function AnchorPlayer({
   source, title, poster, onPlaying, onError, onStall, onHealthChange, onAutoSwitchTrigger,
   languages, lang, onLanguage, standby = false,
-  onBack, note = "", topExtra = null, autoFull = false,
+  onBack, note = "", switchPill = "", topExtra = null, autoFull = false,
   isLive = true, isSports = false, matchContext = "", autoSwitch = true, onToggleAutoSwitch, chipFocused = false,
+  onOpenMoreLive,
 }) {
   const wrap = useRef(null);
   const vid = useRef(null);
@@ -136,7 +137,9 @@ export default function AnchorPlayer({
   const [toastMsg, setToastMsg] = useState("");
   const [dragFrac, setDragFrac] = useState(null);
   const [hoverFrac, setHoverFrac] = useState(null);
+  const [showBuffering, setShowBuffering] = useState(false);
   const [chrome, setChrome] = useState(true);
+  const bufferingTimerRef = useRef(null);
   const [levels, setLevels] = useState([]);      // [{ ref, height, bitrate }]
   const [choice, setChoice] = useState("auto");  // "auto" or a height
   const [playingH, setPlayingH] = useState(0);   // what Auto has actually picked
@@ -198,6 +201,8 @@ export default function AnchorPlayer({
     let dead = false;
     const v = vid.current;
     firstFrameRef.current = false;
+    clearTimeout(bufferingTimerRef.current);
+    setShowBuffering(false);
     setState("loading"); setErr(""); setEngineIsLive(isLive ? null : false); setPlaylistEnded(false);
     setLevels([]); setChoice("auto"); setPlayingH(0);
     setEngineAudioTracks([]); setActiveAudioKey(""); setTextTracks([]); setActiveTextKey("off");
@@ -522,6 +527,8 @@ export default function AnchorPlayer({
     };
     const onPlayingEv = () => {
       firstFrameRef.current = true;
+      clearTimeout(bufferingTimerRef.current);
+      setShowBuffering(false);
       setState("playing");
       onHealthRef.current?.("green");
       if (onPlaying) onPlaying();
@@ -530,7 +537,12 @@ export default function AnchorPlayer({
       if (firstFrameRef.current) {
         wasStalledRef.current = true;
         onHealthRef.current?.("amber");
+        clearTimeout(bufferingTimerRef.current);
+        bufferingTimerRef.current = setTimeout(() => setShowBuffering(true), 400);
       }
+    };
+    const onEndedEv = () => {
+      if (isLive) setPlaylistEnded(true);
     };
     const onVol = () => {
       setMuted(v.muted);
@@ -540,12 +552,15 @@ export default function AnchorPlayer({
     v.addEventListener("pause", onPause);
     v.addEventListener("playing", onPlayingEv);
     v.addEventListener("waiting", onWaitingEv);
+    v.addEventListener("ended", onEndedEv);
     v.addEventListener("volumechange", onVol);
     return () => {
+      clearTimeout(bufferingTimerRef.current);
       v.removeEventListener("play", onPlay);
       v.removeEventListener("pause", onPause);
       v.removeEventListener("playing", onPlayingEv);
       v.removeEventListener("waiting", onWaitingEv);
+      v.removeEventListener("ended", onEndedEv);
       v.removeEventListener("volumechange", onVol);
     };
   }, [onPlaying, live.hasDvr, showToast]);
@@ -967,7 +982,15 @@ export default function AnchorPlayer({
   }, [standby, live.hasDvr, live.atLiveEdge, seekRelative, goLive, wake]);
 
   const atLive = live.atLiveEdge;
-  const shown = chrome || paused || qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused || dragFrac !== null;
+  const shown = chrome || paused || showBuffering || state === "reconnecting" || Boolean(switchPill) || qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused || dragFrac !== null;
+  const activeTopPill = switchPill || (state === "reconnecting" ? "Reconnecting…" : showBuffering ? "Buffering…" : "");
+  const replayFromStart = useCallback(() => {
+    const v = vid.current;
+    if (!v || !live.hasDvr) return;
+    setPlaylistEnded(false);
+    try { v.currentTime = live.seekableStart; } catch { /* ignore */ }
+    v.play().catch(() => {});
+  }, [live.hasDvr, live.seekableStart]);
   const isTv = typeof document !== "undefined" && document.documentElement.classList.contains("is-tv");
   const audioOptions = (languages?.length > 1)
     ? languages.map((l) => ({ ...l, key: l.id || l.code, label: getLanguageName(l) }))
@@ -1017,13 +1040,51 @@ export default function AnchorPlayer({
         className="absolute inset-0 w-full h-full object-contain bg-black"
       />
 
-      {(state === "loading" || state === "reconnecting") && (
-        <div className={`absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none
-                         ${state === "loading" ? "bg-black/60" : "bg-black/30"}`}>
+      {state === "loading" && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none bg-black/60">
           <Loader2 className="w-9 h-9 animate-spin text-white/85" aria-hidden="true" />
           <p className="text-[11px] font-black uppercase tracking-[0.2em] text-white/60">
-            {state === "loading" ? "Starting live stream" : "Reconnecting"}
+            Starting live stream
           </p>
+        </div>
+      )}
+
+      {activeTopPill && state !== "loading" && state !== "error" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-40 px-4"
+        >
+          <span className="inline-flex items-center gap-2 rounded-full bg-black/80 border border-white/15 px-3.5 py-1.5 text-xs font-bold text-white shadow-xl">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" aria-hidden="true" />
+            <span>{activeTopPill}</span>
+          </span>
+        </div>
+      )}
+
+      {live.status === "ended" && state !== "error" && (
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-4 bg-black/80 p-6">
+          <p className="text-lg sm:text-xl font-bold text-white">Stream ended</p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {live.hasDvr && (
+              <button
+                type="button"
+                onClick={replayFromStart}
+                className="min-h-11 px-4 py-2 rounded-lg bg-white text-black text-sm font-bold hover:bg-white/90"
+              >
+                Replay
+              </button>
+            )}
+            {typeof onOpenMoreLive === "function" && (
+              <button
+                type="button"
+                onClick={onOpenMoreLive}
+                className="min-h-11 px-4 py-2 rounded-lg bg-sky-500 text-black text-sm font-bold hover:bg-sky-400"
+              >
+                More live matches
+              </button>
+            )}
+          </div>
         </div>
       )}
 

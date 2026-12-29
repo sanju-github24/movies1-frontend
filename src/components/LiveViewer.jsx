@@ -5,8 +5,8 @@ import AnchorPlayer from "./AnchorPlayer";
 import ServerChipsRow from "./live/ServerChipsRow";
 import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSources";
 import { startLiveStreamTracking, stopLiveStreamTracking } from "../utils/analytics";
-import { pickNextServerIndex } from "../utils/livePlayerHelpers";
-import { MANUAL_CHIP_LOCK_SEC } from "../utils/useLiveState";
+import { pickNextServerIndex, sendLiveProblemReport } from "../utils/livePlayerHelpers";
+import { MANUAL_CHIP_LOCK_SEC, formatLiveDelay } from "../utils/useLiveState";
 
 const AUTOSWITCH_KEY = "anchor_live_autoswitch";
 function readAutoSwitchPref() {
@@ -40,18 +40,29 @@ function prioritizeWillowAlt(items) {
   return preferred.length ? [...preferred, ...rest] : items;
 }
 
-const LiveViewer = ({ open, title, src, sources, poster, streamType = "", section = "", matchContext = "", onClose }) => {
+const LiveViewer = ({
+  open, title, src, sources, poster, streamType = "", section = "",
+  matchContext = "", scheduledStartMs = null, onClose,
+}) => {
   const list = prioritizeWillowAlt(sources && sources.length ? sources : (src ? [{ label: "Live", src }] : []));
   const [idx, setIdx] = useState(0);
   const [err, setErr] = useState("");
+  const [errStatus, setErrStatus] = useState(0);
+  const [reported, setReported] = useState(false);
   const [note, setNote] = useState("");
+  const [switchPill, setSwitchPill] = useState("");
   const [healthMap, setHealthMap] = useState({});
   const [chipFocused, setChipFocused] = useState(false);
   const [autoSwitch, setAutoSwitch] = useState(() => readAutoSwitchPref());
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [remindOn, setRemindOn] = useState(false);
   const manualPickAtRef = useRef(0);
   const switchTimerRef = useRef(null);
+  const errorChipsRef = useRef(null);
   const healthMapRef = useRef(healthMap);
   healthMapRef.current = healthMap;
+  const isScheduled = Boolean(scheduledStartMs && scheduledStartMs > nowTick && !link);
+  const canRemind = typeof window !== "undefined" && "Notification" in window;
 
   const toggleAutoSwitch = useCallback(() => {
     setAutoSwitch((prev) => {
@@ -62,11 +73,36 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
   }, []);
 
   const showSwitchPill = useCallback((msg) => {
-    setNote(msg);
+    setSwitchPill(msg);
     clearTimeout(switchTimerRef.current);
-    if (msg) switchTimerRef.current = setTimeout(() => setNote((cur) => (cur === msg ? "" : cur)), 3000);
+    if (msg) switchTimerRef.current = setTimeout(() => setSwitchPill((cur) => (cur === msg ? "" : cur)), 3000);
   }, []);
   useEffect(() => () => clearTimeout(switchTimerRef.current), []);
+
+  // Countdown tick & 20s visible-tab retry when a scheduled match is waiting to begin
+  useEffect(() => {
+    if (!open || !scheduledStartMs || link) return undefined;
+    const tick = setInterval(() => setNowTick(Date.now()), 1000);
+    const retry = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        forgetFeeds();
+        setGen((g) => g + 1);
+      }
+    }, 20_000);
+    return () => {
+      clearInterval(tick);
+      clearInterval(retry);
+    };
+  }, [open, scheduledStartMs, link]);
+
+  useEffect(() => {
+    if (!remindOn || !scheduledStartMs || !canRemind) return undefined;
+    if (nowTick >= scheduledStartMs && Notification.permission === "granted") {
+      try { new Notification(`${title || "Match"} is starting now`); } catch { /* ignore */ }
+      setRemindOn(false);
+    }
+    return undefined;
+  }, [remindOn, scheduledStartMs, nowTick, title, canRemind]);
 
   const current = list[idx] || list[0];
   const link = current?.src || "";
@@ -94,6 +130,8 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
   useEffect(() => {
     setIdx(0);
     setHealthMap({});
+    setReported(false);
+    setErrStatus(0);
     manualPickAtRef.current = 0;
   }, [src, sources, open]);
 
@@ -118,10 +156,12 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
   const selectServer = useCallback((nextIdx, { manual = true } = {}) => {
     if (manual) manualPickAtRef.current = Date.now();
     setErr("");
+    setErrStatus(0);
+    setReported(false);
     setIdx(nextIdx);
   }, []);
 
-  const tryAutoSwitch = useCallback((failedLink, reasonMsg, { markRed = true } = {}) => {
+  const tryAutoSwitch = useCallback((failedLink, reasonMsg, { markRed = true, statusCode = 0 } = {}) => {
     const target = failedLink || link;
     const nextHealth = {
       ...healthMapRef.current,
@@ -134,7 +174,10 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
 
     const lockedManual = Date.now() - manualPickAtRef.current < MANUAL_CHIP_LOCK_SEC * 1000;
     if (!autoSwitch || lockedManual) {
-      if (markRed) setErr(reasonMsg || "Could not start this stream.");
+      if (markRed) {
+        setErr(reasonMsg || "Could not start this stream.");
+        setErrStatus(statusCode || 0);
+      }
       return false;
     }
 
@@ -145,6 +188,7 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
       return true;
     }
     setErr(reasonMsg || "All live servers failed to respond.");
+    setErrStatus(statusCode || 0);
     return false;
   }, [autoSwitch, idx, link, list, showSwitchPill]);
 
@@ -303,7 +347,7 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
     };
   }, [open, hasLink, title, streamType, section, poster]);
 
-  if (!open || !link) return null;
+  if (!open || (!link && !scheduledStartMs)) return null;
 
   /* On the body, not where it is written. z-index only ranks siblings inside a
      stacking context, and this opens from pages that make their own — a fixed
@@ -321,21 +365,84 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
           carries the way back, the title and the menus — nothing sits over
           the picture but them, and they fade with the rest of the controls. */}
       <div className="flex-1 min-h-0 w-full h-full">
-        {err ? (
+        {isScheduled ? (
+          <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center overflow-hidden">
+            {poster && (
+              <img src={poster} alt="" className="absolute inset-0 w-full h-full object-cover opacity-25 pointer-events-none" referrerPolicy="no-referrer" />
+            )}
+            <div className="relative z-10 max-w-md space-y-4">
+              <p className="text-[11px] font-black uppercase tracking-[0.25em] text-amber-400">Scheduled live match</p>
+              <h2 className="text-xl sm:text-3xl font-black text-white">{title}</h2>
+              <p className="text-2xl sm:text-4xl font-mono font-bold text-white tabular-nums">
+                Starts in {formatLiveDelay((scheduledStartMs - nowTick) / 1000)}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                {canRemind && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (Notification.permission === "default") {
+                        await Notification.requestPermission().catch(() => {});
+                      }
+                      if (Notification.permission === "granted") setRemindOn((v) => !v);
+                    }}
+                    className={`min-h-11 px-4 py-2 rounded-lg text-sm font-bold border transition-colors ${
+                      remindOn ? "bg-amber-400 text-black border-amber-300" : "bg-white/15 text-white border-white/20 hover:bg-white/25"
+                    }`}
+                  >
+                    {remindOn ? "Reminder set" : "Remind me"}
+                  </button>
+                )}
+                <button type="button" onClick={() => onCloseRef.current()} className="min-h-11 px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-sm font-bold text-white">
+                  Go back
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : err ? (
           <div className="w-full h-full flex flex-col items-center justify-center gap-4 p-6">
             <p className="max-w-md text-center text-sm text-gray-200 leading-relaxed">{err}</p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => { setErr(""); setHealthMap({}); setGen((g) => g + 1); }}
+                onClick={() => { setErr(""); setErrStatus(0); setReported(false); setHealthMap({}); setGen((g) => g + 1); }}
                 className="min-h-11 px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-sm font-bold text-black"
               >
                 Retry
               </button>
+              {list.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextIdx = pickNextServerIndex(list, idx, { ...healthMap, [link]: { status: "red" } });
+                    if (nextIdx >= 0) selectServer(nextIdx, { manual: true });
+                    else errorChipsRef.current?.querySelector("button")?.focus?.();
+                  }}
+                  className="min-h-11 px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-sm font-bold text-white"
+                >
+                  Try another server
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={reported}
+                onClick={() => {
+                  sendLiveProblemReport({
+                    serverName: current?.label || "Live",
+                    statusCode: errStatus,
+                    matchTitle: title,
+                    reason: err,
+                  });
+                  setReported(true);
+                }}
+                className="min-h-11 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-60 text-sm font-bold text-white"
+              >
+                {reported ? "Reported — thank you" : "Report problem"}
+              </button>
               <button type="button" onClick={() => onCloseRef.current()} className="min-h-11 px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-sm font-bold text-white">Go back</button>
             </div>
             {list.length > 1 && (
-              <div className="w-full max-w-xl flex justify-center">
+              <div ref={errorChipsRef} className="w-full max-w-xl flex justify-center">
                 <ServerChipsRow sources={list} activeIndex={idx} healthMap={healthMap} onSelect={(i) => selectServer(i, { manual: true })} />
               </div>
             )}
@@ -373,6 +480,7 @@ const LiveViewer = ({ open, title, src, sources, poster, streamType = "", sectio
                   onLanguage={(id) => setPick({ link, id })}
                   onBack={() => onCloseRef.current()}
                   note={note}
+                  switchPill={switchPill}
                   autoFull
                   topExtra={(list.length > 1 ? (
                     <ServerChipsRow
