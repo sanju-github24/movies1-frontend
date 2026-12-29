@@ -48,6 +48,8 @@ export default function AdminAnchorServers() {
   const [items, setItems] = useState([]);
   const [movieboxSkipShort, setMovieboxSkipShort] = useState(false);
   const [togglingSkip, setTogglingSkip] = useState(false);
+  const [moviesdaTamilOnly, setMoviesdaTamilOnly] = useState(false);
+  const [togglingMoviesda, setTogglingMoviesda] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -55,14 +57,17 @@ export default function AdminAnchorServers() {
     (async () => {
       let order = DEFAULT_ORDER;
       let skip = false;
+      let moviesda = false;
       try {
         const r = await fetch(`${backendUrl}/api/anchor-servers`);
         const d = await r.json();
         if (Array.isArray(d.order) && d.order.length) order = d.order;
         if (typeof d.movieboxSkipShort === "boolean") skip = d.movieboxSkipShort;
+        if (typeof d.moviesdaTamilOnly === "boolean") moviesda = d.moviesdaTamilOnly;
       } catch { /* defaults */ }
       setItems(toItems(order));
       setMovieboxSkipShort(skip);
+      setMoviesdaTamilOnly(moviesda);
       setLoaded(true);
     })();
   }, []);
@@ -76,23 +81,39 @@ export default function AdminAnchorServers() {
   });
   const toggle = (i) => setItems((list) => list.map((x, idx) => (idx === i ? { ...x, enabled: !x.enabled } : x)));
 
-  const toggleMovieboxSkip = async () => {
-    const next = !movieboxSkipShort;
-    setTogglingSkip(true);
+  const toggleSetting = async ({ key, current, setVal, setLoading, label }) => {
+    setLoading(true);
     try {
       const r = await fetch(`${backendUrl}/api/anchor-servers`, {
         method: "PUT",
         headers: await authHeaders(),
-        body: JSON.stringify({ movieboxSkipShort: next }),
+        body: JSON.stringify({ [key]: !current }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.success) throw new Error(d.message || `Save failed (${r.status})`);
-      setMovieboxSkipShort(!!d.movieboxSkipShort);
+      const saved = !!d[key];
+      setVal(saved);
       clearServerOrderCache();
-      toast.success(`MoviBox 30s skip turned ${d.movieboxSkipShort ? "ON" : "OFF"}`);
+      toast.success(`${label} turned ${saved ? "ON" : "OFF"}`);
     } catch (e) { toast.error(e.message); }
-    setTogglingSkip(false);
+    setLoading(false);
   };
+
+  const toggleMovieboxSkip = () => toggleSetting({
+    key: "movieboxSkipShort",
+    current: movieboxSkipShort,
+    setVal: setMovieboxSkipShort,
+    setLoading: setTogglingSkip,
+    label: "MoviBox 30s skip",
+  });
+
+  const toggleMoviesdaTamilOnly = () => toggleSetting({
+    key: "moviesdaTamilOnly",
+    current: moviesdaTamilOnly,
+    setVal: setMoviesdaTamilOnly,
+    setLoading: setTogglingMoviesda,
+    label: "Moviesda Tamil-only fetch",
+  });
 
   const save = async () => {
     setBusy(true);
@@ -102,7 +123,7 @@ export default function AdminAnchorServers() {
       const r = await fetch(`${backendUrl}/api/anchor-servers`, {
         method: "PUT",
         headers: await authHeaders(),
-        body: JSON.stringify({ order, movieboxSkipShort }),
+        body: JSON.stringify({ order, movieboxSkipShort, moviesdaTamilOnly }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.success) throw new Error(d.message || `Save failed (${r.status})`);
@@ -150,6 +171,34 @@ export default function AdminAnchorServers() {
               className={`relative w-12 h-7 rounded-full transition-colors disabled:opacity-50 ${movieboxSkipShort ? "bg-red-600" : "bg-gray-600"}`}
             >
               <span className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-all ${movieboxSkipShort ? "left-6" : "left-1"}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Moviesda Tamil-only direct fetch toggle */}
+        <div className="flex items-center gap-4 rounded-xl border border-gray-700 bg-gray-800/50 p-4">
+          <Film className={`w-5 h-5 shrink-0 ${moviesdaTamilOnly ? "text-red-400" : "text-gray-400"}`} />
+          <div className="flex-1 min-w-0">
+            <p className="font-bold text-sm">Moviesda · Tamil-only direct fetch</p>
+            <p className="text-xs text-gray-400 mt-0.5">
+              {moviesdaTamilOnly
+                ? "ON — Strictly Tamil-only titles fetch direct MP4 play & download links from Moviesda first."
+                : "OFF — Moviesda direct fetch is disabled; Tamil-only titles use the normal server order."}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className={`text-xs font-bold ${moviesdaTamilOnly ? "text-red-400" : "text-gray-400"}`}>
+              {moviesdaTamilOnly ? "ON" : "OFF"}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={moviesdaTamilOnly}
+              disabled={!loaded || togglingMoviesda}
+              onClick={toggleMoviesdaTamilOnly}
+              className={`relative w-12 h-7 rounded-full transition-colors disabled:opacity-50 ${moviesdaTamilOnly ? "bg-red-600" : "bg-gray-600"}`}
+            >
+              <span className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-all ${moviesdaTamilOnly ? "left-6" : "left-1"}`} />
             </button>
           </div>
         </div>

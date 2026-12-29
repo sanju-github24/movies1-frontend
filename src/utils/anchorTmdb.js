@@ -32,6 +32,7 @@ const moviesdaInFlight = new Map();
 
 export async function resolveMoviesdaCached({ title = "", year = "", original = "", languages = [], type = "movie", season = 1, episode = 1, backendUrl = "" } = {}) {
   if (!backendUrl || !title || !isTamilOnlyTitle({ original, languages })) return null;
+  if (!(await getMoviesdaTamilOnly(backendUrl))) return null;
   const tv = type === "tv";
   const normKey = `anchor_moviesda_v1:${tv ? `tv:${season}x${episode}` : "m"}:${String(title).trim().toLowerCase()}:${String(year || "").slice(0, 4)}`;
 
@@ -657,23 +658,24 @@ export function prioritizePinnedOrder(savedOrder, pinnedKeys = []) {
   return [...pinnedOrdered, ...base.filter((k) => !pinnedSet.has(k))];
 }
 
-// Admin-set order + MovieBox 30s skip setting, fetched once and cached ~a minute (public GET).
-let _orderCache = null, _skipShortCache = false, _orderAt = 0;
+// Admin-set order + feature toggles, fetched once and cached ~a minute (public GET).
+let _orderCache = null, _skipShortCache = false, _moviesdaTamilOnlyCache = false, _orderAt = 0;
 async function fetchAnchorConfig(backendUrl) {
   if (_orderCache && Date.now() - _orderAt < 60000) {
-    return { order: _orderCache, movieboxSkipShort: _skipShortCache };
+    return { order: _orderCache, movieboxSkipShort: _skipShortCache, moviesdaTamilOnly: _moviesdaTamilOnlyCache };
   }
-  if (!backendUrl) return { order: null, movieboxSkipShort: _skipShortCache };
+  if (!backendUrl) return { order: null, movieboxSkipShort: _skipShortCache, moviesdaTamilOnly: _moviesdaTamilOnlyCache };
   try {
     const d = await getJson(`${backendUrl}/api/anchor-servers`, 5000);
     if (d && Array.isArray(d.order)) {
       _orderCache = d.order;
       _skipShortCache = !!d.movieboxSkipShort;
+      _moviesdaTamilOnlyCache = !!d.moviesdaTamilOnly;
       _orderAt = Date.now();
-      return { order: _orderCache, movieboxSkipShort: _skipShortCache };
+      return { order: _orderCache, movieboxSkipShort: _skipShortCache, moviesdaTamilOnly: _moviesdaTamilOnlyCache };
     }
   } catch { /* use the default order */ }
-  return { order: null, movieboxSkipShort: _skipShortCache };
+  return { order: null, movieboxSkipShort: _skipShortCache, moviesdaTamilOnly: _moviesdaTamilOnlyCache };
 }
 export function getCachedMovieboxSkipShort() {
   return _skipShortCache;
@@ -682,9 +684,16 @@ export async function getMovieboxSkipShort(backendUrl) {
   const cfg = await fetchAnchorConfig(backendUrl);
   return !!cfg.movieboxSkipShort;
 }
-/** Call after the admin saves a new server order or MovieBox skip setting so the
+export function getCachedMoviesdaTamilOnly() {
+  return _moviesdaTamilOnlyCache;
+}
+export async function getMoviesdaTamilOnly(backendUrl) {
+  const cfg = await fetchAnchorConfig(backendUrl);
+  return !!cfg.moviesdaTamilOnly;
+}
+/** Call after the admin saves a new server order or toggle so the
  *  player picks it up immediately instead of waiting up to 60 s for the cache to expire. */
-export function clearServerOrderCache() { _orderCache = null; _skipShortCache = false; _orderAt = 0; }
+export function clearServerOrderCache() { _orderCache = null; _skipShortCache = false; _moviesdaTamilOnlyCache = false; _orderAt = 0; }
 
 
 /* "It answered" and "it plays" are different things — a provider will hand
@@ -802,13 +811,14 @@ export function signalAnchorProvider({ tmdbId, type = "movie", title = "", year 
 export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season = 1, episode = 1, title = "", year = "", original = "", languages = [], backendUrl }) {
   const seen = new Set();
   const base = { tmdbId, imdbId: /^tt\d+$/.test(imdbId || "") ? imdbId : "", type, season, episode, year: String(year || "").slice(0, 4), original, languages, backendUrl };
-  const tamilOnly = isTamilOnlyTitle({ original, languages });
+  const isTamilOnly = isTamilOnlyTitle({ original, languages });
   const apkClient = isApkClient();
-  const [{ order }, warm] = await Promise.all([
-    tamilOnly ? Promise.resolve({ order: null }) : fetchAnchorConfig(backendUrl),   // admin saved order unless Tamil-only direct fetch
+  const [cfg, warm] = await Promise.all([
+    fetchAnchorConfig(backendUrl),
     withTimeout(warmAnchor({ tmdbId, type, title, year: base.year, season, episode, onlyIfCached: true, backendUrl }), 2500),
   ]);
-  const adminOrder = prioritizePinnedOrder(order, warm?.pinned);
+  const tamilOnlyDirect = isTamilOnly && !!cfg.moviesdaTamilOnly;
+  const adminOrder = prioritizePinnedOrder(cfg.order, warm?.pinned);
   // APK clients always keep own -> hdplay4u -> moviebox -> castle; web keeps admin-configured order.
   const effectiveOrder = apkClient ? applyApkServerOrder(adminOrder) : adminOrder;
 
@@ -816,8 +826,8 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
      fallbacks so a stream already seen is never offered twice. */
   async function* askFor(o) {
     const mbSkipShort = await getMovieboxSkipShort(o.backendUrl);
-    const providerList = tamilOnly
-      // Tamil-only titles bypass server order and hit Moviesda direct first, keeping fallback behind it.
+    const providerList = tamilOnlyDirect
+      // When enabled in Admin panel, Tamil-only titles hit Moviesda direct first, keeping fallback behind it.
       ? [{ key: "moviesda", fn: moviesda(o) }, ...providers(o, effectiveOrder)]
       : providers(o, effectiveOrder);
     const asked = providerList.map(({ key, fn }) => {
