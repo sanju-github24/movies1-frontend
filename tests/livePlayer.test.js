@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import {
   computeLiveState,
   formatLiveDelay,
@@ -106,7 +105,7 @@ test("parseServerMeta and cricket sports reactions stay valid and synced with wo
   assert.equal(resolveReactionId("unknown_future_id"), null);
 
   const workerConstants = fs.readFileSync(
-    path.resolve(process.cwd(), "../party-worker/src/constants.ts"),
+    new URL("../../party-worker/src/constants.ts", import.meta.url),
     "utf8",
   );
   for (const item of REACTION_CATALOG) {
