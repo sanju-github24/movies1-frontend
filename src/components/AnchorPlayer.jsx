@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay } from "lucide-react";
+import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw } from "lucide-react";
+import { useLiveState, formatLiveDelay, getLiveEdgeTarget, NO_DVR_RESUME_JUMP_SEC } from "../utils/useLiveState";
 
 /* AnchorHD's own live player.
  *
@@ -44,12 +45,6 @@ function rungs(items) {
 const MENU_MAX = "min(18rem, calc(56.25vw - 4.5rem), calc(100dvh - 9rem))";
 
 const qLabel = (h) => (h >= 2160 ? "4K" : `${h}p`);
-
-const fmtBehind = (s) => {
-  if (s < 60) return `${Math.round(s)}s`;
-  const m = Math.floor(s / 60), r = Math.round(s % 60);
-  return `${m}m ${String(r).padStart(2, "0")}s`;
-};
 
 /* Every load gets this long and this many tries. The proxy, when the public
    address it was using dies, searches the pool for another before it answers,
@@ -119,17 +114,25 @@ const TUNING = {
 export default function AnchorPlayer({
   source, title, poster, onPlaying, onError, onStall, languages, lang, onLanguage, standby = false,
   onBack, note = "", topExtra = null, autoFull = false,
+  isLive = true,
 }) {
   const wrap = useRef(null);
   const vid = useRef(null);
   const engine = useRef(null);            // { kind, inst }
+  const trackRef = useRef(null);
+  const pausedAtMsRef = useRef(0);
+  const lastManualSeekAtRef = useRef(0);
+  const toastTimerRef = useRef(null);
   const [state, setState] = useState("loading");   // loading | playing | reconnecting | error
   const [err, setErr] = useState("");
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [full, setFull] = useState(false);
-  const [behind, setBehind] = useState(0);
-  const [win, setWin] = useState(0);              // how much of the stream can be gone back over
+  const [engineIsLive, setEngineIsLive] = useState(isLive ? null : false);
+  const [playlistEnded, setPlaylistEnded] = useState(false);
+  const [toastMsg, setToastMsg] = useState("");
+  const [dragFrac, setDragFrac] = useState(null);
+  const [hoverFrac, setHoverFrac] = useState(null);
   const [chrome, setChrome] = useState(true);
   const [levels, setLevels] = useState([]);      // [{ ref, height, bitrate }]
   const [choice, setChoice] = useState("auto");  // "auto" or a height
@@ -142,6 +145,19 @@ export default function AnchorPlayer({
     menuOpen.current = qOpen || lOpen;
     if (qOpen || lOpen) setChrome(true);
   }, [qOpen, lOpen]);
+
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    clearTimeout(toastTimerRef.current);
+    if (msg) toastTimerRef.current = setTimeout(() => setToastMsg(""), 2600);
+  }, []);
+  useEffect(() => () => clearTimeout(toastTimerRef.current), []);
+
+  const live = useLiveState(vid, engine, {
+    engineIsLive: isLive ? engineIsLive : false,
+    playlistEnded,
+    stalled: state === "reconnecting",
+  });
 
   const fail = useCallback((msg) => {
     setErr(msg); setState("error");
@@ -170,7 +186,7 @@ export default function AnchorPlayer({
     if (!source?.url) return;
     let dead = false;
     const v = vid.current;
-    setState("loading"); setErr(""); setBehind(0);
+    setState("loading"); setErr(""); setEngineIsLive(isLive ? null : false); setPlaylistEnded(false);
     setLevels([]); setChoice("auto"); setPlayingH(0); setQOpen(false);
 
     const teardown = () => {
@@ -215,7 +231,13 @@ export default function AnchorPlayer({
               setState((s) => (s === "reconnecting" ? "playing" : s));
             };
             hls.on(Hls.Events.FRAG_LOADED, recovered);
-            hls.on(Hls.Events.LEVEL_LOADED, () => { clearTimeout(graceTimer); graceTimer = null; });
+            hls.on(Hls.Events.LEVEL_LOADED, (_e, data) => {
+              clearTimeout(graceTimer); graceTimer = null;
+              if (data?.details) {
+                if (typeof data.details.live === "boolean") setEngineIsLive(data.details.live);
+                if (!data.details.live && data.details.endList) setPlaylistEnded(true);
+              }
+            });
             hls.on(Hls.Events.DESTROYING, () => clearTimeout(graceTimer));
             hls.on(Hls.Events.ERROR, (_e, data) => {
               if (!data.fatal) return;
@@ -367,6 +389,7 @@ export default function AnchorPlayer({
           /* Far enough back to have something buffered, near enough to be
              live. Two seconds left nothing in hand and stalled on the first
              slow segment. */
+          setEngineIsLive(Boolean(player.isLive()));
           if (player.isLive()) {
             const sk = v.seekable;
             if (sk.length) v.currentTime = Math.max(sk.start(0), sk.end(sk.length - 1) - 4);
@@ -387,8 +410,24 @@ export default function AnchorPlayer({
   /* ── element events ─────────────────────────────────────────────────── */
   useEffect(() => {
     const v = vid.current;
-    const onPlay = () => { setPaused(false); };
-    const onPause = () => setPaused(true);
+    const onPlay = () => {
+      setPaused(false);
+      if (pausedAtMsRef.current) {
+        const pausedFor = Date.now() - pausedAtMsRef.current;
+        pausedAtMsRef.current = 0;
+        if (!live.hasDvr && pausedFor >= NO_DVR_RESUME_JUMP_SEC * 1000) {
+          const target = getLiveEdgeTarget(v, engine.current);
+          if (target > 0) {
+            try { v.currentTime = target; } catch { /* ignore */ }
+            showToast("Jumped back to live");
+          }
+        }
+      }
+    };
+    const onPause = () => {
+      setPaused(true);
+      pausedAtMsRef.current = Date.now();
+    };
     const onPlayingEv = () => { setState("playing"); if (onPlaying) onPlaying(); };
     const onVol = () => setMuted(v.muted);
     v.addEventListener("play", onPlay);
@@ -401,36 +440,31 @@ export default function AnchorPlayer({
       v.removeEventListener("playing", onPlayingEv);
       v.removeEventListener("volumechange", onVol);
     };
-  }, [onPlaying]);
+  }, [onPlaying, live.hasDvr, showToast]);
 
-  /* How far behind live, against the true edge. Not hls.js's
-     liveSyncPosition: that is where it aims to sit, and measuring against it
-     compares where we are with where we meant to be — it reads about zero
-     however far back we really are. */
-  useEffect(() => {
-    const t = setInterval(() => {
-      const v = vid.current;
-      const sk = v?.seekable;
-      if (!sk || !sk.length) return;
-      setBehind(Math.max(0, sk.end(sk.length - 1) - v.currentTime));
-      setWin(Math.max(0, sk.end(sk.length - 1) - sk.start(0)));
-    }, 1000);
-    return () => clearInterval(t);
+  const goLive = useCallback(() => {
+    const v = vid.current;
+    const target = getLiveEdgeTarget(v, engine.current);
+    if (!v || target <= 0) return;
+    pausedAtMsRef.current = 0;
+    try { v.currentTime = target; } catch { /* ignore */ }
+    v.play().catch(() => {});
   }, []);
 
-  const goLive = () => {
+  const seekRelative = useCallback((deltaSec) => {
     const v = vid.current;
-    const e = engine.current;
-    const sk = v.seekable;
-    if (!sk.length) return;
-    // Where the engine wants to sit, not the edge itself — the last segment
-    // is still being written, and seeking onto it stalls.
-    const target = e?.kind === "hls" && e.inst.liveSyncPosition
-      ? e.inst.liveSyncPosition
-      : sk.end(sk.length - 1) - 3;
-    v.currentTime = target;
-    v.play().catch(() => {});
-  };
+    if (!v || !live.hasDvr || live.liveEdge <= live.seekableStart) return;
+    if (deltaSec > 0 && live.atLiveEdge) return;
+    lastManualSeekAtRef.current = Date.now();
+    const raw = (Number(v.currentTime) || 0) + deltaSec;
+    const safeMax = Math.max(live.seekableStart, live.liveEdge - 1);
+    const clamped = Math.max(live.seekableStart, Math.min(safeMax, raw));
+    if (deltaSec > 0 && clamped >= live.liveEdge - 4) {
+      goLive();
+      return;
+    }
+    try { v.currentTime = clamped; } catch { /* ignore */ }
+  }, [live.hasDvr, live.liveEdge, live.seekableStart, live.atLiveEdge, goLive]);
 
   /* Auto hands the choice back to the engine. A fixed height turns the
      engine's own switching off, or it would move off the choice on the next
@@ -523,7 +557,7 @@ export default function AnchorPlayer({
 
   /* Controls fade after a few seconds of stillness, the way every player's
      do, and come back on any movement or touch. */
-  const wake = () => {
+  const wake = useCallback(() => {
     setChrome(true);
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => {
@@ -531,21 +565,73 @@ export default function AnchorPlayer({
       // took the menu away under a finger that was still scrolling it.
       if (!vid.current?.paused && !menuOpen.current) setChrome(false);
     }, 3000);
-  };
+  }, []);
   useEffect(() => () => clearTimeout(hideTimer.current), []);
 
-  const atLive = behind <= LIVE_THRESH;
-  const shown = chrome || paused || qOpen || lOpen;
-  // Where we are in what can be gone back over: the end is live.
-  const pos = atLive || win <= 30 ? 1 : Math.max(0, Math.min(1, 1 - behind / win));
-  const seekBar = (e) => {
-    const v = vid.current, sk = v?.seekable;
-    if (!sk?.length || win <= 30) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-    if (f > 0.985) return goLive();
-    v.currentTime = sk.start(0) + f * win;
+  useEffect(() => {
+    if (standby) return undefined;
+    const onKey = (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const k = String(e.key || "");
+      const low = k.toLowerCase();
+      if (k === "ArrowLeft" || low === "j") {
+        if (!live.hasDvr) return;
+        e.preventDefault();
+        wake();
+        seekRelative(-10);
+      } else if (k === "ArrowRight" || low === "l") {
+        if (!live.hasDvr || live.atLiveEdge) return;
+        e.preventDefault();
+        wake();
+        seekRelative(10);
+      } else if (low === "g" || k === "End") {
+        e.preventDefault();
+        wake();
+        goLive();
+      } else if (low === "k" || k === " ") {
+        if (tag === "BUTTON" || tag === "A") return;
+        e.preventDefault();
+        wake();
+        toggle();
+      } else if (low === "m") {
+        e.preventDefault();
+        wake();
+        mute();
+      } else if (low === "f") {
+        e.preventDefault();
+        fullscreen();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [standby, live.hasDvr, live.atLiveEdge, seekRelative, goLive, wake]);
+
+  const atLive = live.atLiveEdge;
+  const shown = chrome || paused || qOpen || lOpen || dragFrac !== null;
+  const win = live.windowSeconds;
+  const pos = !live.hasDvr || (atLive && dragFrac === null)
+    ? 1
+    : dragFrac !== null
+      ? dragFrac
+      : Math.max(0, Math.min(1, 1 - live.behindSeconds / Math.max(1, win)));
+
+  const fracFromClientX = (clientX) => {
+    const el = trackRef.current;
+    if (!el) return 1;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 ? Math.max(0, Math.min(1, (clientX - r.left) / r.width)) : 1;
   };
+  const commitFraction = (f) => {
+    const v = vid.current;
+    if (!v || !live.hasDvr || win <= 0) return;
+    lastManualSeekAtRef.current = Date.now();
+    if (f > 0.985) { goLive(); return; }
+    const target = Math.max(live.seekableStart, Math.min(live.liveEdge - 1, live.seekableStart + f * win));
+    try { v.currentTime = target; } catch { /* ignore */ }
+  };
+  const activePreviewFrac = dragFrac !== null ? dragFrac : hoverFrac;
+  const previewBehindSec = activePreviewFrac !== null && win > 0 ? Math.max(0, (1 - activePreviewFrac) * win) : 0;
   const qText = choice === "auto" ? (playingH ? `Auto · ${qLabel(playingH)}` : "Auto") : qLabel(choice);
   const menuCls = "absolute top-full right-0 mt-2 w-44 rounded-xl bg-gray-900/95 ring-1 ring-white/10 shadow-2xl p-1 backdrop-blur overflow-y-auto overscroll-contain z-20";
   const menuStyle = { maxHeight: MENU_MAX, touchAction: "pan-y", WebkitOverflowScrolling: "touch" };
@@ -579,6 +665,15 @@ export default function AnchorPlayer({
       {state === "error" && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/85 p-6">
           <p className="max-w-md text-center text-sm text-gray-200 leading-relaxed">{err}</p>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div role="status" aria-live="polite"
+          className="pointer-events-none absolute top-14 inset-x-0 z-40 flex justify-center px-4">
+          <span className="rounded-full bg-black/85 border border-white/15 px-3.5 py-1.5 text-xs font-bold text-white shadow-xl">
+            {toastMsg}
+          </span>
         </div>
       )}
 
@@ -662,15 +757,78 @@ export default function AnchorPlayer({
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
         <div className="relative px-3 sm:px-8 pt-10">
           <div className="flex items-center gap-3 sm:gap-4">
-            <div className="relative flex-1 py-2 cursor-pointer group" onClick={seekBar}>
-              <div className="h-1 sm:h-[5px] rounded-full bg-white/25 overflow-hidden">
-                <div className="h-full bg-sky-500 rounded-full" style={{ width: `${pos * 100}%` }} />
+            {live.hasDvr ? (
+              <div
+                ref={trackRef}
+                role="slider"
+                aria-label="Live DVR timeline"
+                aria-valuemin={0}
+                aria-valuemax={Math.round(win)}
+                aria-valuenow={Math.round(Math.max(0, win - live.behindSeconds))}
+                aria-valuetext={atLive ? "Live" : `${formatLiveDelay(live.behindSeconds)} behind live`}
+                tabIndex={0}
+                onMouseMove={(e) => setHoverFrac(fracFromClientX(e.clientX))}
+                onMouseLeave={() => setHoverFrac(null)}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  const f = fracFromClientX(e.clientX);
+                  setDragFrac(f);
+                  try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+                }}
+                onPointerMove={(e) => {
+                  if (dragFrac === null) return;
+                  setDragFrac(fracFromClientX(e.clientX));
+                }}
+                onPointerUp={(e) => {
+                  if (dragFrac === null) return;
+                  const f = fracFromClientX(e.clientX);
+                  setDragFrac(null);
+                  commitFraction(f);
+                }}
+                onPointerCancel={() => setDragFrac(null)}
+                className="relative flex-1 py-3 -my-1.5 cursor-pointer group touch-none"
+              >
+                {activePreviewFrac !== null && (
+                  <div
+                    className="pointer-events-none absolute -top-7 -translate-x-1/2 whitespace-nowrap rounded-md bg-black/90 border border-white/15 px-2 py-0.5 text-[11px] font-bold tabular-nums text-white shadow-lg"
+                    style={{ left: `${Math.max(6, Math.min(94, activePreviewFrac * 100))}%` }}
+                  >
+                    {previewBehindSec <= 4 ? "LIVE" : `-${formatLiveDelay(previewBehindSec)} behind live`}
+                  </div>
+                )}
+                <div className="relative h-1 group-hover:h-1.5 transition-[height] duration-150 rounded-full bg-white/25 overflow-visible">
+                  <div className="h-full bg-sky-500 rounded-full" style={{ width: `${pos * 100}%` }} />
+                  <span
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow ring-2 ring-sky-400 transition-transform group-hover:scale-110"
+                    style={{ left: `${pos * 100}%` }}
+                  />
+                </div>
               </div>
-            </div>
-            <button type="button" onClick={goLive} disabled={atLive} title={atLive ? "Watching live" : "Jump to live"}
-              className="shrink-0 flex items-center gap-1.5 text-sm sm:text-base font-semibold tracking-wide disabled:cursor-default">
-              <span className={`w-2 h-2 rounded-full ${atLive ? "bg-orange-500" : "bg-white/40"}`} />
-              {atLive ? "LIVE" : <span className="text-white/80">GO LIVE <span className="text-white/50 text-xs tabular-nums">−{fmtBehind(behind)}</span></span>}
+            ) : (
+              <div className="relative flex-1 py-2 pointer-events-none" aria-hidden="true">
+                <div className="h-1 rounded-full bg-white/25 overflow-hidden">
+                  <div className="h-full w-full bg-sky-500 rounded-full" />
+                </div>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={goLive}
+              aria-current={atLive ? "true" : undefined}
+              aria-label={atLive ? "Watching live" : `Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
+              title={atLive ? "Watching live" : "Jump to live edge"}
+              className={`shrink-0 min-h-9 px-2.5 py-1 rounded-full flex items-center gap-1.5 text-xs sm:text-sm font-bold tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                atLive
+                  ? "cursor-default bg-transparent text-white"
+                  : "cursor-pointer bg-white/15 hover:bg-white/25 text-white/95"
+              }`}
+            >
+              <span className={`w-2 h-2 rounded-full ${atLive ? "bg-red-500" : "bg-white/55"}`} />
+              {atLive ? "LIVE" : (
+                <span>
+                  GO LIVE <span className="text-white/70 text-[11px] tabular-nums">-{formatLiveDelay(live.behindSeconds)}</span>
+                </span>
+              )}
             </button>
           </div>
           <div className="flex items-center gap-2 sm:gap-4 pb-1">
@@ -678,6 +836,20 @@ export default function AnchorPlayer({
               className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
               {paused ? <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-white" /> : <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-white" />}
             </button>
+            {live.hasDvr && (
+              <button type="button" onClick={() => seekRelative(-10)} aria-label="Back 10 seconds" title="Back 10s"
+                className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white flex items-center gap-0.5">
+                <RotateCcw className="w-5 h-5" />
+                <span className="text-[10px] font-black tabular-nums">10</span>
+              </button>
+            )}
+            {live.hasDvr && !atLive && (
+              <button type="button" onClick={() => seekRelative(10)} aria-label="Forward 10 seconds" title="Forward 10s"
+                className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white flex items-center gap-0.5">
+                <RotateCw className="w-5 h-5" />
+                <span className="text-[10px] font-black tabular-nums">10</span>
+              </button>
+            )}
             <button type="button" onClick={mute} aria-label={muted ? "Unmute" : "Mute"}
               className="p-1.5 sm:p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
               {muted ? <VolumeX className="w-5 h-5 sm:w-6 sm:h-6" /> : <Volume2 className="w-5 h-5 sm:w-6 sm:h-6" />}
