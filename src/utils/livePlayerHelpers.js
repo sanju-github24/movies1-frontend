@@ -1,7 +1,3 @@
-import { backendUrl } from "./api";
-import { fetchHeroFixtures, fixtureKey } from "./liveTabs";
-import { fetchCricfyEvents, cricfySources } from "./cricfy";
-
 /** Explain broadcaster acronyms (ALT, AQ, HD, etc.) for title tooltips & screen readers. */
 export function parseServerMeta(server) {
   const label = String(server?.label || "Live").trim();
@@ -93,15 +89,17 @@ export function sendLiveProblemReport({ serverName = "", statusCode = 0, matchTi
 
   try {
     const body = JSON.stringify(payload);
-    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      const ok = navigator.sendBeacon(`${backendUrl}/api/analytics/collect`, new Blob([body], { type: "application/json" }));
-      if (ok) return true;
-    }
-    fetch(`${backendUrl}/api/analytics/collect`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-      keepalive: true,
+    import("./api.js").then(({ backendUrl }) => {
+      if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+        const ok = navigator.sendBeacon(`${backendUrl}/api/analytics/collect`, new Blob([body], { type: "application/json" }));
+        if (ok) return;
+      }
+      fetch(`${backendUrl}/api/analytics/collect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: true,
+      }).catch(() => {});
     }).catch(() => {});
     return true;
   } catch {
@@ -114,6 +112,10 @@ export function sendLiveProblemReport({ serverName = "", statusCode = 0, matchTi
  * excluding the currently playing fixture.
  */
 export async function fetchMoreLiveMatches(excludeTitle = "") {
+  const [{ fetchHeroFixtures, fixtureKey }, { fetchCricfyEvents, cricfySources }] = await Promise.all([
+    import("./liveTabs"),
+    import("./cricfy"),
+  ]);
   const exclKey = fixtureKey({ name: excludeTitle });
   const results = new Map();
 
