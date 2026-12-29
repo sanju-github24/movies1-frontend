@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Loader2 } from "lucide-react";
+import { Loader2, X, Users, Copy, Check, LogIn } from "lucide-react";
 import AnchorPlayer from "./AnchorPlayer";
 import ServerChipsRow from "./live/ServerChipsRow";
 import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSources";
 import { startLiveStreamTracking, stopLiveStreamTracking } from "../utils/analytics";
-import { pickNextServerIndex, sendLiveProblemReport } from "../utils/livePlayerHelpers";
+import { pickNextServerIndex, sendLiveProblemReport, fetchMoreLiveMatches } from "../utils/livePlayerHelpers";
 import { MANUAL_CHIP_LOCK_SEC, formatLiveDelay } from "../utils/useLiveState";
+import useWatchParty from "../hooks/useWatchParty";
+import usePartyReactions from "../hooks/usePartyReactions";
+import { getPartyAuthSession, buildLoginReturnUrl } from "../utils/partyAuth";
 
 const AUTOSWITCH_KEY = "anchor_live_autoswitch";
 function readAutoSwitchPref() {
@@ -44,7 +47,21 @@ const LiveViewer = ({
   open, title, src, sources, poster, streamType = "", section = "",
   matchContext = "", scheduledStartMs = null, onClose,
 }) => {
-  const list = prioritizeWillowAlt(sources && sources.length ? sources : (src ? [{ label: "Live", src }] : []));
+  const [activeMatch, setActiveMatch] = useState(null);
+  useEffect(() => {
+    if (!open) setActiveMatch(null);
+  }, [open, title, src, sources]);
+
+  const effTitle = activeMatch?.title || title;
+  const effPoster = activeMatch?.poster || poster;
+  const effSrc = activeMatch?.src ?? src;
+  const effSources = activeMatch?.sources ?? sources;
+  const effStreamType = activeMatch?.liveType === "sports" ? "live_sports" : (activeMatch?.liveType === "tv" ? "live_tv" : streamType);
+  const effSection = activeMatch?.section ?? section;
+  const effContext = activeMatch?.context ?? matchContext;
+  const effScheduledMs = activeMatch ? (activeMatch.scheduledStartMs ?? null) : scheduledStartMs;
+
+  const list = prioritizeWillowAlt(effSources && effSources.length ? effSources : (effSrc ? [{ label: "Live", src: effSrc }] : []));
   const [idx, setIdx] = useState(0);
   const [err, setErr] = useState("");
   const [errStatus, setErrStatus] = useState(0);
@@ -56,13 +73,90 @@ const LiveViewer = ({
   const [autoSwitch, setAutoSwitch] = useState(() => readAutoSwitchPref());
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [remindOn, setRemindOn] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [moreLoading, setMoreLoading] = useState(false);
+  const [moreList, setMoreList] = useState([]);
+  const [partyModalOpen, setPartyModalOpen] = useState(false);
+  const [partyAuth, setPartyAuth] = useState({ checked: false, loggedIn: false, name: "" });
+  const [partyCodeInput, setPartyCodeInput] = useState("");
+  const [partyBusy, setPartyBusy] = useState(false);
+  const [partyErr, setPartyErr] = useState("");
+  const [copiedCode, setCopiedCode] = useState(false);
   const manualPickAtRef = useRef(0);
   const switchTimerRef = useRef(null);
   const errorChipsRef = useRef(null);
   const healthMapRef = useRef(healthMap);
   healthMapRef.current = healthMap;
-  const isScheduled = Boolean(scheduledStartMs && scheduledStartMs > nowTick && !link);
-  const canRemind = typeof window !== "undefined" && "Notification" in window;
+
+  const party = useWatchParty();
+  const isLowTv = typeof document !== "undefined" && document.documentElement.classList.contains("tv-low");
+  const partyReactions = usePartyReactions(party.sendReaction, { simpleEffects: isLowTv });
+  useEffect(() => {
+    party.setReactionListener((items) => partyReactions.pushReactions(items));
+  }, [party.setReactionListener, partyReactions.pushReactions]);
+  useEffect(() => {
+    if (!open && party.active) party.disconnect?.();
+  }, [open, party.active, party.disconnect]);
+
+  const openWatchTogether = useCallback(async () => {
+    setPartyErr("");
+    setPartyModalOpen(true);
+    setPartyAuth((p) => ({ ...p, checked: false }));
+    const auth = await getPartyAuthSession();
+    setPartyAuth({ checked: true, loggedIn: Boolean(auth?.loggedIn), name: auth?.name || "" });
+  }, []);
+
+  const openMoreLive = useCallback(async () => {
+    setMoreOpen((prev) => {
+      const next = !prev;
+      if (next && moreList.length === 0) {
+        setMoreLoading(true);
+        fetchMoreLiveMatches(effTitle).then((items) => {
+          setMoreList(items || []);
+          setMoreLoading(false);
+        }).catch(() => setMoreLoading(false));
+      }
+      return next;
+    });
+  }, [effTitle, moreList.length]);
+
+  const pickMoreMatch = useCallback((item) => {
+    if (!item?.sources?.length) return;
+    const curLabel = String(list[idx]?.label || "").toLowerCase().replace(/\s*·.*$/, "").trim();
+    const matchIdx = curLabel
+      ? item.sources.findIndex((s) => String(s?.label || "").toLowerCase().replace(/\s*·.*$/, "").trim() === curLabel)
+      : -1;
+    setMoreOpen(false);
+    setActiveMatch(item);
+    setHealthMap({});
+    setErr("");
+    setErrStatus(0);
+    setIdx(matchIdx >= 0 ? matchIdx : 0);
+  }, [list, idx]);
+  // Countdown tick & 20s visible-tab retry when a scheduled match is waiting to begin
+  useEffect(() => {
+    if (!open || !effScheduledMs || link) return undefined;
+    const tick = setInterval(() => setNowTick(Date.now()), 1000);
+    const retry = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        forgetFeeds();
+        setGen((g) => g + 1);
+      }
+    }, 20_000);
+    return () => {
+      clearInterval(tick);
+      clearInterval(retry);
+    };
+  }, [open, effScheduledMs, link]);
+
+  useEffect(() => {
+    if (!remindOn || !effScheduledMs || !canRemind) return undefined;
+    if (nowTick >= effScheduledMs && Notification.permission === "granted") {
+      try { new Notification(`${effTitle || "Match"} is starting now`); } catch { /* ignore */ }
+      setRemindOn(false);
+    }
+    return undefined;
+  }, [remindOn, effScheduledMs, nowTick, effTitle, canRemind]);
 
   const toggleAutoSwitch = useCallback(() => {
     setAutoSwitch((prev) => {
@@ -79,35 +173,12 @@ const LiveViewer = ({
   }, []);
   useEffect(() => () => clearTimeout(switchTimerRef.current), []);
 
-  // Countdown tick & 20s visible-tab retry when a scheduled match is waiting to begin
-  useEffect(() => {
-    if (!open || !scheduledStartMs || link) return undefined;
-    const tick = setInterval(() => setNowTick(Date.now()), 1000);
-    const retry = setInterval(() => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") {
-        forgetFeeds();
-        setGen((g) => g + 1);
-      }
-    }, 20_000);
-    return () => {
-      clearInterval(tick);
-      clearInterval(retry);
-    };
-  }, [open, scheduledStartMs, link]);
-
-  useEffect(() => {
-    if (!remindOn || !scheduledStartMs || !canRemind) return undefined;
-    if (nowTick >= scheduledStartMs && Notification.permission === "granted") {
-      try { new Notification(`${title || "Match"} is starting now`); } catch { /* ignore */ }
-      setRemindOn(false);
-    }
-    return undefined;
-  }, [remindOn, scheduledStartMs, nowTick, title, canRemind]);
-
   const current = list[idx] || list[0];
   const link = current?.src || "";
-  const currentRef = useRef({ current, title });
-  currentRef.current = { current, title };
+  const isScheduled = Boolean(effScheduledMs && effScheduledMs > nowTick && !link);
+  const canRemind = typeof window !== "undefined" && "Notification" in window;
+  const currentRef = useRef({ current, title: effTitle });
+  currentRef.current = { current, title: effTitle };
 
   /* A language picked in the player. Each commentary is a separate stream
      with its own id, so choosing one means resolving and loading that one.
@@ -327,7 +398,7 @@ const LiveViewer = ({
   const hasLink = Boolean(link);
   useEffect(() => {
     if (!open || !hasLink) return;
-    const inferredKind = streamType || (() => {
+    const inferredKind = effStreamType || (() => {
       try {
         const p = window.location.pathname || "";
         const q = new URLSearchParams(window.location.search || "");
@@ -335,19 +406,19 @@ const LiveViewer = ({
       } catch { /* ignore */ }
       return "live_sports";
     })();
-    const effectiveTitle = title || currentRef.current?.current?.label || "Live Stream";
+    const effectiveTitle = effTitle || currentRef.current?.current?.label || "Live Stream";
     startLiveStreamTracking({
       title: effectiveTitle,
       kind: inferredKind,
-      section,
-      poster: poster || "",
+      section: effSection,
+      poster: effPoster || "",
     });
     return () => {
       stopLiveStreamTracking({ restoreUrl: true });
     };
-  }, [open, hasLink, title, streamType, section, poster]);
+  }, [open, hasLink, effTitle, effStreamType, effSection, effPoster]);
 
-  if (!open || (!link && !scheduledStartMs)) return null;
+  if (!open || (!link && !effScheduledMs)) return null;
 
   /* On the body, not where it is written. z-index only ranks siblings inside a
      stacking context, and this opens from pages that make their own — a fixed
@@ -359,7 +430,7 @@ const LiveViewer = ({
       style={{ paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}
       role="dialog"
       aria-modal="true"
-      aria-label={title}
+      aria-label={effTitle}
     >
       {/* The player is the whole screen, as Hotstar's is: its own top bar
           carries the way back, the title and the menus — nothing sits over
@@ -367,14 +438,14 @@ const LiveViewer = ({
       <div className="flex-1 min-h-0 w-full h-full">
         {isScheduled ? (
           <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center overflow-hidden">
-            {poster && (
-              <img src={poster} alt="" className="absolute inset-0 w-full h-full object-cover opacity-25 pointer-events-none" referrerPolicy="no-referrer" />
+            {effPoster && (
+              <img src={effPoster} alt="" className="absolute inset-0 w-full h-full object-cover opacity-25 pointer-events-none" referrerPolicy="no-referrer" />
             )}
             <div className="relative z-10 max-w-md space-y-4">
               <p className="text-[11px] font-black uppercase tracking-[0.25em] text-amber-400">Scheduled live match</p>
-              <h2 className="text-xl sm:text-3xl font-black text-white">{title}</h2>
+              <h2 className="text-xl sm:text-3xl font-black text-white">{effTitle}</h2>
               <p className="text-2xl sm:text-4xl font-mono font-bold text-white tabular-nums">
-                Starts in {formatLiveDelay((scheduledStartMs - nowTick) / 1000)}
+                Starts in {formatLiveDelay((effScheduledMs - nowTick) / 1000)}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                 {canRemind && (
@@ -457,16 +528,30 @@ const LiveViewer = ({
               >
                 <AnchorPlayer
                   source={x.source}
-                  title={title || x.source.title}
-                  poster={poster || x.source.poster}
+                  title={effTitle || x.source.title}
+                  poster={effPoster || x.source.poster}
                   languages={x.source.languages?.filter((l) => l.code === x.source.lang || !failedIds.includes(l.id))}
                   lang={x.source.lang}
                   standby={x.key !== live}
-                  isSports={streamType === "live_sports" || section === "Live Sports" || section === "Live Now" || section === "Scheduled"}
-                  matchContext={matchContext || x.source?.event || x.source?.category || ""}
+                  isSports={effStreamType === "live_sports" || effSection === "Live Sports" || effSection === "Live Now" || effSection === "Scheduled"}
+                  matchContext={effContext || x.source?.event || x.source?.category || ""}
                   autoSwitch={autoSwitch}
                   onToggleAutoSwitch={toggleAutoSwitch}
                   chipFocused={chipFocused}
+                  onOpenMoreLive={openMoreLive}
+                  partyActive={party.active}
+                  isPartyHost={party.isHost}
+                  isPartyGuest={party.active && !party.isHost}
+                  partyRoomState={party.state}
+                  onPartyAction={(type, payload) => party.sendAction?.(type, payload)}
+                  onOpenWatchTogether={openWatchTogether}
+                  currentUserId={party.userId || ""}
+                  reactionSprites={partyReactions.sprites}
+                  onRemoveReactionSprite={partyReactions.removeSprite}
+                  reactionPickerOpen={partyReactions.pickerOpen}
+                  onToggleReactionPicker={partyReactions.togglePicker}
+                  reactionCoolingDown={partyReactions.coolingDown}
+                  onPickReaction={(id, intensity) => partyReactions.pickReaction(id, intensity, { userId: party.userId })}
                   onPlaying={() => {
                     updateHealth(link, "green");
                     promote(x.key);
@@ -502,6 +587,191 @@ const LiveViewer = ({
           </div>
         )}
       </div>
+
+      {moreOpen && (
+        <div
+          role="region"
+          aria-label="More live matches"
+          className="absolute inset-x-0 bottom-20 z-[2147483020] px-3 sm:px-8 pointer-events-auto"
+        >
+          <div className="rounded-2xl bg-neutral-950/95 border border-white/15 p-3 shadow-2xl">
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs font-black uppercase tracking-widest text-white/75">More live matches</p>
+              <button
+                type="button"
+                data-tv-focus="true"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close more live matches"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-full hover:bg-white/10 text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {moreLoading ? (
+              <div className="flex items-center gap-2 py-4 text-xs text-white/70">
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading live matches…
+              </div>
+            ) : moreList.length === 0 ? (
+              <p className="py-3 text-xs text-white/60">No other live matches available right now.</p>
+            ) : (
+              <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory">
+                {moreList.map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    data-tv-focus="true"
+                    onClick={() => pickMoreMatch(m)}
+                    className="shrink-0 snap-start w-56 min-h-11 flex items-center gap-2.5 rounded-xl bg-white/10 hover:bg-white/20 p-2 text-left border border-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    {m.poster && (
+                      <img src={m.poster} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0 bg-black" referrerPolicy="no-referrer" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-white line-clamp-2">{m.title}</p>
+                      {m.context && <p className="text-[10px] text-white/60 truncate mt-0.5">{m.context}</p>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {partyModalOpen && (
+        <div
+          className="fixed inset-0 z-[2147483050] flex items-end sm:items-center justify-center p-0 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Watch Together"
+        >
+          <div className="absolute inset-0 bg-black/80" onClick={() => !partyBusy && setPartyModalOpen(false)} />
+          <div className="relative w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#131622] border border-white/15 p-5 shadow-2xl text-white space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2.5">
+                <Users className="w-5 h-5 text-amber-300" />
+                <div>
+                  <h2 className="text-sm font-black uppercase tracking-wider">Watch Together</h2>
+                  <p className="text-[11px] text-white/60 truncate max-w-[230px]">{effTitle}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-tv-focus="true"
+                onClick={() => !partyBusy && setPartyModalOpen(false)}
+                aria-label="Close Watch Together"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-full hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!partyAuth.checked ? (
+              <div className="flex items-center justify-center py-6 gap-2 text-xs text-white/65">
+                <Loader2 className="w-4 h-4 animate-spin" /> Checking account…
+              </div>
+            ) : !partyAuth.loggedIn ? (
+              <div className="space-y-3">
+                <p className="text-xs text-white/80 leading-relaxed">Sign in with your AnchorMovies account to host or join a live Watch Party.</p>
+                <button
+                  type="button"
+                  data-tv-focus="true"
+                  onClick={() => {
+                    const ret = typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/";
+                    window.location.assign(buildLoginReturnUrl(ret));
+                  }}
+                  className="w-full min-h-11 flex items-center justify-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-sm font-bold"
+                >
+                  <LogIn className="w-4 h-4" /> Sign in to continue
+                </button>
+              </div>
+            ) : party.active ? (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-white/5 border border-white/10 p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-white/55">Party code</p>
+                    <p className="text-lg font-mono font-bold tracking-widest">{party.code}</p>
+                    <p className="text-[11px] text-white/65">{party.members?.length || 1} watching · {party.isHost ? "You are host" : "Synced to host"}</p>
+                  </div>
+                  <button
+                    type="button"
+                    data-tv-focus="true"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard?.writeText(`${window.location.origin}/party/${party.code}`);
+                        setCopiedCode(true);
+                        setTimeout(() => setCopiedCode(false), 1800);
+                      } catch { /* ignore */ }
+                    }}
+                    className="min-h-11 px-3 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    {copiedCode ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                    <span>{copiedCode ? "Copied" : "Copy invite"}</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  data-tv-focus="true"
+                  onClick={() => { party.disconnect?.(); setPartyModalOpen(false); }}
+                  className="w-full min-h-11 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 text-red-200 text-xs font-bold"
+                >
+                  Leave Watch Party
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  data-tv-focus="true"
+                  disabled={partyBusy}
+                  onClick={async () => {
+                    setPartyBusy(true);
+                    setPartyErr("");
+                    const r = await party.createRoom?.({
+                      title: { type: "live", id: effTitle, name: effTitle, poster: effPoster || "" },
+                      position: 0,
+                    });
+                    setPartyBusy(false);
+                    if (r?.ok) setPartyModalOpen(false);
+                    else setPartyErr(r?.error || "Could not start live party");
+                  }}
+                  className="w-full min-h-11 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-black text-sm font-bold"
+                >
+                  {partyBusy ? "Starting party…" : "Start Watch Party on this match"}
+                </button>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={partyCodeInput}
+                    onChange={(e) => setPartyCodeInput(e.target.value.toUpperCase())}
+                    placeholder="Enter party code"
+                    aria-label="Party code"
+                    className="flex-1 min-h-11 rounded-xl bg-white/10 border border-white/15 px-3 text-sm text-white placeholder:text-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  />
+                  <button
+                    type="button"
+                    data-tv-focus="true"
+                    disabled={partyBusy || !partyCodeInput.trim()}
+                    onClick={async () => {
+                      setPartyBusy(true);
+                      setPartyErr("");
+                      const code = partyCodeInput.trim().replace(/^.*\/party\//i, "").split(/[^A-Z0-9]/i)[0];
+                      const r = await party.connect?.(code, { ready: true });
+                      setPartyBusy(false);
+                      if (r?.ok) setPartyModalOpen(false);
+                      else setPartyErr(r?.error || "Could not join Watch Party");
+                    }}
+                    className="min-h-11 px-4 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-45 text-sm font-bold"
+                  >
+                    Join
+                  </button>
+                </div>
+                {partyErr && <p className="text-xs text-red-400">{partyErr}</p>}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   ), document.body);
 };

@@ -1,6 +1,7 @@
 import React, { memo } from "react";
 import { userColorFromId, userInitials } from "../../utils/partyAuth";
 import { NATIVE_EMOJI_MAP } from "./reactionCatalog";
+import ReactionArtwork from "./ReactionArtwork";
 
 const REACTION_CSS = `
 .anchor-reaction-layer {
@@ -133,7 +134,7 @@ const ReactionLayer = memo(function ReactionLayer({
           >
             <div className="anchor-reaction-sway flex items-center gap-1.5">
               <span
-                className={`leading-none select-none ${combo ? "scale-125" : ""}`}
+                className={`leading-none select-none inline-flex items-center justify-center ${combo ? "scale-125" : ""}`}
                 style={{
                   fontSize: "clamp(28px, 5vw, 54px)",
                   filter: isHeart
@@ -141,7 +142,11 @@ const ReactionLayer = memo(function ReactionLayer({
                     : "drop-shadow(0 4px 12px rgba(0,0,0,0.65))",
                 }}
               >
-                {displayEmoji}
+                {sp.id === "cricket" ? (
+                  <ReactionArtwork id="cricket" className="w-9 h-9 sm:w-12 sm:h-12" sizePx={44} />
+                ) : (
+                  displayEmoji
+                )}
               </span>
               {combo && (
                 <span className="px-2 py-0.5 rounded-full bg-black/80 border border-white/25 text-white text-xs sm:text-sm font-black shadow-lg">

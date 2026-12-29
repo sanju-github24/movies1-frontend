@@ -19,7 +19,10 @@ export const REACTION_CATALOG = [
   { id: "think", label: "Thinking", cost: 1, emoji: "🤔", effect: "think", color: "#eab308" },
   { id: "popcorn", label: "Popcorn", cost: 1, emoji: "🍿", effect: "popcorn", color: "#f59e0b" },
   { id: "joy", label: "Joy", cost: 1, emoji: "🤣", effect: "wobble", color: "#fde047" },
+  { id: "cricket", label: "Cricket", cost: 1, emoji: "🏏", effect: "fire", color: "#22c55e" },
 ];
+
+export const SPORTS_REACTION_IDS = ["cricket", "clap", "scream", "fire", "mindblown", "heartEyes"];
 
 export const REACTION_IDS = REACTION_CATALOG.map((r) => r.id);
 

@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw, SlidersHorizontal, ChevronDown, Captions, PictureInPicture2, Cast } from "lucide-react";
+import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, Loader2, Check, Languages, ArrowLeft, MonitorPlay, RotateCcw, RotateCw, SlidersHorizontal, ChevronDown, Captions, PictureInPicture2, Cast, Users, Smile, Tv } from "lucide-react";
 import { useLiveState, formatLiveDelay, getLiveEdgeTarget, NO_DVR_RESUME_JUMP_SEC, STALL_AUTO_SWITCH_SEC, LIVE_PAUSE_STOP_LOAD_SEC } from "../utils/useLiveState";
 import { useLiveScoreTicker } from "../utils/liveScore";
 import { getLanguageName } from "../utils/audioLabels";
 import { computeCatchUpRate } from "../utils/livePlayerHelpers";
+import ReactionLayer from "./party/ReactionLayer";
+import ReactionPicker from "./party/ReactionPicker";
+import { SPORTS_REACTION_IDS } from "./party/reactionCatalog";
 
 /* AnchorHD's own live player.
  *
@@ -101,7 +104,11 @@ export default function AnchorPlayer({
   languages, lang, onLanguage, standby = false,
   onBack, note = "", switchPill = "", topExtra = null, autoFull = false,
   isLive = true, isSports = false, matchContext = "", autoSwitch = true, onToggleAutoSwitch, chipFocused = false,
-  onOpenMoreLive,
+  onOpenMoreLive, hasMoreLive = true,
+  partyActive = false, isPartyHost = false, isPartyGuest = false, partyRoomState = null,
+  onPartyAction, onOpenWatchTogether, currentUserId = "",
+  reactionSprites = [], onRemoveReactionSprite, reactionPickerOpen = false, onToggleReactionPicker,
+  reactionCoolingDown = false, onPickReaction,
 }) {
   const wrap = useRef(null);
   const vid = useRef(null);
@@ -151,6 +158,11 @@ export default function AnchorPlayer({
   const menuOpen = useRef(false);
   const volTimerRef = useRef(null);
   const wakeLockRef = useRef(null);
+  isPartyGuestRef.current = Boolean(partyActive && isPartyGuest);
+  const partyHostEmitRef = useRef(null);
+  partyHostEmitRef.current = (partyActive && isPartyHost && !standby && typeof onPartyAction === "function")
+    ? onPartyAction
+    : null;
   const audioPrefKey = `anchor_live_audio:${String(title || source?.title || "live").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60)}`;
   useEffect(() => {
     menuOpen.current = qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused;
@@ -517,6 +529,7 @@ export default function AnchorPlayer({
           }
         }
       }
+      partyHostEmitRef.current?.("play", { position: live.hasDvr && live.liveEdge > 0 ? Math.max(0, Math.round(live.liveEdge - (Number(v.currentTime) || 0))) : 0 });
     };
     const onPause = () => {
       setPaused(true);
@@ -524,6 +537,7 @@ export default function AnchorPlayer({
       if (v.playbackRate !== 1) {
         try { v.playbackRate = 1; } catch { /* ignore */ }
       }
+      partyHostEmitRef.current?.("pause", { position: live.hasDvr && live.liveEdge > 0 ? Math.max(0, Math.round(live.liveEdge - (Number(v.currentTime) || 0))) : 0 });
     };
     const onPlayingEv = () => {
       firstFrameRef.current = true;
@@ -646,6 +660,7 @@ export default function AnchorPlayer({
     pausedAtMsRef.current = 0;
     try { v.currentTime = target; } catch { /* ignore */ }
     v.play().catch(() => {});
+    partyHostEmitRef.current?.("seek", { position: 0 });
   }, []);
 
   const seekRelative = useCallback((deltaSec) => {
@@ -661,7 +676,55 @@ export default function AnchorPlayer({
       return;
     }
     try { v.currentTime = clamped; } catch { /* ignore */ }
+    partyHostEmitRef.current?.("seek", { position: Math.max(0, Math.round(live.liveEdge - clamped)) });
   }, [live.hasDvr, live.liveEdge, live.seekableStart, live.atLiveEdge, goLive]);
+
+  // Watch Together live sync: only play/pause & live-edge/DVR offset (host -> room, guests follow within 2s)
+  const getCurrentOffsetSec = useCallback(() => {
+    const v = vid.current;
+    if (!v || !live.hasDvr || live.liveEdge <= 0) return 0;
+    const behind = Math.max(0, live.liveEdge - (Number(v.currentTime) || 0));
+    return behind <= 4 ? 0 : Math.round(behind);
+  }, [live.hasDvr, live.liveEdge]);
+
+  useEffect(() => {
+    if (!partyActive || !isPartyHost || standby || typeof onPartyAction !== "function") return undefined;
+    const sendHeartbeat = () => {
+      const v = vid.current;
+      if (!v) return;
+      onPartyAction(v.paused ? "pause" : "play", { position: getCurrentOffsetSec() });
+    };
+    const id = setInterval(sendHeartbeat, 10_000);
+    return () => clearInterval(id);
+  }, [partyActive, isPartyHost, standby, onPartyAction, getCurrentOffsetSec]);
+
+  useEffect(() => {
+    const v = vid.current;
+    if (!partyActive || !isPartyGuest || !partyRoomState || !v || standby) return;
+    if (typeof partyRoomState.playing === "boolean") {
+      if (partyRoomState.playing && v.paused) v.play().catch(() => {});
+      else if (!partyRoomState.playing && !v.paused) v.pause();
+    }
+    const hostOffset = Number(partyRoomState.position);
+    if (!Number.isFinite(hostOffset) || hostOffset < 0) return;
+    if (!live.hasDvr) {
+      if (hostOffset <= 4 && live.behindSeconds > 8) {
+        const edge = getLiveEdgeTarget(v, engine.current);
+        if (edge > 0) {
+          try { v.currentTime = edge; } catch { /* ignore */ }
+        }
+      }
+      return;
+    }
+    if (live.liveEdge > live.seekableStart) {
+      const desired = hostOffset <= 4
+        ? (getLiveEdgeTarget(v, engine.current) || live.liveEdge)
+        : Math.max(live.seekableStart, Math.min(live.liveEdge - 1, live.liveEdge - hostOffset));
+      if (desired > 0 && Math.abs((Number(v.currentTime) || 0) - desired) > 2) {
+        try { v.currentTime = desired; } catch { /* ignore */ }
+      }
+    }
+  }, [partyActive, isPartyGuest, partyRoomState, standby, live.hasDvr, live.liveEdge, live.seekableStart, live.behindSeconds]);
 
   /* Auto hands the choice back to the engine. A fixed height turns the
      engine's own switching off, or it would move off the choice on the next
@@ -1016,6 +1079,7 @@ export default function AnchorPlayer({
     if (f > 0.985) { goLive(); return; }
     const target = Math.max(live.seekableStart, Math.min(live.liveEdge - 1, live.seekableStart + f * win));
     try { v.currentTime = target; } catch { /* ignore */ }
+    partyHostEmitRef.current?.("seek", { position: Math.max(0, Math.round(live.liveEdge - target)) });
   };
   const activePreviewFrac = dragFrac !== null ? dragFrac : hoverFrac;
   const previewBehindSec = activePreviewFrac !== null && win > 0 ? Math.max(0, (1 - activePreviewFrac) * win) : 0;
@@ -1092,6 +1156,15 @@ export default function AnchorPlayer({
         <div className="absolute inset-0 flex items-center justify-center bg-black/85 p-6">
           <p className="max-w-md text-center text-sm text-gray-200 leading-relaxed">{err}</p>
         </div>
+      )}
+
+      {partyActive && (
+        <ReactionLayer
+          sprites={reactionSprites}
+          currentUserId={currentUserId}
+          visible={shown}
+          onSpriteEnd={onRemoveReactionSprite}
+        />
       )}
 
       {toastMsg && (
@@ -1173,11 +1246,21 @@ export default function AnchorPlayer({
         </div>
       </div>
 
-      {/* ── bottom: the live bar, then play, sound and full screen ── */}
-      <div className={`absolute inset-x-0 bottom-0 transition-opacity duration-300 ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+      {/* ── bottom: optional score ticker, live bar, then play, sound and right controls ── */}
+      <div className={`absolute inset-x-0 bottom-0 transition-opacity duration-300 tv-low:transition-none ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
         style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
         <div className="relative px-3 sm:px-8 pt-10">
+          {liveScore?.tickerText && (
+            <div
+              role="status"
+              aria-label={`${liveScore.tickerText} — updated ${liveScore.ageSec}s ago`}
+              className="mb-1.5 inline-flex max-w-full sm:max-w-[72%] h-8 items-center gap-2 rounded-lg bg-black/75 border border-white/15 px-3 text-xs font-semibold text-white/95 shadow tv-low:transition-none tv-low:animate-none"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+              <span className="truncate tabular-nums">{liveScore.tickerText}</span>
+            </div>
+          )}
           <div className="flex items-center gap-3 sm:gap-4">
             {live.hasDvr ? (
               <div
@@ -1401,6 +1484,53 @@ export default function AnchorPlayer({
                 <button type="button" onClick={openCastPicker} aria-label={castMode === "airplay" ? "AirPlay" : "Cast"}
                   className="tv:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                   <Cast className="w-5 h-5" />
+                </button>
+              )}
+
+              {partyActive && typeof onToggleReactionPicker === "function" && (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    data-tv-focus="true"
+                    onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onToggleReactionPicker(); }}
+                    aria-expanded={reactionPickerOpen}
+                    aria-label="Send reaction"
+                    className={`min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${reactionPickerOpen ? "bg-white/15 text-amber-300" : ""}`}
+                  >
+                    <Smile className="w-5 h-5" />
+                  </button>
+                  <ReactionPicker
+                    open={reactionPickerOpen}
+                    coolingDown={reactionCoolingDown}
+                    reactionIds={isSports ? SPORTS_REACTION_IDS : null}
+                    onPick={onPickReaction}
+                  />
+                </div>
+              )}
+
+              {typeof onOpenWatchTogether === "function" && (
+                <button
+                  type="button"
+                  data-tv-focus="true"
+                  onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onOpenWatchTogether(); }}
+                  aria-label="Watch Together"
+                  className={`min-h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${partyActive ? "bg-amber-400/20 text-amber-300" : ""}`}
+                >
+                  <Users className="w-5 h-5" />
+                  <span className="hidden lg:inline text-xs font-bold">{partyActive ? "Party" : "Watch Together"}</span>
+                </button>
+              )}
+
+              {hasMoreLive && typeof onOpenMoreLive === "function" && (
+                <button
+                  type="button"
+                  data-tv-focus="true"
+                  onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onOpenMoreLive(); }}
+                  aria-label="More live matches"
+                  className="min-h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <Tv className="w-5 h-5" />
+                  <span className="hidden lg:inline text-xs font-bold">More live</span>
                 </button>
               )}
 

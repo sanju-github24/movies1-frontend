@@ -1,4 +1,6 @@
 import { backendUrl } from "./api";
+import { fetchHeroFixtures, fixtureKey } from "./liveTabs";
+import { fetchCricfyEvents, cricfySources } from "./cricfy";
 
 /** Explain broadcaster acronyms (ALT, AQ, HD, etc.) for title tooltips & screen readers. */
 export function parseServerMeta(server) {
@@ -105,4 +107,68 @@ export function sendLiveProblemReport({ serverName = "", statusCode = 0, matchTi
   } catch {
     return false;
   }
+}
+
+/**
+ * Fetch other currently live matches from the existing Cricfy + live-tab endpoints,
+ * excluding the currently playing fixture.
+ */
+export async function fetchMoreLiveMatches(excludeTitle = "") {
+  const exclKey = fixtureKey({ name: excludeTitle });
+  const results = new Map();
+
+  const [cricfyRes, heroRes] = await Promise.allSettled([
+    fetchCricfyEvents(),
+    fetchHeroFixtures({ upcomingPerSource: 0 }),
+  ]);
+
+  if (cricfyRes.status === "fulfilled" && Array.isArray(cricfyRes.value)) {
+    for (const ev of cricfyRes.value) {
+      if (!ev?.isLive && ev?.status !== "live") continue;
+      const sources = cricfySources(ev);
+      if (!sources.length) continue;
+      const title = ev.title || ev.name || ev.event || "";
+      const fk = fixtureKey({ name: title });
+      if (!title || (exclKey && fk === exclKey)) continue;
+      results.set(fk, {
+        key: fk,
+        title,
+        poster: ev.poster || ev.coverPoster || "",
+        context: [ev.competition || ev.category, ev.venue].filter(Boolean).join(" · "),
+        sources,
+        liveType: "sports",
+        liveId: String(ev.id || fk),
+      });
+    }
+  }
+
+  if (heroRes.status === "fulfilled" && Array.isArray(heroRes.value?.live)) {
+    for (const item of heroRes.value.live) {
+      const sources = Array.isArray(item.sources) ? item.sources : [];
+      if (!sources.length) continue;
+      const title = item.name || item.event || "";
+      const fk = fixtureKey({ name: title });
+      if (!title || (exclKey && fk === exclKey)) continue;
+      if (results.has(fk)) {
+        const prev = results.get(fk);
+        const merged = [...prev.sources];
+        for (const s of sources) {
+          if (!merged.some((x) => x.src === s.src)) merged.push(s);
+        }
+        results.set(fk, { ...prev, sources: merged, poster: prev.poster || item.poster || item.coverPoster || "" });
+      } else {
+        results.set(fk, {
+          key: fk,
+          title,
+          poster: item.poster || item.coverPoster || "",
+          context: [item.category || item.source, item.venue].filter(Boolean).join(" · "),
+          sources,
+          liveType: "sports",
+          liveId: String(item.id || fk),
+        });
+      }
+    }
+  }
+
+  return Array.from(results.values()).slice(0, 12);
 }
