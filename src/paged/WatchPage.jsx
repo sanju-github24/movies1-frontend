@@ -22,6 +22,7 @@ import { toast } from "react-toastify";
 import { Helmet } from "react-helmet-async";
 import { sanitizeEmbed } from "../utils/sanitizeHtml";
 import { tmdbStreams, moviboxStreams, tamilmvStreams, hdplay4uStreams, refreshProviderStream, warmAnchor, canPlayMkv, isMkvLink, mkvLanguages, isNoticeUrl, isMovieboxUrl, getCachedMovieboxSkipShort, verifyStreamDuration, signalAnchorProvider, isTamilOnlyTitle } from "../utils/anchorTmdb";
+import { isDirectMediaUrl, isRedirectorDirectUrl, canRelayProbeMkv, resolveDirectMediaUrl, preconnectMediaOrigin, warmDirectMediaRange } from "../utils/directMkv";
 import { pickFailoverCandidate, classifyProvider, canonicalLang, displayLangName, itemHasLang } from "../utils/streamFailover";
 import { readProfileLangs } from "../utils/audioPref";
 import { useRecommendations } from "../utils/recommendations";
@@ -282,7 +283,7 @@ const buildServers = (meta, eps = []) => {
   // A title we do not host still gets AnchorHD when it has a TMDB id: the
   // StreamX player resolves that id itself (our CDN first, then its own
   // sources), so the viewer stays in our player instead of someone's embed.
-  if (meta.hls_url || eps.some(e => e.direct_url || e.hls_url)) srv.push({ id: "ourhls", name: "AnchorHD", label: "Multi-Audio · Our CDN", icon: <Video size={14} /> });
+  if (meta.hls_url || isDirectMediaUrl(meta.video_url) || eps.some(e => e.direct_url || e.hls_url)) srv.push({ id: "ourhls", name: "AnchorHD", label: "Multi-Audio · Our CDN", icon: <Video size={14} /> });
   else if (meta.tmdb_id) srv.push({ id: "ourhls", name: "AnchorHD", label: "Our Player", icon: <Video size={14} /> });
   /* MoviBox's own player, framed, with our language row on top: the video
      comes from their CDN to the viewer and not through us (MoviboxFrame).
@@ -1063,7 +1064,19 @@ const WatchHtmlPage = () => {
   const signedRef = useRef(new Map());   // link → { at, p }
   const resolveStreamLink = useCallback((link) => {
     if (!link) return Promise.resolve(null);
-    if (/^(https?:|blob:)/i.test(link)) return Promise.resolve(link);
+    if (/^https?:/i.test(link)) {
+      preconnectMediaOrigin(link);
+      if (!isRedirectorDirectUrl(link)) return Promise.resolve(link);
+      const hit = signedRef.current.get(link);
+      if (hit && Date.now() - hit.at < 30 * 60_000) return hit.p;
+      const p = resolveDirectMediaUrl(link, backendUrl).then((resolved) => {
+        if (!resolved || resolved === link) signedRef.current.delete(link);
+        return resolved || link;
+      });
+      signedRef.current.set(link, { at: Date.now(), p });
+      return p;
+    }
+    if (/^blob:/i.test(link)) return Promise.resolve(link);
     const hit = signedRef.current.get(link);
     if (hit && Date.now() - hit.at < 12 * 3600e3) return hit.p;
     const p = fetch(`${backendUrl}/api/movie-stream?path=${encodeURIComponent(link)}`)
@@ -1112,12 +1125,14 @@ const WatchHtmlPage = () => {
     setVideoTitle(movieMeta.title || routeSlug);
     setShowOverlay(true);
     try {
-      const url = await resolveStreamLink(link);   // usually already signed on page load
+      const url = await resolveStreamLink(link);   // usually already signed/resolved on page load
       if (seq !== playSeqRef.current) return;
       if (url) {
-        const multi = await mkvChoices(url);
-        if (seq !== playSeqRef.current) return;
-        setFinalSource(multi || maybeProxy(url));   // signed m3u8 / direct URL / proxied 3rd-party HLS
+        preconnectMediaOrigin(url);
+        setFinalSource(maybeProxy(url));   // signed m3u8 / direct URL / proxied 3rd-party HLS — start instantly
+        if (isMkvLink(url) && canPlayMkv() && canRelayProbeMkv(url)) {
+          mkvChoices(url).catch(() => null);
+        }
       } else {
         setShowOverlay(false);
         setDirectEntered(false);
@@ -1160,9 +1175,11 @@ const WatchHtmlPage = () => {
       setDirectEntered(false);
       return false;
     }
-    const multi = await mkvChoices(url);   // a multi-audio MKV: a choice per language
-    if (seq !== playSeqRef.current) return false;
-    setFinalSource(multi || maybeProxy(url));    // proxy 3rd-party HLS; our own streams pass through
+    preconnectMediaOrigin(url);
+    setFinalSource(maybeProxy(url));    // proxy 3rd-party HLS; start direct MKV/MP4 immediately
+    if (isMkvLink(url) && canPlayMkv() && canRelayProbeMkv(url)) {
+      mkvChoices(url).catch(() => null);
+    }
     prefetchRef.current?.(nextEpisodeRef.current?.(ep));   // the next one, ready when it is wanted
     return true;
   }, [resolveStreamLink, movieMeta, routeSlug, maybeProxy, mkvChoices]);
@@ -1363,7 +1380,14 @@ const WatchHtmlPage = () => {
   prefetchRef.current = (ep) => {
     if (!ep) return;
     const link = ep.direct_url || ep.hls_url;
-    if (link) { resolveStreamLink(link).then((u) => warmPlaylist(maybeProxy(u))).catch(() => {}); return; }
+    if (link) {
+      resolveStreamLink(link).then((u) => {
+        if (!u) return;
+        warmPlaylist(maybeProxy(u));
+        warmDirectMediaRange(u);
+      }).catch(() => {});
+      return;
+    }
     if (movieMeta?.tmdb_id) pullTmdbStream(tmdbSearchFor(ep));
   };
   const getNextEpisodeSource = useCallback(async (ep) => {
@@ -1413,7 +1437,13 @@ const WatchHtmlPage = () => {
       return;
     }
     const own = movieMeta.hls_url || movieMeta.video_url;
-    if (own) resolveStreamLink(own).then((u) => warmPlaylist(maybeProxy(u))).catch(() => {});
+    if (own) {
+      resolveStreamLink(own).then((u) => {
+        if (!u) return;
+        warmPlaylist(maybeProxy(u));
+        warmDirectMediaRange(u);
+      }).catch(() => {});
+    }
     else if (movieMeta.tmdb_id) pullTmdbStream(tmdbSearchFor(null));
   }, [loading, movieMeta, numberedEpisodes, routeSlug, backendUrl, resolveStreamLink, pullTmdbStream, tmdbSearchFor, warmPlaylist, maybeProxy]);
 

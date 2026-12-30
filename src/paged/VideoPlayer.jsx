@@ -39,6 +39,7 @@ import {
   formatAudioBoostLabel,
   canUseWebAudioDirectly,
 } from "../utils/audioBoost";
+import { isCorsMediaHost, preconnectMediaOrigin } from "../utils/directMkv";
 
 const thumbsVttCache = new Map();
 import {
@@ -2359,8 +2360,10 @@ const VideoPlayer = ({
         setReconnecting(false);
       };
     } else {
-      // Native HLS (iPhone Safari): let the OS player prefetch, and start at the
-      // resume point (or live Watch Party clock) via the media fragment.
+      // Direct / native media (.mkv, .mp4, iOS HLS): prefetch immediately and start at resume position.
+      preconnectMediaOrigin(src);
+      if (isCorsMediaHost(src)) video.crossOrigin = "anonymous";
+      else video.removeAttribute("crossorigin");
       video.preload = "auto";
       const nativeStart = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
@@ -2368,6 +2371,8 @@ const VideoPlayer = ({
       video.src = nativeStart > 1
         ? `${src}${src.includes("#") ? "" : `#t=${Math.floor(nativeStart)}`}`
         : src;
+      video.load();
+      video.play().catch(() => {});
       /* The OS player has no loader we can restart, so recover by re-attaching
          the source at the current position — on a media error, when the network
          returns, and when the app comes back to the foreground. */
@@ -2381,10 +2386,29 @@ const VideoPlayer = ({
         video.play().catch(() => {});
       };
       const nativeError = () => {
+        const errCode = video.error?.code;
+        const at = video.currentTime || nativeAt || 0;
+        if (errCode === 4) {
+          if (typeof window !== "undefined" && typeof window.AnchorNative?.playNative === "function") {
+            setReconnecting(false);
+            setIsBuffering(false);
+            try {
+              window.AnchorNative.playNative(src, Math.max(0, Math.floor(at)), title || "", "{}");
+            } catch { /* ignore */ }
+            return;
+          }
+          nativeRetries += 1;
+          setReconnecting(false);
+          setIsBuffering(false);
+          if (nativeRetries === 1 && refreshRef.current) {
+            refreshRef.current(at);
+          }
+          return;
+        }
         nativeRetries += 1;
         if (nativeRetries >= 2 && refreshRef.current) {
           nativeRetries = 0;
-          refreshRef.current(video.currentTime || nativeAt || 0);
+          refreshRef.current(at);
           return;
         }
         reattach();
@@ -2947,7 +2971,7 @@ const VideoPlayer = ({
       h.loadSource(src);
       h.attachMedia(pv);
       h.on(Hls.Events.MANIFEST_PARSED, () => { h.currentLevel = 0; prime(); });  // lowest quality → light
-    } else if (src) {
+    } else if (src && !/\.mkv($|\?)/i.test(src)) {
       pv.src = src;
       pv.addEventListener("loadedmetadata", prime, { once: true });
     }
