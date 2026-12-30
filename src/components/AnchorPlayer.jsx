@@ -1013,7 +1013,7 @@ export default function AnchorPlayer({
   const atLive = live.atLiveEdge;
   const shown = (chrome || paused || showBuffering || state === "reconnecting" || Boolean(switchPill) || qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused || dragFrac !== null)
     && !(tvHidden && !qOpen && !lOpen && !cOpen && !sOpen && dragFrac === null);
-  const wasShownRef = useRef(shown);
+  const wasShownRef = useRef(false);
 
   // On TV, first focus target when controls open is GO LIVE
   useEffect(() => {
