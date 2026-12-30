@@ -1524,14 +1524,22 @@ export default function AnchorPlayer({
               )}
 
               {canPiP && !isTv && (
-                <button type="button" onClick={togglePiP} aria-label={isPiP ? "Exit Picture in Picture" : "Picture in Picture"}
+                <button
+                  type="button"
+                  onClick={togglePiP}
+                  aria-label={isPiP ? "Exit Picture in Picture" : "Picture in Picture"}
+                  title={isPiP ? "Exit Picture in Picture" : "Picture in Picture"}
                   className={`tv:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${isPiP ? "text-sky-400" : ""}`}>
                   <PictureInPicture2 className="w-5 h-5" />
                 </button>
               )}
 
               {castMode && !isTv && (
-                <button type="button" onClick={openCastPicker} aria-label={castMode === "airplay" ? "AirPlay" : "Cast"}
+                <button
+                  type="button"
+                  onClick={openCastPicker}
+                  aria-label={castMode === "airplay" ? "AirPlay" : "Cast"}
+                  title={castMode === "airplay" ? "AirPlay" : "Cast"}
                   className="tv:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                   <Cast className="w-5 h-5" />
                 </button>
@@ -1545,6 +1553,7 @@ export default function AnchorPlayer({
                     onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onToggleReactionPicker(); }}
                     aria-expanded={reactionPickerOpen}
                     aria-label="Send reaction"
+                    title="Send reaction"
                     className={`min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${reactionPickerOpen ? "bg-white/15 text-amber-300" : ""}`}
                   >
                     <Smile className="w-5 h-5" />
@@ -1564,10 +1573,11 @@ export default function AnchorPlayer({
                   data-tv-focus="true"
                   onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onOpenWatchTogether(); }}
                   aria-label="Watch Together"
-                  className={`min-h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${partyActive ? "bg-amber-400/20 text-amber-300" : ""}`}
+                  title="Watch Together"
+                  className={`min-h-11 min-w-11 min-[900px]:px-2.5 flex items-center justify-center gap-1.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${partyActive ? "bg-amber-400/20 text-amber-300" : ""}`}
                 >
-                  <Users className="w-5 h-5" />
-                  <span className="hidden lg:inline text-xs font-bold">{partyActive ? "Party" : "Watch Together"}</span>
+                  <Users className="w-5 h-5 shrink-0" />
+                  <span className="hidden min-[900px]:inline text-xs font-bold whitespace-nowrap">{partyActive ? "Party" : "Watch Together"}</span>
                 </button>
               )}
 
@@ -1577,17 +1587,24 @@ export default function AnchorPlayer({
                   data-tv-focus="true"
                   onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onOpenMoreLive(); }}
                   aria-label="More live matches"
-                  className="min-h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  title="More live matches"
+                  className="min-h-11 min-w-11 min-[900px]:px-2.5 flex items-center justify-center gap-1.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 >
-                  <Tv className="w-5 h-5" />
-                  <span className="hidden lg:inline text-xs font-bold">More live</span>
+                  <Tv className="w-5 h-5 shrink-0" />
+                  <span className="hidden min-[900px]:inline text-xs font-bold whitespace-nowrap">More live</span>
                 </button>
               )}
 
               {typeof onToggleAutoSwitch === "function" && (
                 <div className="relative shrink-0">
-                  <button type="button" data-tv-focus="true" onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen((o) => !o); }}
-                    aria-haspopup="menu" aria-expanded={sOpen} aria-label="Live settings"
+                  <button
+                    type="button"
+                    data-tv-focus="true"
+                    onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen((o) => !o); }}
+                    aria-haspopup="menu"
+                    aria-expanded={sOpen}
+                    aria-label="Live settings"
+                    title="Live settings"
                     className="min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                     <SlidersHorizontal className="w-5 h-5 tv:w-6 tv:h-6" />
                   </button>
