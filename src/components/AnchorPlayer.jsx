@@ -1363,10 +1363,14 @@ export default function AnchorPlayer({
                     {previewBehindSec <= 4 ? "LIVE" : `-${formatLiveDelay(previewBehindSec)} behind live`}
                   </div>
                 )}
-                <div className="relative h-1 group-hover:h-1.5 transition-[height] duration-150 rounded-full bg-white/25 overflow-visible">
+                <div className="relative h-1 group-hover:h-1.5 rounded-full bg-white/25 overflow-visible">
                   <div className="h-full bg-sky-500 rounded-full" style={{ width: `${pos * 100}%` }} />
                   <span
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow ring-2 ring-sky-400 transition-transform group-hover:scale-110"
+                    className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow ring-2 ring-sky-400 transition-[opacity,transform] duration-150 tv-low:transition-none ${
+                      dragFrac !== null
+                        ? "opacity-100 scale-110"
+                        : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+                    }`}
                     style={{ left: `${pos * 100}%` }}
                   />
                 </div>
@@ -1378,29 +1382,8 @@ export default function AnchorPlayer({
                 </div>
               </div>
             )}
-            <button
-              ref={goLiveBtnRef}
-              type="button"
-              data-tv-focus="true"
-              onClick={goLive}
-              aria-current={atLive ? "true" : undefined}
-              aria-label={atLive ? "Watching live" : `Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
-              title={atLive ? "Watching live" : "Jump to live edge"}
-              className={`shrink-0 min-h-9 tv:min-h-12 px-2.5 tv:px-4 py-1 rounded-full flex items-center gap-1.5 text-xs sm:text-sm tv:text-base font-bold tracking-wide transition-colors tv-low:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                atLive
-                  ? "cursor-default bg-transparent text-white"
-                  : "cursor-pointer bg-white/15 hover:bg-white/25 text-white/95"
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${atLive ? "bg-red-500" : "bg-white/55"}`} />
-              {atLive ? "LIVE" : (
-                <span>
-                  GO LIVE <span className="text-white/70 text-[11px] tabular-nums">-{formatLiveDelay(live.behindSeconds)}</span>
-                </span>
-              )}
-            </button>
           </div>
-          <div className="flex items-center justify-between gap-2 pb-1 touch-land:pb-0">
+          <div className="flex items-center justify-between gap-2 pb-0.5">
             {/* Left group: Play/Pause, Back 10 / Forward 10 (DVR), Volume, LIVE/GO LIVE */}
             <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
               <button type="button" data-tv-focus="true" onClick={toggle} aria-label={paused ? "Play" : "Pause"}
@@ -1457,11 +1440,14 @@ export default function AnchorPlayer({
                 </div>
               )}
               <button
+                ref={goLiveBtnRef}
                 type="button"
+                data-tv-focus="true"
                 onClick={goLive}
                 aria-current={atLive ? "true" : undefined}
                 aria-label={atLive ? "Watching live" : `Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
-                className={`shrink-0 min-h-9 px-2.5 py-1 rounded-full hidden sm:inline-flex items-center gap-1.5 text-xs font-bold tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                title={atLive ? "Watching live" : "Jump to live edge"}
+                className={`shrink-0 min-h-11 tv:min-h-12 px-2.5 tv:px-4 py-1 rounded-full inline-flex items-center gap-1.5 text-xs sm:text-sm tv:text-base font-bold tracking-wide transition-colors tv-low:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                   atLive ? "cursor-default text-white" : "cursor-pointer bg-white/15 hover:bg-white/25 text-white"
                 }`}
               >
