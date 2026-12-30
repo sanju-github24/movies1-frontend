@@ -30,9 +30,9 @@ const MOVIESDA_CACHE_TTL_MS = 45 * 60_000;
 const moviesdaMemCache = new Map();
 const moviesdaInFlight = new Map();
 
-export async function resolveMoviesdaCached({ title = "", year = "", original = "", languages = [], type = "movie", season = 1, episode = 1, backendUrl = "" } = {}) {
+export async function resolveMoviesdaCached({ title = "", year = "", original = "", languages = [], type = "movie", season = 1, episode = 1, backendUrl = "", purpose = "play" } = {}) {
   if (!backendUrl || !title || !isTamilOnlyTitle({ original, languages })) return null;
-  if (!(await getMoviesdaTamilOnly(backendUrl))) return null;
+  if (purpose !== "download" && !(await getMoviesdaTamilOnly(backendUrl))) return null;
   const tv = type === "tv";
   const normKey = `anchor_moviesda_v1:${tv ? `tv:${season}x${episode}` : "m"}:${String(title).trim().toLowerCase()}:${String(year || "").slice(0, 4)}`;
 
@@ -59,6 +59,7 @@ export async function resolveMoviesdaCached({ title = "", year = "", original = 
     ...(year ? { year: String(year) } : {}),
     ...(original ? { original: String(original) } : {}),
     ...(languages?.length ? { languages: Array.isArray(languages) ? languages.join(",") : String(languages) } : {}),
+    ...(purpose === "download" ? { purpose: "download" } : {}),
     type: tv ? "tv" : "movie",
     ...(tv ? { season: String(season || 1), episode: String(episode || 1) } : {}),
   });

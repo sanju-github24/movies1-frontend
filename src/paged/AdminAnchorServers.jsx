@@ -175,15 +175,15 @@ export default function AdminAnchorServers() {
           </div>
         </div>
 
-        {/* Moviesda Tamil-only direct fetch toggle */}
+        {/* Moviesda Tamil-only player auto-fetch toggle */}
         <div className="flex items-center gap-4 rounded-xl border border-gray-700 bg-gray-800/50 p-4">
           <Film className={`w-5 h-5 shrink-0 ${moviesdaTamilOnly ? "text-red-400" : "text-gray-400"}`} />
           <div className="flex-1 min-w-0">
-            <p className="font-bold text-sm">Moviesda · Tamil-only direct fetch</p>
+            <p className="font-bold text-sm">Moviesda · Tamil-only player playback</p>
             <p className="text-xs text-gray-400 mt-0.5">
               {moviesdaTamilOnly
-                ? "ON — Strictly Tamil-only titles fetch direct MP4 play & download links from Moviesda first."
-                : "OFF — Moviesda direct fetch is disabled; Tamil-only titles use the normal server order."}
+                ? "ON — Strictly Tamil-only titles play Moviesda direct MP4s first in AnchorHD (Downloads always active)."
+                : "OFF — Moviesda is disabled in the video player (Downloads still fetch direct MP4 links)."}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

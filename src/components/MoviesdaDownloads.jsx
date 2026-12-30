@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { Download, Loader2, Film } from "lucide-react";
 import { backendUrl as apiBase } from "../utils/api";
-import { resolveMoviesdaCached, getMoviesdaTamilOnly } from "../utils/anchorTmdb";
+import { resolveMoviesdaCached } from "../utils/anchorTmdb";
 import { isTamilOnlyTitle } from "../utils/tamilOnly";
 
-/** Direct Tamil MP4 files from Moviesda when the title only carries Tamil audio and Admin toggle is ON. */
+/** Direct Tamil MP4 download files from Moviesda when the title only carries Tamil audio. */
 export function useMoviesda(title, year = "", { original = "", languages = [], tv = false, season = 1, episode = 1 } = {}) {
   const langKey = Array.isArray(languages) ? languages.join(",") : String(languages || "");
   const enabled = Boolean(title) && isTamilOnlyTitle({ original, languages: langKey });
-  const [state, setState] = useState({ loading: false, matched: null, streams: [] });
+  const [state, setState] = useState({ loading: enabled, matched: null, streams: [] });
 
   useEffect(() => {
     if (!enabled) {
@@ -16,35 +16,24 @@ export function useMoviesda(title, year = "", { original = "", languages = [], t
       return undefined;
     }
     let alive = true;
-    (async () => {
-      const allowed = await getMoviesdaTamilOnly(apiBase);
-      if (!alive) return;
-      if (!allowed) {
-        setState({ loading: false, matched: null, streams: [] });
-        return;
-      }
-      setState({ loading: true, matched: null, streams: [] });
-      try {
-        const d = await resolveMoviesdaCached({
-          title,
-          year: String(year || ""),
-          original: String(original || ""),
-          languages: langKey,
-          type: tv ? "tv" : "movie",
-          season: season || 1,
-          episode: episode || 1,
-          backendUrl: apiBase,
-        });
-        if (!alive) return;
-        setState({
-          loading: false,
-          matched: d?.matched || null,
-          streams: Array.isArray(d?.streams) ? d.streams : [],
-        });
-      } catch {
-        if (alive) setState({ loading: false, matched: null, streams: [] });
-      }
-    })();
+    setState({ loading: true, matched: null, streams: [] });
+    resolveMoviesdaCached({
+      title,
+      year: String(year || ""),
+      original: String(original || ""),
+      languages: langKey,
+      type: tv ? "tv" : "movie",
+      season: season || 1,
+      episode: episode || 1,
+      backendUrl: apiBase,
+      purpose: "download",
+    })
+      .then((d) => alive && setState({
+        loading: false,
+        matched: d?.matched || null,
+        streams: Array.isArray(d?.streams) ? d.streams : [],
+      }))
+      .catch(() => alive && setState({ loading: false, matched: null, streams: [] }));
     return () => { alive = false; };
   }, [enabled, title, year, original, langKey, tv, season, episode]);
 
