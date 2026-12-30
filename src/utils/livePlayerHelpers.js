@@ -174,3 +174,103 @@ export async function fetchMoreLiveMatches(excludeTitle = "") {
 
   return Array.from(results.values()).slice(0, 12);
 }
+
+/**
+ * Find the active live match/channel (sources, title, poster) matching a Watch Party room's
+ * title or slug across Cricfy, Hero fixtures, SonyLiv, FanCode, Willow, SportLink, and Live TV feeds.
+ */
+export async function findLiveMatchForParty({ title = "", slug = "", liveKind = "sports" } = {}) {
+  const [{ fetchHeroFixtures, fetchTabFeed, sourcesForItem, PLAYER_BASE, fixtureKey }, { fetchCricfyEvents, cricfySources }] = await Promise.all([
+    import("./liveTabs"),
+    import("./cricfy"),
+  ]);
+
+  const toSlug = (s) => String(s || "").toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
+  const wantSlug = toSlug(slug || title);
+  const wantFk = fixtureKey({ name: title || String(slug || "").replace(/-/g, " ") });
+  const wantWords = new Set(String(wantFk || wantSlug).split(/[\s-]+/).filter((w) => w.length >= 2));
+
+  const candidates = [];
+  const [cricfyRes, heroRes, extraTabs] = await Promise.allSettled([
+    fetchCricfyEvents(),
+    fetchHeroFixtures({ upcomingPerSource: 2 }),
+    Promise.allSettled(
+      (liveKind === "tv" ? ["live", "bb", "sony"] : ["sony", "fc", "willow", "cricket", "sportlink", "live"])
+        .map((k) => fetchTabFeed(k).then((v) => ({ key: k, feed: v }))),
+    ),
+  ]);
+
+  if (cricfyRes.status === "fulfilled" && Array.isArray(cricfyRes.value)) {
+    for (const ev of cricfyRes.value) {
+      const sources = cricfySources(ev);
+      if (!sources.length) continue;
+      candidates.push({
+        title: ev.title || ev.name || ev.event || "",
+        poster: ev.poster || ev.coverPoster || "",
+        context: [ev.competition || ev.category, ev.venue].filter(Boolean).join(" · "),
+        sources,
+        liveType: "sports",
+        section: "Live Sports",
+      });
+    }
+  }
+
+  if (heroRes.status === "fulfilled") {
+    for (const item of heroRes.value?.live || []) {
+      if (!item?.sources?.length) continue;
+      candidates.push({
+        title: item.name || item.event || "",
+        poster: item.poster || item.coverPoster || "",
+        context: [item.category || item.source, item.venue].filter(Boolean).join(" · "),
+        sources: item.sources,
+        liveType: item.tabKey === "live" ? "tv" : "sports",
+        section: "Live Sports",
+      });
+    }
+  }
+
+  if (extraTabs.status === "fulfilled") {
+    for (const r of extraTabs.value) {
+      if (r.status !== "fulfilled") continue;
+      const { key, feed } = r.value;
+      for (const item of feed?.live || []) {
+        const sources = sourcesForItem(item, key, PLAYER_BASE);
+        if (!sources.length) continue;
+        candidates.push({
+          title: item.name || item.event || "",
+          poster: item.poster || item.coverPoster || "",
+          context: [item.category, item.venue].filter(Boolean).join(" · "),
+          sources,
+          liveType: key === "live" ? "tv" : "sports",
+          section: key === "live" ? "Live TV" : "Live Sports",
+        });
+      }
+    }
+  }
+
+  let best = null;
+  let bestScore = 0;
+  for (const c of candidates) {
+    if (!c.title) continue;
+    const cSlug = toSlug(c.title);
+    const cFk = fixtureKey({ name: c.title });
+    let score = 0;
+    if (wantFk && cFk && cFk === wantFk) score = 100;
+    else if (wantSlug && cSlug === wantSlug) score = 95;
+    else if (wantSlug && (cSlug.includes(wantSlug) || wantSlug.includes(cSlug))) score = 75;
+    else if (wantWords.size > 0) {
+      const cWords = new Set(cSlug.split("-").filter((w) => w.length >= 2));
+      let shared = 0;
+      for (const w of wantWords) if (cWords.has(w)) shared += 1;
+      score = Math.round((shared / wantWords.size) * 60);
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    } else if (score === bestScore && best && c.sources.length > best.sources.length) {
+      best = c;
+    }
+  }
+
+  return bestScore >= 40 ? best : null;
+}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
-import { Users, Play, Loader2, Crown, AlertCircle, Film } from "lucide-react";
+import { Users, Play, Loader2, Crown, AlertCircle, Film, Tv } from "lucide-react";
 import { Avatar } from "../utils/avatars";
 import { fetchPartySummary } from "../hooks/useWatchParty";
 import { buildLoginReturnUrl, getPartyAuthSession } from "../utils/partyAuth";
@@ -61,11 +61,25 @@ export default function PartyJoinPage() {
   const pt = summary?.state?.title;
   const titleRow = destination?.titleRow || null;
   const targetSlug = destination?.targetSlug || "";
+  const isLiveParty = Boolean(destination?.isLive);
   const isTv = Boolean(destination?.isTv);
   const members = summary?.state?.members || [];
   const host = members.find((m) => m.isHost);
 
   const navigateToPlayer = (extraState = {}) => {
+    if (isLiveParty) {
+      if (extraState.startNewParty) {
+        navigate("/sports");
+        return;
+      }
+      navigate(destination.liveUrl || "/sports", {
+        state: {
+          ...(destination?.watchState || { isLive: true, fromParty: true }),
+          ...extraState,
+        },
+      });
+      return;
+    }
     if (!targetSlug) {
       navigate("/");
       return;
@@ -118,13 +132,13 @@ export default function PartyJoinPage() {
               <img src={titleRow?.poster || pt?.poster} alt="" className="w-12 h-18 rounded-md object-cover border border-white/20 shrink-0" />
             ) : (
               <div className="w-12 h-16 rounded-md bg-white/10 flex items-center justify-center shrink-0">
-                <Film className="w-6 h-6 text-white/50" />
+                {isLiveParty ? <Tv className="w-6 h-6 text-amber-300" /> : <Film className="w-6 h-6 text-white/50" />}
               </div>
             )}
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-400">
                 <Users size={13} />
-                <span>Watch Party · {code}</span>
+                <span>{isLiveParty ? `Live Watch Party · ${code}` : `Watch Party · ${code}`}</span>
               </div>
               <h1 className="text-lg sm:text-xl font-bold text-white truncate mt-0.5">
                 {titleRow?.title || pt?.name || pt?.title || "1AnchorMovies Watch Party"}
@@ -156,7 +170,7 @@ export default function PartyJoinPage() {
                 </div>
               </div>
               <div className="flex flex-col sm:flex-row gap-2.5">
-                {targetSlug ? (
+                {targetSlug || isLiveParty ? (
                   <button
                     type="button"
                     onClick={() => navigateToPlayer({ startNewParty: true })}
@@ -172,7 +186,7 @@ export default function PartyJoinPage() {
                     Start your own
                   </Link>
                 )}
-                {targetSlug && (
+                {(targetSlug || isLiveParty) && (
                   <button
                     type="button"
                     onClick={() => navigateToPlayer()}

@@ -1,31 +1,52 @@
 import { supabase } from "../../utils/supabaseClient";
+import {
+  generateSlug,
+  parsePartyCodeInput,
+  buildLivePartySlug,
+  parseLivePartyMeta,
+  buildLivePartyUrl,
+} from "./partyLinkHelpers";
 
-export function generateSlug(title) {
-  return String(title || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, "")
-    .replace(/[\s_-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-/**
- * Extract a normalized party code from a raw code ("abc2345") or pasted /party/:code link.
- */
-export function parsePartyCodeInput(raw) {
-  const s = String(raw || "").trim();
-  if (!s) return "";
-  const urlMatch = s.match(/\/party\/([A-Za-z0-9_-]+)/i);
-  if (urlMatch?.[1]) return urlMatch[1].toUpperCase();
-  return s.replace(/[^A-Za-z0-9_-]/g, "").toUpperCase();
-}
+export {
+  generateSlug,
+  parsePartyCodeInput,
+  buildLivePartySlug,
+  parseLivePartyMeta,
+  buildLivePartyUrl,
+};
 
 /**
- * Look up a party room's movie/series metadata in Supabase and build navigation state
- * so WatchPage opens that title and auto-launches the video player inside the party.
+ * Look up a party room's metadata: live sports/TV route directly to LiveViewer on /sports,
+ * while VOD movies/series resolve against Supabase watch_html for WatchPage.
  */
 export async function resolvePartyDestination(partyTitle, code) {
   const pt = partyTitle || {};
+  const liveMeta = parseLivePartyMeta(pt);
+  if (liveMeta) {
+    const cleanCode = String(code || "").trim().toUpperCase();
+    return {
+      isLive: true,
+      liveKind: liveMeta.liveKind,
+      liveSlug: liveMeta.liveSlug,
+      liveUrl: buildLivePartyUrl({
+        code: cleanCode,
+        liveSlug: liveMeta.liveSlug,
+        liveKind: liveMeta.liveKind,
+      }),
+      titleRow: null,
+      targetSlug: "",
+      isTv: false,
+      moviePayload: undefined,
+      autoPlayEpisode: undefined,
+      watchState: {
+        isLive: true,
+        liveKind: liveMeta.liveKind,
+        liveSlug: liveMeta.liveSlug,
+        fromParty: true,
+        partyCode: cleanCode || undefined,
+      },
+    };
+  }
   let row = null;
 
   try {

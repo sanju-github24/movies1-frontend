@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Loader2, X, Users, Copy, Check, LogIn } from "lucide-react";
+import { Loader2, X, Users, Copy, Check, LogIn, Share2 } from "lucide-react";
 import AnchorPlayer from "./AnchorPlayer";
 import ServerChipsRow from "./live/ServerChipsRow";
 import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSources";
 import { startLiveStreamTracking, stopLiveStreamTracking } from "../utils/analytics";
-import { pickNextServerIndex, sendLiveProblemReport, fetchMoreLiveMatches } from "../utils/livePlayerHelpers";
+import { pickNextServerIndex, sendLiveProblemReport, fetchMoreLiveMatches, findLiveMatchForParty } from "../utils/livePlayerHelpers";
 import { MANUAL_CHIP_LOCK_SEC, formatLiveDelay } from "../utils/useLiveState";
-import useWatchParty from "../hooks/useWatchParty";
+import useWatchParty, { fetchPartySummary } from "../hooks/useWatchParty";
 import usePartyReactions from "../hooks/usePartyReactions";
 import { getPartyAuthSession, buildLoginReturnUrl } from "../utils/partyAuth";
+import { buildLivePartySlug, parsePartyCodeInput, resolvePartyDestination } from "./party/partyJoinHelper";
 
 const AUTOSWITCH_KEY = "anchor_live_autoswitch";
 function readAutoSwitchPref() {
@@ -45,7 +46,7 @@ function prioritizeWillowAlt(items) {
 
 const LiveViewer = ({
   open, title, src, sources, poster, streamType = "", section = "",
-  matchContext = "", scheduledStartMs = null, onClose,
+  matchContext = "", scheduledStartMs = null, initialPartyCode = "", onClose,
 }) => {
   const [activeMatch, setActiveMatch] = useState(null);
   useEffect(() => {
@@ -101,6 +102,17 @@ const LiveViewer = ({
   useEffect(() => {
     party.setReactionListener((items) => partyReactions.pushReactions(items));
   }, [party.setReactionListener, partyReactions.pushReactions]);
+  const autoJoinedCodeRef = useRef("");
+  useEffect(() => {
+    const clean = String(initialPartyCode || "").trim().toUpperCase();
+    if (!open || !clean) {
+      autoJoinedCodeRef.current = "";
+      return;
+    }
+    if (autoJoinedCodeRef.current === clean || (party.active && party.code === clean)) return;
+    autoJoinedCodeRef.current = clean;
+    party.connect?.(clean, { ready: true });
+  }, [open, initialPartyCode, party.active, party.code, party.connect]);
   useEffect(() => {
     if (!open && party.active) party.disconnect?.();
   }, [open, party.active, party.disconnect]);
@@ -700,27 +712,69 @@ const LiveViewer = ({
             ) : party.active ? (
               <div className="space-y-3">
                 <div className="rounded-xl bg-white/5 border border-white/10 p-3 flex items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-[10px] font-black uppercase tracking-widest text-white/55">Party code</p>
                     <p className="text-lg font-mono font-bold tracking-widest">{party.code}</p>
                     <p className="text-[11px] text-white/65">{party.members?.length || 1} watching · {party.isHost ? "You are host" : "Synced to host"}</p>
                   </div>
-                  <button
-                    type="button"
-                    data-tv-focus="true"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard?.writeText(`${window.location.origin}/party/${party.code}`);
-                        setCopiedCode(true);
-                        setTimeout(() => setCopiedCode(false), 1800);
-                      } catch { /* ignore */ }
-                    }}
-                    className="min-h-11 px-3 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1.5"
-                  >
-                    {copiedCode ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                    <span>{copiedCode ? "Copied" : "Copy invite"}</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-tv-focus="true"
+                      onClick={async () => {
+                        const inviteUrl = `${window.location.origin}/party/${party.code}`;
+                        let copied = false;
+                        try {
+                          if (navigator.clipboard?.writeText) {
+                            await navigator.clipboard.writeText(inviteUrl);
+                            copied = true;
+                          }
+                        } catch { /* fallback below for WebView */ }
+                        if (!copied) {
+                          try {
+                            const ta = document.createElement("textarea");
+                            ta.value = inviteUrl;
+                            ta.setAttribute("readonly", "");
+                            ta.style.position = "fixed";
+                            ta.style.opacity = "0";
+                            document.body.appendChild(ta);
+                            ta.select();
+                            copied = document.execCommand("copy");
+                            document.body.removeChild(ta);
+                          } catch { /* ignore */ }
+                        }
+                        if (copied) {
+                          setCopiedCode(true);
+                          setTimeout(() => setCopiedCode(false), 1800);
+                        }
+                      }}
+                      className="min-h-11 px-3 py-2 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      {copiedCode ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                      <span>{copiedCode ? "Copied" : "Copy invite"}</span>
+                    </button>
+                    {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+                      <button
+                        type="button"
+                        data-tv-focus="true"
+                        aria-label="Share party invite"
+                        title="Share invite link"
+                        onClick={() => {
+                          navigator.share({
+                            title: `Watch ${effTitle || "Live"} together`,
+                            url: `${window.location.origin}/party/${party.code}`,
+                          }).catch(() => {});
+                        }}
+                        className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-white/15 hover:bg-white/25 text-white"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
+                <p className="text-[11px] font-mono text-white/50 truncate select-all px-1">
+                  {typeof window !== "undefined" ? `${window.location.origin}/party/${party.code}` : `/party/${party.code}`}
+                </p>
                 <button
                   type="button"
                   data-tv-focus="true"
@@ -739,8 +793,16 @@ const LiveViewer = ({
                   onClick={async () => {
                     setPartyBusy(true);
                     setPartyErr("");
+                    const liveKind = effStreamType === "live_tv" ? "tv" : "sports";
+                    const liveSlugId = buildLivePartySlug(effTitle, liveKind);
                     const r = await party.createRoom?.({
-                      title: { type: "live", id: effTitle, name: effTitle, poster: effPoster || "" },
+                      title: {
+                        type: "live",
+                        id: liveSlugId,
+                        slug: liveSlugId,
+                        name: effTitle,
+                        poster: effPoster || "",
+                      },
                       position: 0,
                     });
                     setPartyBusy(false);
@@ -756,7 +818,7 @@ const LiveViewer = ({
                     type="text"
                     value={partyCodeInput}
                     onChange={(e) => setPartyCodeInput(e.target.value.toUpperCase())}
-                    placeholder="Enter party code"
+                    placeholder="Enter party code or link"
                     aria-label="Party code"
                     className="flex-1 min-h-11 rounded-xl bg-white/10 border border-white/15 px-3 text-sm text-white placeholder:text-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                   />
@@ -767,11 +829,55 @@ const LiveViewer = ({
                     onClick={async () => {
                       setPartyBusy(true);
                       setPartyErr("");
-                      const code = partyCodeInput.trim().replace(/^.*\/party\//i, "").split(/[^A-Z0-9]/i)[0];
-                      const r = await party.connect?.(code, { ready: true });
+                      const code = parsePartyCodeInput(partyCodeInput);
+                      if (!code) {
+                        setPartyErr("Enter a valid Watch Party code or link");
+                        setPartyBusy(false);
+                        return;
+                      }
+                      const summary = await fetchPartySummary(code);
+                      if (!summary.ok) {
+                        setPartyErr(summary.message || "Could not find Watch Party");
+                        setPartyBusy(false);
+                        return;
+                      }
+                      const pt = summary.state?.title;
+                      const dest = await resolvePartyDestination(pt, code);
+                      if (dest?.isLive) {
+                        const wantName = String(pt?.name || pt?.title || "").toLowerCase();
+                        const curName = String(effTitle || "").toLowerCase();
+                        if (wantName && curName && wantName !== curName) {
+                          const found = await findLiveMatchForParty({
+                            title: pt?.name || pt?.title || "",
+                            slug: dest.liveSlug,
+                            liveKind: dest.liveKind,
+                          });
+                          if (!found?.sources?.length) {
+                            setPartyErr("That live match stream is not currently active.");
+                            setPartyBusy(false);
+                            return;
+                          }
+                          setActiveMatch(found);
+                          setHealthMap({});
+                          setErr("");
+                          setErrStatus(0);
+                          setIdx(0);
+                        }
+                        party.connect?.(code, { ready: true });
+                        setPartyBusy(false);
+                        setPartyModalOpen(false);
+                        return;
+                      }
+                      if (dest?.targetSlug) {
+                        setPartyBusy(false);
+                        setPartyModalOpen(false);
+                        onCloseRef.current?.();
+                        window.location.assign(`/party/${encodeURIComponent(code)}`);
+                        return;
+                      }
+                      party.connect?.(code, { ready: true });
                       setPartyBusy(false);
-                      if (r?.ok) setPartyModalOpen(false);
-                      else setPartyErr(r?.error || "Could not join Watch Party");
+                      setPartyModalOpen(false);
                     }}
                     className="min-h-11 px-4 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-45 text-sm font-bold"
                   >
