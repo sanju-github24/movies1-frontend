@@ -1320,9 +1320,9 @@ export default function AnchorPlayer({
 
       {/* ── bottom: live bar, then play, sound and right controls ── */}
       <div className={`absolute inset-x-0 bottom-0 transition-opacity duration-300 tv-low:transition-none ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
-        style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
-        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
-        <div className="relative px-3 sm:px-8 touch-land:px-3 pt-10 touch-land:pt-4">
+        style={{ paddingBottom: "max(0.375rem, env(safe-area-inset-bottom))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
+        <div className="absolute inset-x-0 bottom-0 h-[160px] touch-land:h-[120px] bg-gradient-to-t from-black/85 via-black/50 to-transparent pointer-events-none" />
+        <div className="relative px-3 sm:px-8 touch-land:px-3 pt-4 sm:pt-5 touch-land:pt-2">
           <div className="flex items-center gap-3 sm:gap-4">
             {live.hasDvr ? (
               <div
