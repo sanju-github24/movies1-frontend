@@ -5,6 +5,44 @@ const preconnectedOrigins = new Set();
 const resolvedRedirectCache = new Map();
 const warmedDirectUrls = new Set();
 const RESOLVE_CACHE_TTL_MS = 30 * 60_000;
+let swRegPromise = null;
+
+/**
+ * Registers the parallel MKV range prefetcher service worker on supported
+ * origins so Chrome/WebView reads stream.1anchormovies.* Drive MKVs over 4
+ * parallel connections instead of a single throttled Google Drive socket.
+ */
+export function ensureMkvPrefetchWorker(waitMs = 600) {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return Promise.resolve(false);
+  }
+  if (navigator.serviceWorker.controller) return Promise.resolve(true);
+  if (!swRegPromise) {
+    swRegPromise = navigator.serviceWorker
+      .register("/mkv-prefetch-sw.js", { scope: "/" })
+      .then((reg) => {
+        if (navigator.serviceWorker.controller) return true;
+        return new Promise((resolve) => {
+          let done = false;
+          const finish = (ok) => { if (!done) { done = true; resolve(ok); } };
+          navigator.serviceWorker.addEventListener("controllerchange", () => finish(true), { once: true });
+          const worker = reg.installing || reg.waiting;
+          if (worker) {
+            worker.addEventListener("statechange", () => {
+              if (worker.state === "activated") finish(Boolean(navigator.serviceWorker.controller));
+            });
+          }
+          setTimeout(() => finish(Boolean(navigator.serviceWorker.controller)), 1500);
+        });
+      })
+      .catch(() => false);
+  }
+  if (waitMs <= 0) return swRegPromise;
+  return Promise.race([
+    swRegPromise,
+    new Promise((resolve) => setTimeout(() => resolve(Boolean(navigator.serviceWorker.controller)), waitMs)),
+  ]);
+}
 
 export function isDirectMediaUrl(url) {
   if (!url || typeof url !== "string") return false;
@@ -148,12 +186,14 @@ export function warmDirectMediaRange(url) {
   if (warmedDirectUrls.has(clean)) return;
   warmedDirectUrls.add(clean);
   preconnectMediaOrigin(clean);
-  try {
-    fetch(clean, {
-      method: "GET",
-      mode: "cors",
-      headers: { Range: "bytes=0-262143" },
-      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined,
-    }).catch(() => {});
-  } catch { /* ignore */ }
+  ensureMkvPrefetchWorker(500).then(() => {
+    try {
+      fetch(clean, {
+        method: "GET",
+        mode: "cors",
+        headers: { Range: "bytes=0-262143" },
+        signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+      }).catch(() => {});
+    } catch { /* ignore */ }
+  });
 }

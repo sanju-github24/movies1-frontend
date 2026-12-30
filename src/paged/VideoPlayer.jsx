@@ -39,7 +39,7 @@ import {
   formatAudioBoostLabel,
   canUseWebAudioDirectly,
 } from "../utils/audioBoost";
-import { isCorsMediaHost, preconnectMediaOrigin } from "../utils/directMkv";
+import { isCorsMediaHost, preconnectMediaOrigin, ensureMkvPrefetchWorker } from "../utils/directMkv";
 
 const thumbsVttCache = new Map();
 import {
@@ -2361,6 +2361,7 @@ const VideoPlayer = ({
       };
     } else {
       // Direct / native media (.mkv, .mp4, iOS HLS): prefetch immediately and start at resume position.
+      let cancelled = false;
       preconnectMediaOrigin(src);
       if (isCorsMediaHost(src)) video.crossOrigin = "anonymous";
       else video.removeAttribute("crossorigin");
@@ -2368,23 +2369,50 @@ const VideoPlayer = ({
       const nativeStart = partyActiveRef.current && partyRef.current?.state
         ? Math.max(0, partyRef.current.computeDesiredPosition() + localLangOffsetRef.current)
         : startTimeRef.current;
-      video.src = nativeStart > 1
-        ? `${src}${src.includes("#") ? "" : `#t=${Math.floor(nativeStart)}`}`
-        : src;
-      video.load();
-      video.play().catch(() => {});
+      const attachNativeSrc = () => {
+        if (cancelled) return;
+        video.src = nativeStart > 1
+          ? `${src}${src.includes("#") ? "" : `#t=${Math.floor(nativeStart)}`}`
+          : src;
+        video.load();
+        video.play().catch(() => {});
+      };
+      if (isCorsMediaHost(src) && /\.mkv(\?|$)/i.test(src)) {
+        ensureMkvPrefetchWorker(350).then(attachNativeSrc);
+      } else {
+        attachNativeSrc();
+      }
       /* The OS player has no loader we can restart, so recover by re-attaching
-         the source at the current position — on a media error, when the network
-         returns, and when the app comes back to the foreground. */
+         the source at the current position — on a media error, stall watchdog,
+         when the network returns, and when the app comes back to the foreground. */
       let nativeAt = 0;
+      let nativeLastT = -1;
+      let nativeStuck = 0;
       let nativeRetries = 0;
       const reattach = () => {
+        if (cancelled) return;
         const at = video.currentTime || nativeAt || 0;
         setReconnecting(true);
         video.src = at > 1 ? `${src}${src.includes("#") ? "" : `#t=${Math.floor(at)}`}` : src;
         video.load();
         video.play().catch(() => {});
       };
+      const nativeWatchdog = setInterval(() => {
+        if (cancelled || video.paused || video.seeking || video.ended) {
+          nativeStuck = 0;
+          return;
+        }
+        if (video.currentTime > nativeLastT + 0.05) {
+          nativeLastT = video.currentTime;
+          nativeStuck = 0;
+          return;
+        }
+        nativeStuck += 1;
+        if (nativeStuck >= 6) {
+          nativeStuck = 0;
+          reattach();
+        }
+      }, 2500);
       const nativeError = () => {
         const errCode = video.error?.code;
         const at = video.currentTime || nativeAt || 0;
@@ -2427,6 +2455,8 @@ const VideoPlayer = ({
       document.addEventListener("visibilitychange", nativeWake);
       window.addEventListener("pageshow", nativeWake);
       nativeCleanupRef.current = () => {
+        cancelled = true;
+        clearInterval(nativeWatchdog);
         video.removeEventListener("error", nativeError);
         video.removeEventListener("timeupdate", nativeTimeUpdate);
         video.removeEventListener("playing", nativePlaying);
