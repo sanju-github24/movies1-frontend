@@ -21,6 +21,12 @@ import {
   SPORTS_REACTION_IDS,
   resolveReactionId,
 } from "../src/components/party/reactionCatalog.js";
+import {
+  buildLivePartySlug,
+  parseLivePartyMeta,
+  buildLivePartyUrl,
+  parsePartyCodeInput,
+} from "../src/components/party/partyLinkHelpers.js";
 
 test("live thresholds match specification constants", () => {
   assert.equal(LIVE_EDGE_THRESHOLD_SEC, 4);
@@ -111,4 +117,23 @@ test("parseServerMeta and cricket sports reactions stay valid and synced with wo
   for (const item of REACTION_CATALOG) {
     assert.match(workerConstants, new RegExp(`id:\\s*"${item.id}"`), `Missing ${item.id} in party-worker constants`);
   }
+});
+
+test("live sports Watch Party metadata routes to /sports?liveParty instead of /watch movie page", () => {
+  const encodedSlug = buildLivePartySlug("Australia vs New Zealand", "sports");
+  assert.equal(encodedSlug, "live:sports:australia-vs-new-zealand");
+
+  // Works both with type: "live" AND backward-compatible legacy type: "movie" + live: slug
+  const fromLive = parseLivePartyMeta({ type: "live", slug: encodedSlug, name: "Australia vs New Zealand" });
+  const fromCompat = parseLivePartyMeta({ type: "movie", slug: encodedSlug, name: "Australia vs New Zealand" });
+  assert.deepEqual(fromLive, { isLive: true, liveKind: "sports", liveSlug: "australia-vs-new-zealand" });
+  assert.deepEqual(fromCompat, fromLive);
+
+  assert.equal(parseLivePartyMeta({ type: "movie", slug: "marco-2024", name: "Marco" }), null);
+
+  assert.equal(
+    buildLivePartyUrl({ code: "abc2345", liveSlug: "australia-vs-new-zealand", liveKind: "sports" }),
+    "/sports?liveParty=ABC2345&live=australia-vs-new-zealand&lt=sports",
+  );
+  assert.equal(parsePartyCodeInput("https://www.1anchormovies.buzz/party/abc2345"), "ABC2345");
 });

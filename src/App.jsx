@@ -95,6 +95,7 @@ const WatchPage = safeLazy(() => import('./paged/WatchPage'));
 const AdminMembers = safeLazy(() => import('./paged/AdminMembers'));
 const WatchListPage = safeLazy(() => import('./paged/WatchListPage'));
 const PartyJoinPage = safeLazy(() => import('./paged/PartyJoinPage'));
+const LivePartyLauncher = safeLazy(() => import('./components/LivePartyLauncher'));
 const MXWatch = safeLazy(() => import('./paged/MXWatch'));
 const HlsWatch = safeLazy(() => import('./paged/HlsWatch'));
 const AdminUp4streamFiles = safeLazy(() => import('./components/AdminUp4streamFiles'));
@@ -459,6 +460,11 @@ const AppContent = () => {
 
       {/* Persistent music mini player — shows on all pages when minimized */}
       <PersistentMiniPlayer />
+      {location.search.includes("liveParty=") && (
+        <Suspense fallback={null}>
+          <LivePartyLauncher />
+        </Suspense>
+      )}
       {!isAdminPath && <AppDownloadPrompt />}
       {!isAdminPath && <AppUpdatePrompt />}
     </div>

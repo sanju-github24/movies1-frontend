@@ -3742,6 +3742,11 @@ const WatchHtmlPage = () => {
         }}
         onJoinRoom={({ code: joinedCode, dest, sameMovie }) => {
           setShowWatchTogether(false);
+          if (dest?.isLive && dest?.liveUrl) {
+            party.disconnect();
+            navigate(dest.liveUrl, { state: dest.watchState });
+            return;
+          }
           if (!sameMovie && dest?.targetSlug) {
             party.disconnect();
             navigate(`/watch/${dest.targetSlug}`, { state: dest.watchState });

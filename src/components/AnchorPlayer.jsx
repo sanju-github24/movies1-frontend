@@ -1013,7 +1013,7 @@ export default function AnchorPlayer({
   const atLive = live.atLiveEdge;
   const shown = (chrome || paused || showBuffering || state === "reconnecting" || Boolean(switchPill) || qOpen || lOpen || cOpen || sOpen || volOpen || chipFocused || dragFrac !== null)
     && !(tvHidden && !qOpen && !lOpen && !cOpen && !sOpen && dragFrac === null);
-  const wasShownRef = useRef(shown);
+  const wasShownRef = useRef(false);
 
   // On TV, first focus target when controls open is GO LIVE
   useEffect(() => {
@@ -1273,6 +1273,14 @@ export default function AnchorPlayer({
                   {contextLine}
                 </p>
               )}
+              {liveScore?.scoreLine && (
+                <p
+                  aria-label={`${liveScore.scoreLine} — updated ${liveScore.ageSec}s ago`}
+                  className="mt-0.5 text-[11px] sm:text-xs touch-land:text-[10px] tv:text-sm font-semibold text-emerald-300/95 tabular-nums truncate"
+                >
+                  {liveScore.scoreLine}
+                </p>
+              )}
               {note && <p className="mt-0.5 text-[11px] sm:text-xs tv:text-sm font-bold uppercase tracking-wider text-amber-300/90">{note}</p>}
               {topExtra}
             </div>
@@ -1310,21 +1318,11 @@ export default function AnchorPlayer({
         </div>
       </div>
 
-      {/* ── bottom: optional score ticker, live bar, then play, sound and right controls ── */}
+      {/* ── bottom: live bar, then play, sound and right controls ── */}
       <div className={`absolute inset-x-0 bottom-0 transition-opacity duration-300 tv-low:transition-none ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
-        style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
-        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
-        <div className="relative px-3 sm:px-8 touch-land:px-3 pt-10 touch-land:pt-4">
-          {liveScore?.tickerText && (
-            <div
-              role="status"
-              aria-label={`${liveScore.tickerText} — updated ${liveScore.ageSec}s ago`}
-              className="mb-1.5 touch-land:mb-1 inline-flex max-w-full sm:max-w-[72%] h-8 tv:h-9 touch-land:h-7 items-center gap-2 rounded-lg bg-black/75 border border-white/15 px-3 text-xs tv:text-sm font-semibold text-white/95 shadow tv-low:transition-none tv-low:animate-none"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
-              <span className="truncate tabular-nums">{liveScore.tickerText}</span>
-            </div>
-          )}
+        style={{ paddingBottom: "max(0.375rem, env(safe-area-inset-bottom))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
+        <div className="absolute inset-x-0 bottom-0 h-[160px] touch-land:h-[120px] bg-gradient-to-t from-black/85 via-black/50 to-transparent pointer-events-none" />
+        <div className="relative px-3 sm:px-8 touch-land:px-3 pt-4 sm:pt-5 touch-land:pt-2">
           <div className="flex items-center gap-3 sm:gap-4">
             {live.hasDvr ? (
               <div
@@ -1365,10 +1363,14 @@ export default function AnchorPlayer({
                     {previewBehindSec <= 4 ? "LIVE" : `-${formatLiveDelay(previewBehindSec)} behind live`}
                   </div>
                 )}
-                <div className="relative h-1 group-hover:h-1.5 transition-[height] duration-150 rounded-full bg-white/25 overflow-visible">
+                <div className="relative h-1 group-hover:h-1.5 rounded-full bg-white/25 overflow-visible">
                   <div className="h-full bg-sky-500 rounded-full" style={{ width: `${pos * 100}%` }} />
                   <span
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow ring-2 ring-sky-400 transition-transform group-hover:scale-110"
+                    className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow ring-2 ring-sky-400 transition-[opacity,transform] duration-150 tv-low:transition-none ${
+                      dragFrac !== null
+                        ? "opacity-100 scale-110"
+                        : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+                    }`}
                     style={{ left: `${pos * 100}%` }}
                   />
                 </div>
@@ -1380,29 +1382,8 @@ export default function AnchorPlayer({
                 </div>
               </div>
             )}
-            <button
-              ref={goLiveBtnRef}
-              type="button"
-              data-tv-focus="true"
-              onClick={goLive}
-              aria-current={atLive ? "true" : undefined}
-              aria-label={atLive ? "Watching live" : `Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
-              title={atLive ? "Watching live" : "Jump to live edge"}
-              className={`shrink-0 min-h-9 tv:min-h-12 px-2.5 tv:px-4 py-1 rounded-full flex items-center gap-1.5 text-xs sm:text-sm tv:text-base font-bold tracking-wide transition-colors tv-low:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                atLive
-                  ? "cursor-default bg-transparent text-white"
-                  : "cursor-pointer bg-white/15 hover:bg-white/25 text-white/95"
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${atLive ? "bg-red-500" : "bg-white/55"}`} />
-              {atLive ? "LIVE" : (
-                <span>
-                  GO LIVE <span className="text-white/70 text-[11px] tabular-nums">-{formatLiveDelay(live.behindSeconds)}</span>
-                </span>
-              )}
-            </button>
           </div>
-          <div className="flex items-center justify-between gap-2 pb-1 touch-land:pb-0">
+          <div className="flex items-center justify-between gap-2 pb-0.5">
             {/* Left group: Play/Pause, Back 10 / Forward 10 (DVR), Volume, LIVE/GO LIVE */}
             <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
               <button type="button" data-tv-focus="true" onClick={toggle} aria-label={paused ? "Play" : "Pause"}
@@ -1459,11 +1440,14 @@ export default function AnchorPlayer({
                 </div>
               )}
               <button
+                ref={goLiveBtnRef}
                 type="button"
+                data-tv-focus="true"
                 onClick={goLive}
                 aria-current={atLive ? "true" : undefined}
                 aria-label={atLive ? "Watching live" : `Go live (${formatLiveDelay(live.behindSeconds)} behind)`}
-                className={`shrink-0 min-h-9 px-2.5 py-1 rounded-full hidden sm:inline-flex items-center gap-1.5 text-xs font-bold tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                title={atLive ? "Watching live" : "Jump to live edge"}
+                className={`shrink-0 min-h-11 tv:min-h-12 px-2.5 tv:px-4 py-1 rounded-full inline-flex items-center gap-1.5 text-xs sm:text-sm tv:text-base font-bold tracking-wide transition-colors tv-low:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
                   atLive ? "cursor-default text-white" : "cursor-pointer bg-white/15 hover:bg-white/25 text-white"
                 }`}
               >
@@ -1540,14 +1524,22 @@ export default function AnchorPlayer({
               )}
 
               {canPiP && !isTv && (
-                <button type="button" onClick={togglePiP} aria-label={isPiP ? "Exit Picture in Picture" : "Picture in Picture"}
+                <button
+                  type="button"
+                  onClick={togglePiP}
+                  aria-label={isPiP ? "Exit Picture in Picture" : "Picture in Picture"}
+                  title={isPiP ? "Exit Picture in Picture" : "Picture in Picture"}
                   className={`tv:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${isPiP ? "text-sky-400" : ""}`}>
                   <PictureInPicture2 className="w-5 h-5" />
                 </button>
               )}
 
               {castMode && !isTv && (
-                <button type="button" onClick={openCastPicker} aria-label={castMode === "airplay" ? "AirPlay" : "Cast"}
+                <button
+                  type="button"
+                  onClick={openCastPicker}
+                  aria-label={castMode === "airplay" ? "AirPlay" : "Cast"}
+                  title={castMode === "airplay" ? "AirPlay" : "Cast"}
                   className="tv:hidden min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                   <Cast className="w-5 h-5" />
                 </button>
@@ -1561,6 +1553,7 @@ export default function AnchorPlayer({
                     onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onToggleReactionPicker(); }}
                     aria-expanded={reactionPickerOpen}
                     aria-label="Send reaction"
+                    title="Send reaction"
                     className={`min-h-11 min-w-11 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${reactionPickerOpen ? "bg-white/15 text-amber-300" : ""}`}
                   >
                     <Smile className="w-5 h-5" />
@@ -1580,10 +1573,11 @@ export default function AnchorPlayer({
                   data-tv-focus="true"
                   onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onOpenWatchTogether(); }}
                   aria-label="Watch Together"
-                  className={`min-h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${partyActive ? "bg-amber-400/20 text-amber-300" : ""}`}
+                  title="Watch Together"
+                  className={`min-h-11 min-w-11 min-[900px]:px-2.5 flex items-center justify-center gap-1.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${partyActive ? "bg-amber-400/20 text-amber-300" : ""}`}
                 >
-                  <Users className="w-5 h-5" />
-                  <span className="hidden lg:inline text-xs font-bold">{partyActive ? "Party" : "Watch Together"}</span>
+                  <Users className="w-5 h-5 shrink-0" />
+                  <span className="hidden min-[900px]:inline text-xs font-bold whitespace-nowrap">{partyActive ? "Party" : "Watch Together"}</span>
                 </button>
               )}
 
@@ -1593,17 +1587,24 @@ export default function AnchorPlayer({
                   data-tv-focus="true"
                   onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen(false); onOpenMoreLive(); }}
                   aria-label="More live matches"
-                  className="min-h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  title="More live matches"
+                  className="min-h-11 min-w-11 min-[900px]:px-2.5 flex items-center justify-center gap-1.5 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
                 >
-                  <Tv className="w-5 h-5" />
-                  <span className="hidden lg:inline text-xs font-bold">More live</span>
+                  <Tv className="w-5 h-5 shrink-0" />
+                  <span className="hidden min-[900px]:inline text-xs font-bold whitespace-nowrap">More live</span>
                 </button>
               )}
 
               {typeof onToggleAutoSwitch === "function" && (
                 <div className="relative shrink-0">
-                  <button type="button" data-tv-focus="true" onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen((o) => !o); }}
-                    aria-haspopup="menu" aria-expanded={sOpen} aria-label="Live settings"
+                  <button
+                    type="button"
+                    data-tv-focus="true"
+                    onClick={() => { setQOpen(false); setLOpen(false); setCOpen(false); setSOpen((o) => !o); }}
+                    aria-haspopup="menu"
+                    aria-expanded={sOpen}
+                    aria-label="Live settings"
+                    title="Live settings"
                     className="min-h-11 min-w-11 tv:min-h-12 tv:min-w-12 flex items-center justify-center p-2 rounded-full hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
                     <SlidersHorizontal className="w-5 h-5 tv:w-6 tv:h-6" />
                   </button>

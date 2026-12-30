@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { parseServerMeta } from "../../utils/livePlayerHelpers";
 
 const DOT_COLOR = {
@@ -15,9 +15,11 @@ const STATUS_WORD = {
   grey: "untested",
 };
 
+const DOT_LEGEND = "Status dots: green = playing, amber = slow, red = failed, grey = untested";
+
 /**
- * Horizontal snap-scrolling server selector on phones (with right-edge mask) that
- * wraps cleanly on desktop while staying left-aligned out of the top-right logo zone.
+ * Single-row server selector (40px desktop, 44px touch/TV) that fits cleanly on
+ * wide viewports and scrolls horizontally with a right-edge fade whenever it overflows.
  */
 export default function ServerChipsRow({
   sources = [],
@@ -28,6 +30,24 @@ export default function ServerChipsRow({
 }) {
   const scrollerRef = useRef(null);
   const chipRefs = useRef([]);
+  const [overflows, setOverflows] = useState(false);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return undefined;
+    const measure = () => setOverflows(scroller.scrollWidth > scroller.clientWidth + 2);
+    measure();
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(measure);
+      ro.observe(scroller);
+    }
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [sources.length]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -45,11 +65,13 @@ export default function ServerChipsRow({
   if (!sources.length) return null;
 
   return (
-      <div
+    <div
       ref={scrollerRef}
       role="tablist"
       aria-label="Live stream servers"
-      className="mt-2 touch-land:mt-1 flex flex-nowrap sm:flex-wrap items-center gap-2 touch-land:gap-1.5 sm:max-w-[70%] overflow-x-auto sm:overflow-visible scrollbar-hide snap-x snap-mandatory pointer-events-auto pr-6 sm:pr-0 [mask-image:linear-gradient(to_right,black_86%,transparent_100%)] sm:[mask-image:none]"
+      className={`mt-2 touch-land:mt-1 flex flex-nowrap items-center gap-1.5 sm:max-w-[70%] overflow-x-auto scrollbar-hide snap-x snap-mandatory pointer-events-auto ${
+        overflows ? "pr-6 [mask-image:linear-gradient(to_right,black_88%,transparent_100%)]" : ""
+      }`}
       onTouchMove={(e) => e.stopPropagation()}
     >
       {sources.map((s, i) => {
@@ -61,6 +83,7 @@ export default function ServerChipsRow({
         }
         const { label, secondary, titleAttr } = parseServerMeta(s);
         const active = i === activeIndex;
+        const chipTitle = `${titleAttr} (${STATUS_WORD[st]}). ${DOT_LEGEND}`;
         return (
           <button
             key={key}
@@ -69,12 +92,12 @@ export default function ServerChipsRow({
             role="tab"
             aria-selected={active}
             aria-label={`${titleAttr}, status: ${STATUS_WORD[st]}`}
-            title={titleAttr}
+            title={chipTitle}
             data-tv-focus="chip"
             onFocus={() => onFocusChange?.(true)}
             onBlur={() => onFocusChange?.(false)}
             onClick={(e) => { e.stopPropagation(); onSelect?.(i); }}
-            className={`snap-start shrink-0 min-h-11 sm:min-h-[34px] touch-land:min-h-9 tv:min-h-12 px-3 tv:px-4 py-1.5 rounded-full inline-flex items-center gap-1.5 text-[11px] tv:text-xs font-black uppercase tracking-wider transition-colors tv-low:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+            className={`snap-start shrink-0 min-h-11 h-11 sm:min-h-10 sm:h-10 touch-land:min-h-11 touch-land:h-11 tv:min-h-11 tv:h-11 px-2.5 tv:px-3.5 py-1 rounded-full inline-flex items-center gap-1.5 text-[11px] tv:text-xs font-black uppercase tracking-wider transition-colors tv-low:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               active
                 ? "bg-white text-black"
                 : st === "red"
@@ -83,7 +106,7 @@ export default function ServerChipsRow({
             }`}
           >
             <span className={`w-2 h-2 rounded-full shrink-0 ${DOT_COLOR[st]}`} aria-hidden="true" />
-            <span className="sr-only">({STATUS_WORD[st]})</span>
+            <span className="sr-only">Status: {STATUS_WORD[st]}</span>
             <span className="truncate max-w-[140px]">{label}</span>
             {secondary && (
               <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded ${active ? "bg-black/10 text-black/75" : "bg-white/10 text-white/75"}`}>

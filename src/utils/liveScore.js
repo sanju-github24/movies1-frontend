@@ -30,12 +30,21 @@ export function formatBcciScoreSummary(m) {
   const result = String(m.MatchResult || "").trim();
   const teams = [m.FirstBattingTeamCode || m.HomeTeamName, m.SecondBattingTeamCode || m.AwayTeamName].filter(Boolean).join(" vs ");
   const contextLine = [fmt, ord, venue || comp].filter(Boolean).join(" · ");
-  const tickerText = [teams, result || contextLine].filter(Boolean).join(" — ");
+
+  const inn1 = m.FirstBattingSummary
+    ? `${m.FirstBattingTeamCode || m.HomeTeamName || ""} ${m.FirstBattingSummary}`.trim()
+    : "";
+  const inn2 = m.SecondBattingSummary
+    ? `${m.SecondBattingTeamCode || m.AwayTeamName || ""} ${m.SecondBattingSummary}`.trim()
+    : "";
+  const rawScore = [inn1, inn2].filter(Boolean).join(" · ");
+  const scoreLine = rawScore && rawScore !== result ? rawScore : "";
+
   return {
     teams,
     result,
     contextLine,
-    tickerText,
+    scoreLine,
     updatedAt: Date.now(),
   };
 }
