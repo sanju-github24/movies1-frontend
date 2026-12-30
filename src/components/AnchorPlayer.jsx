@@ -1273,6 +1273,14 @@ export default function AnchorPlayer({
                   {contextLine}
                 </p>
               )}
+              {liveScore?.scoreLine && (
+                <p
+                  aria-label={`${liveScore.scoreLine} — updated ${liveScore.ageSec}s ago`}
+                  className="mt-0.5 text-[11px] sm:text-xs touch-land:text-[10px] tv:text-sm font-semibold text-emerald-300/95 tabular-nums truncate"
+                >
+                  {liveScore.scoreLine}
+                </p>
+              )}
               {note && <p className="mt-0.5 text-[11px] sm:text-xs tv:text-sm font-bold uppercase tracking-wider text-amber-300/90">{note}</p>}
               {topExtra}
             </div>
@@ -1310,21 +1318,11 @@ export default function AnchorPlayer({
         </div>
       </div>
 
-      {/* ── bottom: optional score ticker, live bar, then play, sound and right controls ── */}
+      {/* ── bottom: live bar, then play, sound and right controls ── */}
       <div className={`absolute inset-x-0 bottom-0 transition-opacity duration-300 tv-low:transition-none ${shown ? "opacity-100" : "opacity-0 pointer-events-none"}`}
         style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}>
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none" />
         <div className="relative px-3 sm:px-8 touch-land:px-3 pt-10 touch-land:pt-4">
-          {liveScore?.tickerText && (
-            <div
-              role="status"
-              aria-label={`${liveScore.tickerText} — updated ${liveScore.ageSec}s ago`}
-              className="mb-1.5 touch-land:mb-1 inline-flex max-w-full sm:max-w-[72%] h-8 tv:h-9 touch-land:h-7 items-center gap-2 rounded-lg bg-black/75 border border-white/15 px-3 text-xs tv:text-sm font-semibold text-white/95 shadow tv-low:transition-none tv-low:animate-none"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
-              <span className="truncate tabular-nums">{liveScore.tickerText}</span>
-            </div>
-          )}
           <div className="flex items-center gap-3 sm:gap-4">
             {live.hasDvr ? (
               <div
