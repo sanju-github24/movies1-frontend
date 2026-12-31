@@ -29,6 +29,8 @@
 /* ── Android TV / Smart TV (D-Pad 10-foot UI) ──────────────────────────── */
 html.is-tv {
   scroll-padding: 72px;
+  --tv-safe-x: 4%;
+  --tv-safe-y: 3.5%;
 }
 
 html.is-tv a:focus,
