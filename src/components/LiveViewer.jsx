@@ -47,6 +47,8 @@ function prioritizeWillowAlt(items) {
 const LiveViewer = ({
   open, title, src, sources, poster, streamType = "", section = "",
   matchContext = "", scheduledStartMs = null, initialPartyCode = "", onClose,
+  showWatermark = true, watermarkPosition = "top-right", watermarkSrc = "/brand/watermark.svg",
+  watermarkOpacity = 0.45, watermarkTopOffset = "18%",
 }) => {
   const [activeMatch, setActiveMatch] = useState(null);
   useEffect(() => {
@@ -558,6 +560,11 @@ const LiveViewer = ({
                   standby={x.key !== live}
                   isSports={effStreamType === "live_sports" || effSection === "Live Sports" || effSection === "Live Now" || effSection === "Scheduled"}
                   matchContext={effContext || x.source?.event || x.source?.category || ""}
+                  showWatermark={showWatermark}
+                  watermarkPosition={watermarkPosition}
+                  watermarkSrc={watermarkSrc}
+                  watermarkOpacity={watermarkOpacity}
+                  watermarkTopOffset={watermarkTopOffset}
                   autoSwitch={autoSwitch}
                   onToggleAutoSwitch={toggleAutoSwitch}
                   chipFocused={chipFocused}

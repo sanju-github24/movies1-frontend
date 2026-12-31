@@ -7,6 +7,7 @@ import { computeCatchUpRate } from "../utils/livePlayerHelpers";
 import ReactionLayer from "./party/ReactionLayer";
 import ReactionPicker from "./party/ReactionPicker";
 import { SPORTS_REACTION_IDS } from "./party/reactionCatalog";
+import PlayerWatermark from "./PlayerWatermark";
 
 /* AnchorHD's own live player.
  *
@@ -109,6 +110,8 @@ export default function AnchorPlayer({
   onPartyAction, onOpenWatchTogether, currentUserId = "",
   reactionSprites = [], onRemoveReactionSprite, reactionPickerOpen = false, onToggleReactionPicker,
   reactionCoolingDown = false, onPickReaction,
+  showWatermark = true, watermarkPosition = "top-right", watermarkSrc = "/brand/watermark.svg",
+  watermarkOpacity = 0.45, watermarkTopOffset = "18%",
 }) {
   const wrap = useRef(null);
   const vid = useRef(null);
@@ -1166,6 +1169,31 @@ export default function AnchorPlayer({
         onClick={() => { if (!chrome) wake(); else toggle(); }}
         className="absolute inset-0 w-full h-full object-contain bg-black"
       />
+
+      {showWatermark && (
+        <PlayerWatermark
+          src={watermarkSrc}
+          position={watermarkPosition}
+          opacity={watermarkOpacity}
+          isLive={isLive}
+          liveTopOffset={watermarkTopOffset}
+          partyActive={partyActive}
+          visible={
+            !standby
+            && state !== "loading"
+            && state !== "error"
+            && live.status !== "ended"
+            && !shown
+            && !qOpen
+            && !lOpen
+            && !cOpen
+            && !sOpen
+            && !overlayOpen
+            && !chipFocused
+            && !showBuffering
+          }
+        />
+      )}
 
       {state === "loading" && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none bg-black/60">
