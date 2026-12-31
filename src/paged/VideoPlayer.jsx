@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Hls from "hls.js";
 import PausedOverlay from "../components/PausedOverlay";
+import PlayerWatermark from "../components/PlayerWatermark";
 import PlayerProgressBar from "../components/PlayerProgressBar";
 import OnlineSubtitles from "../components/OnlineSubtitles";
 import SubtitleStyle, { loadSubStyle, saveSubStyle, subtitleCss } from "../components/SubtitleStyle";
@@ -271,6 +272,10 @@ const VideoPlayer = ({
   subtitles = null,           // optional [{ name, lang, url, isDefault }] for non-HLS sources (Castle / MP4)
   thumbsVttUrl = "",          // optional WebVTT storyboard URL (e.g. HDPlay4u seek thumbnails)
   onBufferFailover = null,    // optional (atSeconds, activeLang) => silent switch after >=40s buffering
+  showWatermark = true,       // subtle brand corner mark during playback
+  watermarkPosition = "top-right", // "top-right" | "top-left" | "bottom-right"
+  watermarkSrc = "/brand/watermark.svg",
+  watermarkOpacity = 0.45,
 }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
@@ -3834,6 +3839,29 @@ const VideoPlayer = ({
             <span>{unlocking ? "Unlocking…" : "Hold to unlock"}</span>
           </button>
         </div>
+      )}
+
+      {/* Subtle brand watermark above video/subtitles, fades out whenever HUD or overlays show */}
+      {showWatermark && (
+        <PlayerWatermark
+          src={watermarkSrc}
+          position={watermarkPosition}
+          opacity={watermarkOpacity}
+          partyActive={partyActive}
+          visible={
+            Boolean(src)
+            && !movieEnded
+            && !showControls
+            && !langIntro
+            && !pausedDetails
+            && !showSettings
+            && !showMoreLike
+            && !leavePromptOpen
+            && !(showRating && isPlaying)
+            && !showBuffering
+            && !reconnecting
+          }
+        />
       )}
 
       {/* --- INTEGRATED DATABASE PAUSED OVERLAY --- */}
