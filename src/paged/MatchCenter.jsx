@@ -2253,15 +2253,18 @@ function Wt20MatchCenter({ matchId, onMatchState }) {
 /* ═══════════════════════════════════════════════════════════════════════════
    CRICBUZZ MATCH CENTER — Scorecard-only, live & completed matches
 ═══════════════════════════════════════════════════════════════════════════ */
-function CricbuzzMatchCenter({ matchId, onMatchState }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+function CricbuzzMatchCenter({ matchId, initialData = null, onMatchState }) {
+  const [data, setData] = useState(initialData);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState(null);
-  const [tab, setTab] = useState("scorecard");
-  const [selInningsId, setSelInningsId] = useState(null);
+  const [tab, setTab] = useState(initialData && !(initialData.innings?.length > 0) ? "overview" : "scorecard");
+  const tabPickedRef = useRef(false);
+  const [selInningsId, setSelInningsId] = useState(
+    initialData?.innings?.[initialData.innings.length - 1]?.inningsId || initialData?.innings?.[0]?.inningsId || null
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [countdown, setCountdown] = useState(20);
-  const [lastUpdate, setLastUpdate] = useState(null);
+  const [lastUpdate, setLastUpdate] = useState(initialData ? new Date() : null);
 
   const load = useCallback(async (silent = false) => {
     if (!matchId) return;
@@ -2271,6 +2274,9 @@ function CricbuzzMatchCenter({ matchId, onMatchState }) {
       const sc = await fetchCricbuzzScorecard({ matchId, force: silent });
       if (!sc?.available) throw new Error("Scorecard unavailable");
       setData(sc);
+      if (!tabPickedRef.current && !(sc.innings?.length > 0)) {
+        setTab("overview");
+      }
       setSelInningsId((prev) => {
         if (prev != null && sc.innings?.some((i) => i.inningsId === prev)) return prev;
         return sc.innings?.[sc.innings.length - 1]?.inningsId || sc.innings?.[0]?.inningsId || 1;
@@ -2402,7 +2408,7 @@ function CricbuzzMatchCenter({ matchId, onMatchState }) {
         refreshing={refreshing}
         onRefresh={() => load(true)}
       >
-        {(data.isLive || mini?.striker) && (mini?.striker || mini?.bowler) && (
+        {(data.isLive || mini?.striker?.name) && (mini?.striker?.name || mini?.bowler?.name) && (
           <EcbCreaseCards
             bowlerName={mini?.bowler?.name}
             bowlerFigures={mini?.bowler ? `${mini.bowler.wickets}-${mini.bowler.runs}` : ""}
@@ -2437,7 +2443,7 @@ function CricbuzzMatchCenter({ matchId, onMatchState }) {
             { k: "overview", l: "Overview" },
           ]}
           active={tab}
-          onChange={setTab}
+          onChange={(k) => { tabPickedRef.current = true; setTab(k); }}
           accent={ECB_RED}
         />
 
@@ -2570,11 +2576,13 @@ function CricbuzzMatchCenter({ matchId, onMatchState }) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   FANCODE MATCH CENTER — scorecard only (public data via /api/fancode/scorecard)
-   Clicking a FanCode live match opens its live scorecard here. No video stream.
+   FANCODE MATCH CENTER — scorecard only (FanCode + automatic Cricbuzz fallback)
+   If FanCode has no scorecard (e.g. Big Bash / international tours), falls back
+   to Cricbuzz by match title cleanly so every fixture shows real live/overed scores.
 ═══════════════════════════════════════════════════════════════════════════ */
 function FanCodeMatchCenter({ matchId, title = "", seriesText = "", onMatchState }) {
   const [data, setData]       = useState(null);
+  const [cbFallback, setCbFallback] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState(null);
   const [tab, setTab]         = useState("scorecard");
@@ -2582,16 +2590,36 @@ function FanCodeMatchCenter({ matchId, title = "", seriesText = "", onMatchState
   const [countdown, setCountdown]   = useState(30);
   const [lastUpdate, setLastUpdate] = useState(null);
   const idRef = useRef(matchId);
+  const titleRef = useRef(title);
   useEffect(() => { idRef.current = matchId; }, [matchId]);
+  useEffect(() => { titleRef.current = title; }, [title]);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     setRefreshing(true);
     try {
-      const r = await fetch(`${API_BASE}/api/fancode/scorecard?matchId=${idRef.current}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const j = await r.json();
-      setData(j); setLastUpdate(new Date()); setCountdown(30); setError(null);
+      const [fcRes, cbRes] = await Promise.allSettled([
+        fetch(`${API_BASE}/api/fancode/scorecard?matchId=${idRef.current}`).then((r) => (r.ok ? r.json() : null)),
+        titleRef.current ? fetchCricbuzzScorecard({ title: titleRef.current, force: silent }) : Promise.resolve(null),
+      ]);
+      const j = fcRes.status === "fulfilled" ? fcRes.value : null;
+      const cb = cbRes.status === "fulfilled" ? cbRes.value : null;
+
+      if (j?.available && Array.isArray(j.innings) && j.innings.length > 0) {
+        setData(j);
+        setCbFallback(null);
+        setError(null);
+      } else if (cb?.available && cb?.matchId) {
+        setCbFallback(cb);
+        setData(null);
+        setError(null);
+      } else {
+        setData(j || null);
+        setCbFallback(null);
+        if (!j && !cb) setError("Unavailable");
+      }
+      setLastUpdate(new Date());
+      setCountdown(30);
     } catch (e) { setError(e.message); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
@@ -2605,9 +2633,13 @@ function FanCodeMatchCenter({ matchId, title = "", seriesText = "", onMatchState
   const isLive     = data?.available && !isFinished && innings.some(i => i.runs != null);
 
   useEffect(() => {
-    if (!data) return;
+    if (!data || cbFallback) return;
     onMatchState?.({ isLive: !!isLive, isFinished: !!isFinished, result: desc, mom: "", momRuns: "", momWickets: "", momImg: "" });
-  }, [isLive, isFinished, desc, data]);
+  }, [isLive, isFinished, desc, data, cbFallback]);
+
+  if (!loading && cbFallback?.matchId) {
+    return <CricbuzzMatchCenter matchId={cbFallback.matchId} initialData={cbFallback} onMatchState={onMatchState} />;
+  }
 
   if (loading) return (
     <div className="flex flex-col items-center justify-center py-32 gap-4">
@@ -2960,8 +2992,11 @@ export default function MatchCenter() {
   // Prefer the slug URL everywhere Google reads a URL; fall back to whatever
   // route we're actually on until the slug resolves.
   const canonicalPath = canonicalSlug ? `/match/${canonicalSlug}` : `/match-center/${hash}`;
-  const matchTitle = `${payload.homeCode} vs ${payload.awayCode}`;
-  const league     = payload.leagueLabel || (isFootball ? 'FIFA World Cup 2026' : 'Cricket');
+  const titleParts = String(payload.title || "").split(/\s+(?:vs\.?|v)\s+/i).map((x) => x.trim()).filter(Boolean);
+  const displayHome = payload.homeCode || titleParts[0] || "Match";
+  const displayAway = payload.awayCode || titleParts[1] || "";
+  const matchTitle = displayAway ? `${displayHome} vs ${displayAway}` : displayHome;
+  const league     = payload.leagueLabel || payload.seriesText || (isFootball ? 'FIFA World Cup 2026' : 'Cricket');
   const seoTitle   = `${matchTitle} — Live Score, Scorecard & Result | ${league}`;
   const seoDesc    = `${matchTitle} live score and full scorecard for ${league}. Ball-by-ball updates, innings breakdown, squads and match result.`;
 
@@ -2987,8 +3022,8 @@ export default function MatchCenter() {
             ? 'https://schema.org/EventScheduled'
             : 'https://schema.org/EventScheduled',
           competitor: [
-            { '@type': 'SportsTeam', name: payload.homeCode },
-            { '@type': 'SportsTeam', name: payload.awayCode },
+            { '@type': 'SportsTeam', name: displayHome },
+            ...(displayAway ? [{ '@type': 'SportsTeam', name: displayAway }] : []),
           ],
         })}</script>
       </Helmet>
@@ -3023,10 +3058,12 @@ export default function MatchCenter() {
 
           <h1 className="font-black tracking-tight leading-none text-white"
             style={{ fontSize: "clamp(1.75rem,5vw,3rem)", letterSpacing: "-0.03em" }}>
-            {payload.homeCode} <span style={{ color: accent }}>vs</span> {payload.awayCode}
+            {displayAway ? <>{displayHome} <span style={{ color: accent }}>vs</span> {displayAway}</> : displayHome}
           </h1>
 
-          {payload.leagueLabel && <p className="text-sm text-gray-400 mt-2.5">{payload.leagueLabel}</p>}
+          {(payload.leagueLabel || payload.seriesText) && (
+            <p className="text-sm text-gray-400 mt-2.5">{payload.leagueLabel || payload.seriesText}</p>
+          )}
         </div>
 
         {/* Result banner (scorecard-only: no embedded video iframes) */}

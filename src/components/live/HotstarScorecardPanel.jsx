@@ -281,23 +281,23 @@ export default function HotstarScorecardPanel({ matchId, matchMeta = null, onClo
               )}
 
               {/* Active crease summary */}
-              {(mini?.striker || mini?.bowler) && (
+              {(mini?.striker?.name || mini?.bowler?.name) && (
                 <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <div className="flex items-center gap-3 text-gray-200 min-w-0 truncate">
-                    {mini.striker && (
+                    {mini.striker?.name && (
                       <span className="truncate">
                         <span className="text-gray-400">{mini.striker.name}</span>{" "}
                         <strong className="text-white tabular-nums">{mini.striker.runs} ({mini.striker.balls})</strong>
                       </span>
                     )}
-                    {mini.nonStriker && (
+                    {mini.nonStriker?.name && (
                       <span className="truncate">
                         <span className="text-gray-400">{mini.nonStriker.name}</span>{" "}
                         <strong className="text-white tabular-nums">{mini.nonStriker.runs} ({mini.nonStriker.balls})</strong>
                       </span>
                     )}
                   </div>
-                  {mini.bowler && (
+                  {mini.bowler?.name && (
                     <div className="text-gray-300 shrink-0 tabular-nums">
                       <span className="text-gray-400">{mini.bowler.name}</span>{" "}
                       <strong className="text-white">{mini.bowler.runs}/{mini.bowler.wickets} ({mini.bowler.overs})</strong>

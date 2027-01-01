@@ -92,13 +92,21 @@ export function matchCricbuzzToFixture(itemOrTitle, payload) {
   const teamB = typeof itemOrTitle === "object" ? (itemOrTitle?.teamB || "") : "";
   const sides = (teamA && teamB) ? { home: teamA, away: teamB } : splitTeamPair(title);
 
+  const now = Date.now();
+  const proximity = (m) => {
+    if (m.isLive) return -1;
+    const ts = Number(m.endDate || m.startDate || 0);
+    if (ts > 0) return Math.abs(ts - now);
+    return m.isFinished ? 1e12 : 2e12;
+  };
+
   if (sides) {
     const candidates = all.filter((m) => (
       (sideMatchesTeam(sides.home, m.team1) && sideMatchesTeam(sides.away, m.team2))
       || (sideMatchesTeam(sides.home, m.team2) && sideMatchesTeam(sides.away, m.team1))
     ));
     if (candidates.length) {
-      candidates.sort((a, b) => Number(b.isLive) - Number(a.isLive) || Number(b.isFinished) - Number(a.isFinished));
+      candidates.sort((a, b) => proximity(a) - proximity(b));
       return candidates[0];
     }
   }
