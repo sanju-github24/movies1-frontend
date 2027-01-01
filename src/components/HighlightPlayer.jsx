@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { backendUrl } from "../utils/api";
+import { resolveMovieboxHighlightStream } from "../utils/cricbuzz";
 
 const VideoPlayer = lazy(() => import("../paged/VideoPlayer"));
 
@@ -16,18 +17,19 @@ export async function bcciStream(pageUrl) {
   return d.url;
 }
 
-export default function HighlightPlayer({ title, page, stream, poster = "", accent = "#38bdf8", onClose }) {
+export default function HighlightPlayer({ title, page, stream, mbSubjectId = "", poster = "", accent = "#38bdf8", onClose }) {
   const [url, setUrl] = useState(stream || "");
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (stream) { setUrl(stream); setError(""); return; }
-    if (!page) return;
+    if (!page && !mbSubjectId) return;
     let alive = true;
     setUrl(""); setError("");
-    bcciStream(page).then((u) => alive && setUrl(u), (e) => alive && setError(e.message));
+    const loader = mbSubjectId ? resolveMovieboxHighlightStream(mbSubjectId) : bcciStream(page);
+    loader.then((u) => alive && setUrl(u), (e) => alive && setError(e.message));
     return () => { alive = false; };
-  }, [page, stream]);
+  }, [page, stream, mbSubjectId]);
 
   // Esc closes while resolving/errored; VideoPlayer handles Esc once mounted.
   useEffect(() => {

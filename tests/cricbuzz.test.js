@@ -5,6 +5,8 @@ import {
   matchCricbuzzToFixture,
   deriveSeriesFromMatches,
   joinSeriesWithStreams,
+  matchHighlightsForCricbuzzMatch,
+  matchHighlightsForSeries,
   parseRecentOverBalls,
 } from "../src/utils/cricbuzzHelpers.js";
 
@@ -126,4 +128,44 @@ test("cricbuzzMatchCenterLink builds valid /match-center hash link and parseRece
     tokens.map((t) => `${t.kind}:${t.label}`),
     ["ball:6", "ball:2", "sep:18", "ball:1", "ball:W", "ball:6"],
   );
+});
+
+test("matchHighlightsForCricbuzzMatch and matchHighlightsForSeries match MovieBox highlights cleanly", () => {
+  const highlights = [
+    { subjectId: "1", title: "Brisbane Heat v Adelaide Strikers | Match 15 Highlights | #BBL16", releaseDate: "2026-12-28" },
+    { subjectId: "2", title: "Final-over drama: Heat v Strikers", releaseDate: "2026-12-28" },
+    { subjectId: "3", title: "Bedingham heroics leave England facing record chase | SAvENG D3 Centurion", releaseDate: "2026-12-28" },
+    { subjectId: "4", title: "Overlooking Rajat Patidar reflects inconsistency in selection: Ambati Rayudu", releaseDate: "2026-12-28" },
+  ];
+
+  const bblMatch15 = {
+    matchId: "167560",
+    seriesName: "Big Bash League 2026-27",
+    matchDesc: "15th Match",
+    matchFormat: "T20",
+    startDate: Date.parse("2026-12-28T08:00:00Z"),
+    team1: { name: "Brisbane Heat", shortName: "BRH" },
+    team2: { name: "Adelaide Strikers", shortName: "ADS" },
+  };
+  const bblMatch20 = {
+    ...bblMatch15,
+    matchId: "167599",
+    matchDesc: "20th Match",
+  };
+  const saEngMatch = {
+    matchId: "170001",
+    seriesName: "England tour of South Africa, 2026-27",
+    matchDesc: "2nd Test",
+    matchFormat: "TEST",
+    startDate: Date.parse("2026-12-26T08:00:00Z"),
+    team1: { name: "South Africa", shortName: "RSA" },
+    team2: { name: "England", shortName: "ENG" },
+  };
+
+  assert.equal(matchHighlightsForCricbuzzMatch(bblMatch15, highlights).length, 2);
+  assert.equal(matchHighlightsForCricbuzzMatch(bblMatch20, highlights).some((x) => x.subjectId === "1"), false);
+  assert.equal(matchHighlightsForCricbuzzMatch(saEngMatch, highlights)[0]?.subjectId, "3");
+  const serHits = matchHighlightsForSeries({ seriesName: "Big Bash League 2026-27", matches: [bblMatch15] }, highlights);
+  assert.equal(serHits.length, 2);
+  assert.equal(serHits.some((x) => x.subjectId === "4"), false);
 });

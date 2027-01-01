@@ -8,7 +8,13 @@ import {
 import HighlightPlayer from "../components/HighlightPlayer";
 import { sanitizeArticle } from "../utils/sanitizeHtml";
 import { backendUrl } from "../utils/api";
-import { fetchCricbuzzScorecard, parseRecentOverBalls } from "../utils/cricbuzz";
+import {
+  fetchCricbuzzScorecard,
+  fetchMovieboxCricketHighlights,
+  matchHighlightsForCricbuzzMatch,
+  matchHighlightsForSeries,
+  parseRecentOverBalls,
+} from "../utils/cricbuzz";
 import FootballScorecardView from "../components/live/FootballScorecardView";
 import { codeForTeam, teamCrest } from "../utils/teamCrest";
 
@@ -2266,6 +2272,14 @@ function CricbuzzMatchCenter({ matchId, initialData = null, onMatchState }) {
   const [refreshing, setRefreshing] = useState(false);
   const [countdown, setCountdown] = useState(20);
   const [lastUpdate, setLastUpdate] = useState(initialData ? new Date() : null);
+  const [mbHighlights, setMbHighlights] = useState([]);
+  const [hiPlayer, setHiPlayer] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetchMovieboxCricketHighlights().then((items) => { if (alive && items?.length) setMbHighlights(items); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   const load = useCallback(async (silent = false) => {
     if (!matchId) return;
@@ -2385,8 +2399,30 @@ function CricbuzzMatchCenter({ matchId, initialData = null, onMatchState }) {
     isCurrent: mini?.bowler?.name && mini.bowler.name === b.name,
   }));
 
+  const scMatchMeta = {
+    matchId: data.matchId || matchId,
+    seriesName: header.seriesName || "",
+    matchDesc: header.matchDesc || "",
+    matchFormat: header.matchFormat || "",
+    team1: t1,
+    team2: t2,
+  };
+  const exactHighlights = matchHighlightsForCricbuzzMatch(scMatchMeta, mbHighlights);
+  const scHighlights = exactHighlights.length > 0
+    ? exactHighlights
+    : matchHighlightsForSeries({ seriesName: header.seriesName || "", matches: [scMatchMeta] }, mbHighlights);
+
   return (
     <div className="space-y-4">
+      {hiPlayer && (
+        <HighlightPlayer
+          mbSubjectId={hiPlayer.subjectId}
+          title={hiPlayer.title}
+          poster={hiPlayer.cover || ""}
+          accent={ECB_RED}
+          onClose={() => setHiPlayer(null)}
+        />
+      )}
       <EcbHero
         homeCode={homeCode}
         homeName={t1.name || homeCode}
@@ -2442,11 +2478,49 @@ function CricbuzzMatchCenter({ matchId, initialData = null, onMatchState }) {
             { k: "scorecard", l: "Scorecard" },
             { k: "bowling", l: "Bowling" },
             { k: "overview", l: "Overview" },
+            ...(scHighlights.length > 0 ? [{ k: "highlights", l: `Highlights (${scHighlights.length})` }] : []),
           ]}
           active={tab}
           onChange={(k) => { tabPickedRef.current = true; setTab(k); }}
           accent={ECB_RED}
         />
+
+        {tab === "highlights" && scHighlights.length > 0 && (
+          <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {scHighlights.map((clip) => {
+              const m = Math.floor((clip.duration || 0) / 60);
+              const s = (clip.duration || 0) % 60;
+              return (
+                <button
+                  key={clip.subjectId}
+                  type="button"
+                  onClick={() => setHiPlayer(clip)}
+                  className="rounded-xl bg-white/[0.03] border border-white/[0.08] hover:border-amber-400/40 overflow-hidden text-left transition cursor-pointer group"
+                >
+                  <div className="relative aspect-video bg-black/70">
+                    {clip.cover && (
+                      <img src={clip.cover} alt={clip.title} className="w-full h-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
+                    )}
+                    <div className="absolute inset-0 bg-black/30 flex items-center justify-center group-hover:bg-black/15 transition">
+                      <PlayCircle className="w-10 h-10 text-white drop-shadow" />
+                    </div>
+                    {clip.duration > 0 && (
+                      <span className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                        {m}:{String(s).padStart(2, "0")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-3">
+                    <p className="text-xs font-bold text-white line-clamp-2">{clip.title}</p>
+                    {clip.releaseDate && (
+                      <p className="text-[10px] text-white/40 mt-1">{clip.releaseDate}</p>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {tab === "overview" && (
           <div>

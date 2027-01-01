@@ -1,8 +1,16 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { X, RefreshCw, ExternalLink, Loader2 } from "lucide-react";
-import { fetchCricbuzzScorecard, cricbuzzMatchCenterLink, parseRecentOverBalls } from "../../utils/cricbuzz";
+import { X, RefreshCw, ExternalLink, Loader2, Film, Play } from "lucide-react";
+import {
+  fetchCricbuzzScorecard,
+  fetchMovieboxCricketHighlights,
+  matchHighlightsForCricbuzzMatch,
+  matchHighlightsForSeries,
+  cricbuzzMatchCenterLink,
+  parseRecentOverBalls,
+} from "../../utils/cricbuzz";
 import { espnFootballCenterLink } from "../../utils/football";
+import HighlightPlayer from "../HighlightPlayer";
 import FootballScorecardView from "./FootballScorecardView";
 import { codeForTeam, teamCrest } from "../../utils/teamCrest";
 
@@ -65,6 +73,15 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState("scorecard");
   const [selInningsId, setSelInningsId] = useState(null);
+  const [mbHighlights, setMbHighlights] = useState([]);
+  const [hiModal, setHiModal] = useState(null);
+
+  useEffect(() => {
+    if (isFootball) return undefined;
+    let alive = true;
+    fetchMovieboxCricketHighlights().then((items) => { if (alive && items?.length) setMbHighlights(items); }).catch(() => {});
+    return () => { alive = false; };
+  }, [isFootball]);
 
   const load = useCallback(async (silent = false) => {
     if (!matchId || isFootball) return;
@@ -174,11 +191,33 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
     header.matchDesc || matchMeta?.matchDesc,
   ].filter(Boolean).join(": ");
 
+  const panelMatchMeta = {
+    matchId,
+    seriesName: header.seriesName || matchMeta?.seriesName || "",
+    matchDesc: header.matchDesc || matchMeta?.matchDesc || "",
+    matchFormat: header.matchFormat || "",
+    team1: t1,
+    team2: t2,
+  };
+  const exactPanelHi = matchHighlightsForCricbuzzMatch(panelMatchMeta, mbHighlights);
+  const panelHighlights = exactPanelHi.length > 0
+    ? exactPanelHi
+    : matchHighlightsForSeries({ seriesName: panelMatchMeta.seriesName, matches: [panelMatchMeta] }, mbHighlights);
+
   return (
     <div
       className="flex flex-col h-full bg-[#0b0d13] text-white select-text"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
+      {hiModal && (
+        <HighlightPlayer
+          mbSubjectId={hiModal.subjectId}
+          title={hiModal.title}
+          poster={hiModal.cover || ""}
+          accent="#f59e0b"
+          onClose={() => setHiModal(null)}
+        />
+      )}
       {/* Top match title & controls */}
       <div className="px-4 pt-3 pb-2 border-b border-white/[0.07] bg-[#0e1119] shrink-0">
         <div className="flex items-start justify-between gap-2">
@@ -229,6 +268,7 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
           {[
             { id: "scorecard", label: "Scorecard" },
             { id: "summary", label: "Summary" },
+            ...(panelHighlights.length > 0 ? [{ id: "highlights", label: `Highlights (${panelHighlights.length})` }] : []),
           ].map((t) => {
             const on = activeTab === t.id;
             return (
@@ -355,7 +395,31 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
               )}
             </div>
 
-            {activeTab === "scorecard" ? (
+            {activeTab === "highlights" ? (
+              <div className="space-y-2.5">
+                {panelHighlights.map((clip) => (
+                  <button
+                    key={clip.subjectId}
+                    type="button"
+                    onClick={() => setHiModal(clip)}
+                    className="w-full flex items-center gap-3 rounded-xl bg-[#11141c] border border-white/[0.08] hover:border-amber-400/40 p-2 text-left transition cursor-pointer"
+                  >
+                    <div className="relative w-24 aspect-video rounded-lg overflow-hidden bg-black/70 shrink-0">
+                      {clip.cover && <img src={clip.cover} alt={clip.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />}
+                      <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                        <Play className="w-4 h-4 text-white fill-current" />
+                      </div>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-white line-clamp-2">{clip.title}</p>
+                      <span className="inline-flex items-center gap-1 text-[10px] text-amber-300 font-semibold mt-1">
+                        <Film className="w-3 h-3" /> Play Highlight
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : activeTab === "scorecard" ? (
               <>
                 {/* Innings team selector bar */}
                 {innings.length > 0 && (

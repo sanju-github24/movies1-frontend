@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
-import { Radio, Clock3, Play, ExternalLink, AlertCircle, ClipboardList, ChevronRight, Calendar } from "lucide-react";
+import { Radio, Clock3, Play, ExternalLink, AlertCircle, ClipboardList, ChevronRight, Calendar, Film } from "lucide-react";
 import LiveViewer from "./LiveViewer";
+import HighlightPlayer from "./HighlightPlayer";
 import { TeamsPoster } from "./CricfyLiveSection";
 import { fetchCricfyEvents, cricfySources } from "../utils/cricfy";
 import { oneperMatch } from "../utils/langs";
@@ -10,7 +11,17 @@ import { fetchTabFeed, parseTabUrl, tabItemUrl, posterFor, startLabel, fixtureKe
 import { codeForTeam, teamCrest } from "../utils/teamCrest";
 import { warmPlayer } from "../utils/liveSources";
 import { LANDSCAPE_GRID } from "../utils/posterGrid";
-import { fetchCricbuzzMatches, matchCricbuzzToFixture, deriveSeriesFromMatches, joinSeriesWithStreams, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
+import {
+  fetchCricbuzzMatches,
+  matchCricbuzzToFixture,
+  deriveSeriesFromMatches,
+  joinSeriesWithStreams,
+  fetchMovieboxCricketHighlights,
+  matchHighlightsForCricbuzzMatch,
+  matchHighlightsForSeries,
+  cricbuzzMatchCenterLink,
+  cricbuzzTeamLogo,
+} from "../utils/cricbuzz";
 import { fetchFootballMatches, matchFootballToFixture, espnFootballCenterLink } from "../utils/football";
 
 /* Fixtures behind the player's tabs, on the live page.
@@ -273,7 +284,15 @@ const formatSeriesKickoff = (startMs, fallbackDate) => {
   return fallbackDate || "Scheduled";
 };
 
-const SeriesMatchCard = ({ match, onWatch }) => {
+const formatDurationBadge = (secs) => {
+  const s = Math.max(0, Math.floor(Number(secs) || 0));
+  if (!s) return "";
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+};
+
+const SeriesMatchCard = ({ match, onWatch, onPlayHighlight }) => {
   const t1Name = match.team1?.name || match.team1?.shortName || "TBA";
   const t2Name = match.team2?.name || match.team2?.shortName || "TBA";
   const t1Code = match.team1?.shortName || codeForTeam(t1Name) || t1Name.slice(0, 3).toUpperCase();
@@ -282,6 +301,7 @@ const SeriesMatchCard = ({ match, onWatch }) => {
   const t2Logo = teamCrest(t2Code, cricbuzzTeamLogo(match.team2?.imageId));
   const sources = match.streamItem?._entry?.sources || [];
   const hasPlayable = match.hasStream && sources.length > 0;
+  const highlights = Array.isArray(match.highlights) ? match.highlights : [];
   const venueLine = [match.venue?.ground, match.venue?.city].filter(Boolean).join(", ");
   const kickoff = formatSeriesKickoff(match.startDate, match.scheduleDate);
 
@@ -361,25 +381,41 @@ const SeriesMatchCard = ({ match, onWatch }) => {
         </p>
       </div>
 
-      <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
-        {hasPlayable ? (
-          <button
-            type="button"
-            onClick={() => onWatch(match)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-            Watch Live
-          </button>
-        ) : (
-          <span className="text-[11px] text-gray-500 truncate">
-            {match.isFinished ? "Match over" : "Schedule & info"}
-          </span>
-        )}
+      <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {hasPlayable ? (
+            <button
+              type="button"
+              onClick={() => onWatch(match)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+              Watch Live
+            </button>
+          ) : (
+            highlights.length === 0 && (
+              <span className="text-[11px] text-gray-500 truncate">
+                {match.isFinished ? "Match over" : "Schedule & info"}
+              </span>
+            )
+          )}
+
+          {highlights.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onPlayHighlight?.(highlights[0], match)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+              title={highlights[0].title}
+            >
+              <Film className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Highlights{highlights.length > 1 ? ` (${highlights.length})` : ""}</span>
+            </button>
+          )}
+        </div>
 
         <Link
           to={cricbuzzMatchCenterLink(match)}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors shrink-0"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors shrink-0 ml-auto"
         >
           <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
           Scorecard
@@ -401,6 +437,8 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
   const [showAllSoon, setShowAllSoon] = useState(false);
   const [cricbuzzData, setCricbuzzData] = useState(null);
   const [footballData, setFootballData] = useState(null);
+  const [mbHighlights, setMbHighlights] = useState([]);
+  const [playingHighlight, setPlayingHighlight] = useState(null);
   const [selectedSeries, setSelectedSeries] = useState("All");
   const [showAllSeriesMatches, setShowAllSeriesMatches] = useState(false);
   const given = Array.isArray(rows);
@@ -413,6 +451,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
       fetchFootballMatches().then((d) => { if (alive && d?.ok) setFootballData(d); }).catch(() => {});
     };
     pullScores();
+    fetchMovieboxCricketHighlights().then((items) => { if (alive && items?.length) setMbHighlights(items); }).catch(() => {});
     const id = setInterval(pullScores, 30_000);
     const onVis = () => { if (document.visibilityState === "visible") pullScores(); };
     document.addEventListener("visibilitychange", onVis);
@@ -724,8 +763,17 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
       poster: e.poster,
       _entry: e,
     }));
-    return joinSeriesWithStreams(rawSeries, streamPool);
-  }, [cricbuzzData, live, soon]);
+    const joined = joinSeriesWithStreams(rawSeries, streamPool);
+    if (!mbHighlights.length) return joined;
+    return joined.map((ser) => ({
+      ...ser,
+      seriesHighlights: matchHighlightsForSeries(ser, mbHighlights),
+      matches: ser.matches.map((m) => ({
+        ...m,
+        highlights: matchHighlightsForCricbuzzMatch(m, mbHighlights),
+      })),
+    }));
+  }, [cricbuzzData, live, soon, mbHighlights]);
 
   const seriesTabs = useMemo(() => {
     if (!seriesJoined.length) return [];
@@ -913,9 +961,55 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
                         key={m.matchId}
                         match={m}
                         onWatch={openSeriesStream}
+                        onPlayHighlight={(clip) => setPlayingHighlight({
+                          subjectId: clip.subjectId,
+                          title: clip.title,
+                          poster: clip.cover || "",
+                        })}
                       />
                     ))}
                   </div>
+                  {ser.seriesHighlights?.length > 0 && (
+                    <div className="pt-1">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300 mb-2">
+                        <Film className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Series Highlights ({ser.seriesHighlights.length})</span>
+                      </div>
+                      <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none">
+                        {ser.seriesHighlights.slice(0, 8).map((clip) => (
+                          <button
+                            key={clip.subjectId}
+                            type="button"
+                            onClick={() => setPlayingHighlight({
+                              subjectId: clip.subjectId,
+                              title: clip.title,
+                              poster: clip.cover || "",
+                            })}
+                            className="flex-none w-52 sm:w-56 rounded-xl bg-white/[0.03] border border-white/[0.08] hover:border-amber-400/40 overflow-hidden text-left transition cursor-pointer group"
+                          >
+                            <div className="relative aspect-video bg-black/60">
+                              {clip.cover && (
+                                <img src={clip.cover} alt={clip.title} className="w-full h-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
+                              )}
+                              <div className="absolute inset-0 bg-black/30 flex items-center justify-center group-hover:bg-black/15 transition">
+                                <span className="w-9 h-9 rounded-full bg-amber-500 text-black flex items-center justify-center shadow-lg">
+                                  <Play className="w-4 h-4 fill-current ml-0.5" aria-hidden="true" />
+                                </span>
+                              </div>
+                              {clip.duration > 0 && (
+                                <span className="absolute bottom-1.5 right-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                                  {formatDurationBadge(clip.duration)}
+                                </span>
+                              )}
+                            </div>
+                            <p className="p-2 text-[11px] font-semibold text-gray-200 line-clamp-2 leading-snug">
+                              {clip.title}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1015,6 +1109,16 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
         section={playing?.section || "Live Sports"}
         onClose={() => setPlaying(null)}
       />
+
+      {playingHighlight && (
+        <HighlightPlayer
+          mbSubjectId={playingHighlight.subjectId}
+          title={playingHighlight.title}
+          poster={playingHighlight.poster}
+          accent="#f59e0b"
+          onClose={() => setPlayingHighlight(null)}
+        />
+      )}
     </div>
   );
 };

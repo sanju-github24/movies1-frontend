@@ -5,6 +5,8 @@ export {
   matchCricbuzzToFixture,
   deriveSeriesFromMatches,
   joinSeriesWithStreams,
+  matchHighlightsForCricbuzzMatch,
+  matchHighlightsForSeries,
   parseRecentOverBalls,
 } from "./cricbuzzHelpers.js";
 
@@ -80,4 +82,46 @@ export async function fetchCricbuzzScorecard({ matchId = "", title = "", force =
 
   _scorecardInFlight.set(ttlKey, p);
   return p;
+}
+
+const MB_HI_CACHE_MS = 5 * 60_000;
+let _mbHiCache = null;
+let _mbHiInFlight = null;
+
+export async function fetchMovieboxCricketHighlights({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && _mbHiCache && now - _mbHiCache.at < MB_HI_CACHE_MS) {
+    return _mbHiCache.items;
+  }
+  if (!force && _mbHiInFlight) return _mbHiInFlight;
+  if (!backendUrl) return [];
+
+  _mbHiInFlight = fetch(`${backendUrl}/api/mb-highlights/cricket${force ? "?refresh=1" : ""}`, {
+    signal: AbortSignal.timeout?.(10_000),
+  })
+    .then(async (r) => {
+      if (!r.ok) return null;
+      const d = await r.json().catch(() => null);
+      if (d?.ok && Array.isArray(d.items)) {
+        _mbHiCache = { at: Date.now(), items: d.items };
+        return d.items;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => { _mbHiInFlight = null; });
+
+  const got = await _mbHiInFlight;
+  return got || _mbHiCache?.items || [];
+}
+
+export async function resolveMovieboxHighlightStream(subjectId) {
+  const id = String(subjectId || "").trim();
+  if (!id || !backendUrl) throw new Error("Highlight id missing");
+  const r = await fetch(`${backendUrl}/api/mb-highlights/play?subjectId=${encodeURIComponent(id)}`, {
+    signal: AbortSignal.timeout?.(12_000),
+  });
+  const d = await r.json().catch(() => null);
+  if (!d?.ok || !d?.url) throw new Error(d?.error || "Highlight stream unavailable");
+  return d.url;
 }

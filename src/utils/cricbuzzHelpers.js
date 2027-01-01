@@ -349,6 +349,158 @@ export function joinSeriesWithStreams(seriesList = [], streamEntries = []) {
   });
 }
 
+const NOISE_HIGHLIGHT_RE = /\b(?:press conference|podcast|rumours?|infrastruct|baithandbol|unfair to|kapil dev|cm\b|political|headbands|secret second jobs|ranking the top 10)\b/i;
+
+const ORDINAL_WORDS = {
+  first: "1", one: "1", "01": "1",
+  second: "2", two: "2", "02": "2",
+  third: "3", three: "3", "03": "3",
+  fourth: "4", four: "4", "04": "4",
+  fifth: "5", five: "5", "05": "5",
+};
+
+function highlightMatchOrdinal(str = "") {
+  const s = String(str || "").toLowerCase();
+  const num = s.match(/\b(?:match\s*0*(\d+)|0*(\d+)(?:st|nd|rd|th)\s*(?:match|t20i?|odi|test|game)?)\b/);
+  if (num) return String(Number(num[1] || num[2]));
+  const wordOrd = s.match(/\b(first|second|third|fourth|fifth)\s+(?:match|t20i?|odi|test|game)\b/);
+  if (wordOrd) return ORDINAL_WORDS[wordOrd[1]] || "";
+  if (/\b(?:grand\s+)?final\b(?!\s*[-\s]?(?:over|ball|day|session|minute|innings))/i.test(s) && !/\bsemi\b/.test(s)) return "final";
+  if (/\bsemi[- ]?final\b/.test(s)) return "semifinal";
+  return "";
+}
+
+function teamHighlightTerms(team = {}) {
+  const name = stripTeamQualifiers(normTeamStr(team.name));
+  const short = stripTeamQualifiers(normTeamStr(team.shortName));
+  const terms = new Set();
+  if (name.length >= 2) terms.add(name);
+  if (short.length >= 2) terms.add(short);
+  for (const tok of name.split(" ")) {
+    if (tok.length >= 4 && !GENERIC_TEAM_STOPWORDS.has(tok)) terms.add(tok);
+  }
+  // Distinct franchise nicknames (Heat, Strikers, Sixers, Hurricanes, Stars, Thunder, Scorchers, Renegades, Stags, Firebirds, Volts, Aces)
+  const nickname = name.split(" ").pop();
+  if (nickname && nickname.length >= 4 && !new Set(["city", "club", "team", "united", "kings", "royals", "giants", "capitals", "riders", "warriors", "warriorz", "indians"]).has(nickname)) {
+    terms.add(nickname);
+  }
+  if (short === "sa" || name === "south africa") { terms.add("sa"); terms.add("rsa"); terms.add("proteas"); }
+  if (short === "nz" || name === "new zealand") { terms.add("nz"); terms.add("kiwis"); }
+  if (short === "aus" || name === "australia") { terms.add("aus"); terms.add("aussies"); }
+  if (short === "ind" || name === "india") { terms.add("ind"); }
+  if (short === "sl" || name === "sri lanka") { terms.add("sl"); }
+  if (short === "eng" || name === "england") { terms.add("eng"); }
+  return [...terms].filter(Boolean);
+}
+
+function textMatchesAnyTerm(normHaystack, terms) {
+  return terms.some((t) => {
+    if (t.length <= 2) return hasWholePhrase(normHaystack, t);
+    return hasWholePhrase(normHaystack, t);
+  });
+}
+
+function hasFusedVsCode(rawText, team1, team2) {
+  const clean = String(rawText || "").toLowerCase();
+  const c1 = String(team1?.shortName || team1?.name || "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 6);
+  const c2 = String(team2?.shortName || team2?.name || "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 6);
+  if (c1.length < 2 || c2.length < 2) return false;
+  const alt1 = c1 === "rsa" ? "(?:sa|rsa)" : c1 === "sa" ? "(?:sa|rsa)" : c1;
+  const alt2 = c2 === "rsa" ? "(?:sa|rsa)" : c2 === "sa" ? "(?:sa|rsa)" : c2;
+  const re = new RegExp(`\\b(?:${alt1}v${alt2}|${alt2}v${alt1})\\b`, "i");
+  return re.test(clean);
+}
+
+/**
+ * Strictly match MovieBox cricket highlight clips to one Cricbuzz fixture.
+ */
+export function matchHighlightsForCricbuzzMatch(cbMatch, highlights = []) {
+  if (!cbMatch || !Array.isArray(highlights) || !highlights.length) return [];
+  const t1 = cbMatch.team1 || {};
+  const t2 = cbMatch.team2 || {};
+  const t1Terms = teamHighlightTerms(t1);
+  const t2Terms = teamHighlightTerms(t2);
+  if (!t1Terms.length || !t2Terms.length) return [];
+
+  const cbMetaText = `${cbMatch.seriesName || cbMatch.header?.seriesName || ""} ${t1.name || ""} ${t1.shortName || ""} ${t2.name || ""} ${t2.shortName || ""}`;
+  const cbQual = extractMatchQualifiers(cbMetaText);
+  const cbFmt = extractFormatKeyword(`${cbMatch.matchFormat || cbMatch.header?.matchFormat || ""} ${cbMatch.matchDesc || cbMatch.header?.matchDesc || ""}`);
+  const cbOrd = highlightMatchOrdinal(cbMatch.matchDesc || cbMatch.header?.matchDesc || "");
+  const cbTs = Number(cbMatch.startDate || cbMatch.endDate || 0);
+
+  const scored = [];
+  for (const h of highlights) {
+    const title = String(h?.title || "");
+    const rawHay = `${title} ${h?.description || ""}`;
+    if (!title || NOISE_HIGHLIGHT_RE.test(title)) continue;
+
+    const hQual = extractMatchQualifiers(rawHay);
+    if (cbQual.isWomen !== hQual.isWomen) continue;
+    if (cbQual.isU19 !== hQual.isU19) continue;
+
+    const normHay = normTeamStr(rawHay);
+    const fused = hasFusedVsCode(rawHay, t1, t2);
+    const hit1 = fused || textMatchesAnyTerm(normHay, t1Terms);
+    const hit2 = fused || textMatchesAnyTerm(normHay, t2Terms);
+    if (!hit1 || !hit2) continue;
+
+    const hFmt = extractFormatKeyword(title);
+    if (cbFmt && hFmt && cbFmt !== hFmt) continue;
+
+    const hOrd = highlightMatchOrdinal(title);
+    if (cbOrd && hOrd && cbOrd !== hOrd) continue;
+
+    if (cbTs > 0 && h.releaseDate) {
+      const hTs = Date.parse(h.releaseDate);
+      if (Number.isFinite(hTs) && Math.abs(hTs - cbTs) > 25 * 86_400_000) continue;
+    }
+
+    let score = fused ? 120 : 100;
+    if (cbOrd && hOrd && cbOrd === hOrd) score += 50;
+    if (/\b(?:highlights?|extended highlights|innings)\b/i.test(title)) score += 30;
+    scored.push({ h, score });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((x) => x.h);
+}
+
+/**
+ * Find MovieBox cricket highlights matching any match in a series OR explicit
+ * series keywords (e.g. Big Bash League -> BBL16 / Big Bash, Super Smash, SA20).
+ */
+export function matchHighlightsForSeries(seriesObj, highlights = []) {
+  if (!seriesObj || !Array.isArray(highlights) || !highlights.length) return [];
+  const byId = new Map();
+  for (const m of Array.isArray(seriesObj.matches) ? seriesObj.matches : []) {
+    for (const h of matchHighlightsForCricbuzzMatch(m, highlights)) {
+      if (h?.subjectId && !byId.has(h.subjectId)) byId.set(h.subjectId, h);
+    }
+  }
+  const sName = String(seriesObj.seriesName || "").toLowerCase();
+  const sQual = extractMatchQualifiers(sName);
+  const seriesPatterns = [];
+  if (/big bash/.test(sName)) seriesPatterns.push(/\b(?:big bash|bbl\d*)\b/i);
+  if (/super smash/.test(sName)) seriesPatterns.push(/\bsuper smash\b/i);
+  if (/vijay hazare/.test(sName)) seriesPatterns.push(/\bvijay hazare\b/i);
+  if (/sa20/.test(sName)) seriesPatterns.push(/\bsa20\b/i);
+  if (/d3\s*t20|d3\s*trophy/.test(sName)) seriesPatterns.push(/\bd3\s*(?:trophy|t20)\b/i);
+  if (/international league t20|ilt20/.test(sName)) seriesPatterns.push(/\bilt20\b/i);
+
+  if (seriesPatterns.length) {
+    for (const h of highlights) {
+      if (!h?.subjectId || byId.has(h.subjectId)) continue;
+      const title = String(h.title || "");
+      if (NOISE_HIGHLIGHT_RE.test(title)) continue;
+      const hQual = extractMatchQualifiers(`${title} ${h.description || ""}`);
+      if (sQual.isWomen !== hQual.isWomen || sQual.isU19 !== hQual.isU19) continue;
+      const txt = `${title} ${h.description || ""}`;
+      if (seriesPatterns.some((re) => re.test(txt))) byId.set(h.subjectId, h);
+    }
+  }
+  return [...byId.values()];
+}
+
 /**
  * Parse Cricbuzz recentOvsStats ("... 6 2  | 1 W 1 6 1 6  | 1 0 1 4") into
  * crisp over divider and ball pill descriptors.
