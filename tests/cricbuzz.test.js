@@ -9,6 +9,7 @@ import {
   isCricketEntry,
   matchHighlightsForCricbuzzMatch,
   matchHighlightsForSeries,
+  extractSeriesCardMeta,
   parseRecentOverBalls,
 } from "../src/utils/cricbuzzHelpers.js";
 
@@ -174,4 +175,22 @@ test("matchHighlightsForCricbuzzMatch and matchHighlightsForSeries match MovieBo
   const serHits = matchHighlightsForSeries({ seriesName: "Big Bash League 2026-27", matches: [bblMatch15] }, highlights);
   assert.equal(serHits.length, 2);
   assert.equal(serHits.some((x) => x.subjectId === "4"), false);
+
+  const bilateralMeta = extractSeriesCardMeta({
+    seriesName: "Zimbabwe tour of India, 2027",
+    isTournament: false,
+    upcomingCount: 3,
+    featuredTeams: [{ name: "India", shortName: "IND" }, { name: "Zimbabwe", shortName: "ZIM" }],
+  });
+  assert.equal(bilateralMeta.isBilateral, true);
+  assert.equal(bilateralMeta.team1.shortName, "IND");
+  assert.equal(bilateralMeta.team2.shortName, "ZIM");
+
+  const tourneyMeta = extractSeriesCardMeta({
+    seriesName: "Big Bash League 2026-27",
+    isTournament: true,
+    upcomingCount: 24,
+  });
+  assert.equal(tourneyMeta.isBilateral, false);
+  assert.equal(tourneyMeta.emblem, "BBL");
 });

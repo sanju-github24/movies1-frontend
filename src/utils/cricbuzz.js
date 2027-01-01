@@ -9,6 +9,7 @@ export {
   isCricketEntry,
   matchHighlightsForCricbuzzMatch,
   matchHighlightsForSeries,
+  extractSeriesCardMeta,
   parseRecentOverBalls,
 } from "./cricbuzzHelpers.js";
 
@@ -83,6 +84,40 @@ export async function fetchCricbuzzScorecard({ matchId = "", title = "", force =
     .finally(() => { _scorecardInFlight.delete(ttlKey); });
 
   _scorecardInFlight.set(ttlKey, p);
+  return p;
+}
+
+const SERIES_CACHE_MS = 180_000;
+const _seriesCache = new Map();
+const _seriesInFlight = new Map();
+
+export async function fetchCricbuzzSeriesDetails(seriesId, { force = false } = {}) {
+  const id = String(seriesId || "").trim();
+  if (!id || !backendUrl) return null;
+
+  const cached = _seriesCache.get(id);
+  if (!force && cached && Date.now() - cached.at < cached.ttl) {
+    return cached.data;
+  }
+  if (!force && _seriesInFlight.has(id)) return _seriesInFlight.get(id);
+
+  const p = fetch(`${backendUrl}/api/cricbuzz/series/${encodeURIComponent(id)}${force ? "?refresh=1" : ""}`, {
+    signal: AbortSignal.timeout?.(12_000),
+  })
+    .then(async (r) => {
+      if (!r.ok) return null;
+      const d = await r.json().catch(() => null);
+      if (d?.ok && d?.available) {
+        const ttl = (d.live?.length || 0) > 0 ? 30_000 : SERIES_CACHE_MS;
+        _seriesCache.set(id, { at: Date.now(), ttl, data: d });
+        return d;
+      }
+      return d || null;
+    })
+    .catch(() => null)
+    .finally(() => { _seriesInFlight.delete(id); });
+
+  _seriesInFlight.set(id, p);
   return p;
 }
 

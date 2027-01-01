@@ -533,6 +533,74 @@ export function matchHighlightsForSeries(seriesObj, highlights = []) {
   return [...byId.values()];
 }
 
+const SHORT_SERIES_CODES = [
+  [/\bbig bash league\b/i, "BBL"],
+  [/\bwomen'?s big bash\b/i, "WBBL"],
+  [/\bsuper smash\b/i, "SUPER SMASH"],
+  [/\bvijay hazare\b/i, "VIJAY HAZARE"],
+  [/\bindian premier league\b/i, "IPL"],
+  [/\bwomen'?s premier league\b/i, "WPL"],
+  [/\bsa20\b/i, "SA20"],
+  [/\bilt20\b/i, "ILT20"],
+  [/\bpakistan super league\b/i, "PSL"],
+  [/\branji trophy\b/i, "RANJI"],
+  [/\bsheffield shield\b/i, "SHIELD"],
+  [/\bford trophy\b/i, "FORD"],
+  [/\bplunket shield\b/i, "PLUNKET"],
+  [/\bicc\b/i, "ICC"],
+];
+
+/**
+ * Derive Hotstar-card visual metadata (team1/team2 crests for bilateral tours,
+ * crisp emblem title + subtitle for multi-team tournaments) for a Cricbuzz series.
+ */
+export function extractSeriesCardMeta(ser = {}) {
+  const name = String(ser.seriesName || "").trim();
+  const teams = Array.isArray(ser.featuredTeams) ? ser.featuredTeams : [];
+  const tourMatch = name.match(/^(.+?)\s+tour\s+of\s+([^,]+?)(?:,\s*\d{4}.*)?$/i);
+  const vsMatch = !tourMatch ? name.match(/^(.+?)\s+(?:vs\.?|v)\s+([^,]+?)(?:,\s*\d{4}.*)?$/i) : null;
+  const isBilateralName = Boolean(tourMatch || vsMatch);
+
+  let team1 = null;
+  let team2 = null;
+  if ((isBilateralName || !ser.isTournament) && teams.length >= 2) {
+    team1 = teams[0];
+    team2 = teams[1];
+  } else if (tourMatch) {
+    const awayRaw = tourMatch[1].trim();
+    const homeRaw = tourMatch[2].trim();
+    team1 = { name: awayRaw, shortName: awayRaw.slice(0, 4).toUpperCase(), imageId: null };
+    team2 = { name: homeRaw, shortName: homeRaw.slice(0, 4).toUpperCase(), imageId: null };
+  }
+
+  let emblem = "";
+  for (const [re, code] of SHORT_SERIES_CODES) {
+    if (re.test(name)) { emblem = code; break; }
+  }
+  if (!emblem && !team1) {
+    emblem = name.replace(/\s*,?\s*\d{4}(?:-\d{2,4})?\s*$/, "").trim();
+  }
+
+  const parts = [];
+  if (ser.liveCount > 0) parts.push(`${ser.liveCount} Live`);
+  if (ser.upcomingCount > 0) parts.push(`${ser.upcomingCount} Upcoming`);
+  if (!ser.liveCount && !ser.upcomingCount && ser.recentCount > 0) parts.push(`${ser.recentCount} Played`);
+  if (!parts.length && ser.startDate) {
+    try {
+      const d = new Date(Number(ser.startDate));
+      parts.push(d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }));
+    } catch { /* ignore */ }
+  }
+
+  return {
+    isBilateral: Boolean(team1 && team2 && !ser.isTournament),
+    team1,
+    team2,
+    emblem: emblem || name,
+    subtitle: parts.join(" · ") || String(ser.category || "Series"),
+  };
+}
+
 /**
  * Parse Cricbuzz recentOvsStats ("... 6 2  | 1 W 1 6 1 6  | 1 0 1 4") into
  * crisp over divider and ball pill descriptors.
