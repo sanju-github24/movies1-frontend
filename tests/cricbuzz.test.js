@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   cricbuzzMatchCenterLink,
   matchCricbuzzToFixture,
+  deriveSeriesFromMatches,
   joinSeriesWithStreams,
   parseRecentOverBalls,
 } from "../src/utils/cricbuzzHelpers.js";
@@ -101,6 +102,14 @@ test("joinSeriesWithStreams joins matching JSON streams and keeps unmatched sche
   // Same two teams 5 days later must NOT attach today's stream
   assert.equal(joined[0].matches[1].hasStream, false);
   assert.equal(joined[0].matches[1].streamItem, null);
+
+  const fallbackGrouped = deriveSeriesFromMatches({
+    live: [],
+    upcoming: [],
+    recent: [{ matchId: "167571", seriesId: "12731", seriesName: "Big Bash League 2026-27", isFinished: true }],
+  });
+  assert.equal(fallbackGrouped.length, 1);
+  assert.equal(fallbackGrouped[0].seriesName, "Big Bash League 2026-27");
 });
 
 test("cricbuzzMatchCenterLink builds valid /match-center hash link and parseRecentOverBalls parses over strips", () => {

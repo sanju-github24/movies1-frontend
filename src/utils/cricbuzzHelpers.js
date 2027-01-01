@@ -275,6 +275,46 @@ export function matchCricbuzzToFixture(itemOrTitle, payload) {
 }
 
 /**
+ * Build series groups from backend `series` field or fall back cleanly
+ * to grouping `live` / `upcoming` / `recent` arrays by `seriesId`/`seriesName`
+ * if an older backend instance has not yet restarted.
+ */
+export function deriveSeriesFromMatches(payload) {
+  if (!payload || typeof payload !== "object") return [];
+  if (Array.isArray(payload.series) && payload.series.length > 0) {
+    return payload.series;
+  }
+  const map = new Map();
+  const seenIds = new Set();
+  for (const m of [
+    ...(Array.isArray(payload.live) ? payload.live : []),
+    ...(Array.isArray(payload.upcoming) ? payload.upcoming : []),
+    ...(Array.isArray(payload.recent) ? payload.recent : []),
+  ]) {
+    if (!m?.matchId || !m?.seriesName || seenIds.has(m.matchId)) continue;
+    seenIds.add(m.matchId);
+    const key = m.seriesId ? `id:${m.seriesId}` : `name:${String(m.seriesName).toLowerCase()}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        seriesId: m.seriesId || "",
+        seriesName: m.seriesName,
+        category: m.category || "Cricket",
+        liveCount: 0,
+        upcomingCount: 0,
+        recentCount: 0,
+        matches: [],
+      });
+    }
+    const grp = map.get(key);
+    if (m.isLive) grp.liveCount += 1;
+    else if (m.isFinished) grp.recentCount += 1;
+    else grp.upcomingCount += 1;
+    grp.matches.push(m);
+  }
+  return [...map.values()].slice(0, 12);
+}
+
+/**
  * Strictly join Cricbuzz series schedules with available JSON stream entries
  * (preserving series matches that have NO JSON stream alongside playable ones).
  */

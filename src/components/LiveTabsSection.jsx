@@ -10,7 +10,7 @@ import { fetchTabFeed, parseTabUrl, tabItemUrl, posterFor, startLabel, fixtureKe
 import { codeForTeam, teamCrest } from "../utils/teamCrest";
 import { warmPlayer } from "../utils/liveSources";
 import { LANDSCAPE_GRID } from "../utils/posterGrid";
-import { fetchCricbuzzMatches, matchCricbuzzToFixture, joinSeriesWithStreams, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
+import { fetchCricbuzzMatches, matchCricbuzzToFixture, deriveSeriesFromMatches, joinSeriesWithStreams, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
 import { fetchFootballMatches, matchFootballToFixture, espnFootballCenterLink } from "../utils/football";
 
 /* Fixtures behind the player's tabs, on the live page.
@@ -714,7 +714,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
   );
 
   const seriesJoined = useMemo(() => {
-    const rawSeries = Array.isArray(cricbuzzData?.series) ? cricbuzzData.series : [];
+    const rawSeries = deriveSeriesFromMatches(cricbuzzData);
     if (!rawSeries.length) return [];
     const streamPool = [...live, ...soon].map((e) => ({
       ...e.item,
@@ -767,11 +767,11 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
     });
   };
 
-  if (!source || !tabRows.length) return null;
+  if ((!source || !tabRows.length) && !seriesJoined.length) return null;
 
   const shownSoon = showAllSoon ? filteredSoon : filteredSoon.slice(0, UPCOMING_SHOWN);
   const hidden = filteredSoon.length - shownSoon.length;
-  const nothing = !loading && !live.length && !soon.length;
+  const nothing = !loading && !live.length && !soon.length && !seriesJoined.length;
 
   return (
     <div className="mt-8 sm:mt-10">

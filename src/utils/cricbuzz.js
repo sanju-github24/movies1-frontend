@@ -3,6 +3,7 @@ export {
   cricbuzzMatchCenterLink,
   cricbuzzTeamLogo,
   matchCricbuzzToFixture,
+  deriveSeriesFromMatches,
   joinSeriesWithStreams,
   parseRecentOverBalls,
 } from "./cricbuzzHelpers.js";
