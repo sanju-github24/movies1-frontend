@@ -3,6 +3,7 @@ export {
   cricbuzzMatchCenterLink,
   cricbuzzTeamLogo,
   matchCricbuzzToFixture,
+  joinSeriesWithStreams,
   parseRecentOverBalls,
 } from "./cricbuzzHelpers.js";
 
@@ -21,7 +22,7 @@ export async function fetchCricbuzzMatches({ force = false } = {}) {
     return _matchesCache.data;
   }
   if (!force && _matchesInFlight) return _matchesInFlight;
-  if (!backendUrl) return { ok: false, live: [], recent: [], upcoming: [], xmlFeed: [] };
+  if (!backendUrl) return { ok: false, live: [], recent: [], upcoming: [], series: [], xmlFeed: [] };
 
   _matchesInFlight = fetch(`${backendUrl}/api/cricbuzz/matches${force ? "?refresh=1" : ""}`, {
     signal: AbortSignal.timeout?.(10_000),
@@ -39,7 +40,7 @@ export async function fetchCricbuzzMatches({ force = false } = {}) {
     .finally(() => { _matchesInFlight = null; });
 
   const got = await _matchesInFlight;
-  return got || _matchesCache?.data || { ok: false, live: [], recent: [], upcoming: [], xmlFeed: [] };
+  return got || _matchesCache?.data || { ok: false, live: [], recent: [], upcoming: [], series: [], xmlFeed: [] };
 }
 
 export async function fetchCricbuzzScorecard({ matchId = "", title = "", force = false } = {}) {

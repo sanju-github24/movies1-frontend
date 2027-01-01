@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
-import { Radio, Clock3, Play, ExternalLink, AlertCircle, ClipboardList, ChevronRight } from "lucide-react";
+import { Radio, Clock3, Play, ExternalLink, AlertCircle, ClipboardList, ChevronRight, Calendar } from "lucide-react";
 import LiveViewer from "./LiveViewer";
 import { TeamsPoster } from "./CricfyLiveSection";
 import { fetchCricfyEvents, cricfySources } from "../utils/cricfy";
@@ -10,7 +10,7 @@ import { fetchTabFeed, parseTabUrl, tabItemUrl, posterFor, startLabel, fixtureKe
 import { codeForTeam, teamCrest } from "../utils/teamCrest";
 import { warmPlayer } from "../utils/liveSources";
 import { LANDSCAPE_GRID } from "../utils/posterGrid";
-import { fetchCricbuzzMatches, matchCricbuzzToFixture, cricbuzzMatchCenterLink } from "../utils/cricbuzz";
+import { fetchCricbuzzMatches, matchCricbuzzToFixture, joinSeriesWithStreams, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
 
 /* Fixtures behind the player's tabs, on the live page.
  *
@@ -253,6 +253,136 @@ const Group = (props) => {
   );
 };
 
+const formatSeriesKickoff = (startMs, fallbackDate) => {
+  const n = Number(startMs);
+  if (Number.isFinite(n) && n > 0) {
+    try {
+      const d = new Date(n);
+      const day = d.toLocaleDateString([], { month: "short", day: "numeric" });
+      const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      return `${day} · ${time}`;
+    } catch { /* fallback below */ }
+  }
+  return fallbackDate || "Scheduled";
+};
+
+const SeriesMatchCard = ({ match, onWatch }) => {
+  const t1Name = match.team1?.name || match.team1?.shortName || "TBA";
+  const t2Name = match.team2?.name || match.team2?.shortName || "TBA";
+  const t1Code = match.team1?.shortName || codeForTeam(t1Name) || t1Name.slice(0, 3).toUpperCase();
+  const t2Code = match.team2?.shortName || codeForTeam(t2Name) || t2Name.slice(0, 3).toUpperCase();
+  const t1Logo = teamCrest(t1Code, cricbuzzTeamLogo(match.team1?.imageId));
+  const t2Logo = teamCrest(t2Code, cricbuzzTeamLogo(match.team2?.imageId));
+  const sources = match.streamItem?._entry?.sources || [];
+  const hasPlayable = match.hasStream && sources.length > 0;
+  const venueLine = [match.venue?.ground, match.venue?.city].filter(Boolean).join(", ");
+  const kickoff = formatSeriesKickoff(match.startDate, match.scheduleDate);
+
+  return (
+    <div
+      className="group flex flex-col justify-between rounded-xl bg-white/[0.03] border border-white/[0.08]
+                 hover:border-white/20 hover:bg-white/[0.05] p-3.5 transition-colors"
+    >
+      <div>
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-semibold text-gray-300 truncate">
+            {[match.matchDesc, match.matchFormat].filter(Boolean).join(" · ") || match.category || "Cricket"}
+          </span>
+          {match.isLive ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-red-600/20 text-red-400 border border-red-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
+              Live
+            </span>
+          ) : match.isFinished ? (
+            <span className="rounded-full bg-white/[0.08] text-gray-300 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider shrink-0">
+              Result
+            </span>
+          ) : hasPlayable ? (
+            <span className="rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold tracking-wider shrink-0">
+              {sources.length > 1 ? `${sources.length} Streams` : "Stream Ready"}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] text-gray-400 px-2 py-0.5 text-[10px] font-medium shrink-0">
+              <Calendar className="w-3 h-3" aria-hidden="true" />
+              {kickoff}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {t1Logo ? (
+                <img src={t1Logo} alt={t1Name} className="w-6 h-6 rounded-full object-cover bg-white/10 shrink-0" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="w-6 h-6 rounded-full bg-white/10 text-[10px] font-bold flex items-center justify-center text-white shrink-0">
+                  {t1Code.slice(0, 3)}
+                </span>
+              )}
+              <span className="text-sm font-semibold text-white truncate">{t1Name}</span>
+            </div>
+            {match.team1?.scoreText ? (
+              <span className="text-xs font-bold text-gray-200 tabular-nums shrink-0">{match.team1.scoreText}</span>
+            ) : (
+              <span className="text-[11px] font-semibold text-gray-500 shrink-0">{t1Code}</span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {t2Logo ? (
+                <img src={t2Logo} alt={t2Name} className="w-6 h-6 rounded-full object-cover bg-white/10 shrink-0" referrerPolicy="no-referrer" />
+              ) : (
+                <span className="w-6 h-6 rounded-full bg-white/10 text-[10px] font-bold flex items-center justify-center text-white shrink-0">
+                  {t2Code.slice(0, 3)}
+                </span>
+              )}
+              <span className="text-sm font-semibold text-white truncate">{t2Name}</span>
+            </div>
+            {match.team2?.scoreText ? (
+              <span className="text-xs font-bold text-gray-200 tabular-nums shrink-0">{match.team2.scoreText}</span>
+            ) : (
+              <span className="text-[11px] font-semibold text-gray-500 shrink-0">{t2Code}</span>
+            )}
+          </div>
+        </div>
+
+        <p className="mt-2.5 text-[11px] text-gray-400 truncate">
+          {match.isLive || match.isFinished
+            ? (match.status || venueLine || kickoff)
+            : (venueLine ? `${kickoff} · ${venueLine}` : (match.status || kickoff))}
+        </p>
+      </div>
+
+      <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
+        {hasPlayable ? (
+          <button
+            type="button"
+            onClick={() => onWatch(match)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+            Watch Live
+          </button>
+        ) : (
+          <span className="text-[11px] text-gray-500 truncate">
+            {match.isFinished ? "Match over" : "Schedule & info"}
+          </span>
+        )}
+
+        <Link
+          to={cricbuzzMatchCenterLink(match)}
+          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors shrink-0"
+        >
+          <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
+          Scorecard
+          <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+        </Link>
+      </div>
+    </div>
+  );
+};
+
 const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) => {
   const [fetched, setFetched] = useState(null);
   const [feeds, setFeeds] = useState({});
@@ -263,6 +393,8 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
   const [playing, setPlaying] = useState(null);
   const [showAllSoon, setShowAllSoon] = useState(false);
   const [cricbuzzData, setCricbuzzData] = useState(null);
+  const [selectedSeries, setSelectedSeries] = useState("All");
+  const [showAllSeriesMatches, setShowAllSeriesMatches] = useState(false);
   const given = Array.isArray(rows);
 
   useEffect(() => {
@@ -572,6 +704,60 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
     [soon, soonCat]
   );
 
+  const seriesJoined = useMemo(() => {
+    const rawSeries = Array.isArray(cricbuzzData?.series) ? cricbuzzData.series : [];
+    if (!rawSeries.length) return [];
+    const streamPool = [...live, ...soon].map((e) => ({
+      ...e.item,
+      event: e.item?.event || e.label || "",
+      category: e.item?.category || e.item?.event || "",
+      sources: e.sources,
+      poster: e.poster,
+      _entry: e,
+    }));
+    return joinSeriesWithStreams(rawSeries, streamPool);
+  }, [cricbuzzData, live, soon]);
+
+  const seriesTabs = useMemo(() => {
+    if (!seriesJoined.length) return [];
+    const total = seriesJoined.reduce((acc, s) => acc + s.matches.length, 0);
+    return [
+      { id: "All", label: "All Series", count: total, liveCount: seriesJoined.reduce((a, s) => a + (s.liveCount || 0), 0), playableCount: seriesJoined.reduce((a, s) => a + (s.playableCount || 0), 0) },
+      ...seriesJoined.map((s) => ({
+        id: s.seriesId || s.seriesName,
+        label: s.seriesName,
+        category: s.category,
+        count: s.matches.length,
+        liveCount: s.liveCount || 0,
+        playableCount: s.playableCount || 0,
+      })),
+    ];
+  }, [seriesJoined]);
+
+  const shownSeriesList = useMemo(() => {
+    if (selectedSeries === "All") return seriesJoined;
+    const picked = seriesJoined.filter((s) => (s.seriesId || s.seriesName) === selectedSeries);
+    return picked.length ? picked : seriesJoined;
+  }, [seriesJoined, selectedSeries]);
+
+  const openSeriesStream = (match) => {
+    const entry = match?.streamItem?._entry;
+    if (!entry?.sources?.length) return;
+    setPlaying({
+      title: `${match.team1?.name || match.team1?.shortName} vs ${match.team2?.name || match.team2?.shortName}`,
+      section: match.seriesName || "Cricket Series",
+      scorecardMatchId: match.matchId || "",
+      sources: entry.sources.map(({ label, src, kind, drm, proxy }) => ({
+        label,
+        src,
+        ...(kind ? { kind } : {}),
+        ...(drm ? { drm } : {}),
+        ...(proxy ? { proxy } : {}),
+      })),
+      poster: entry.poster,
+    });
+  };
+
   if (!source || !tabRows.length) return null;
 
   const shownSoon = showAllSoon ? filteredSoon : filteredSoon.slice(0, UPCOMING_SHOWN);
@@ -615,7 +801,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
           )}
           <div className={LANDSCAPE_GRID}>
             {filteredLive.map((e, i) => {
-              const cbMatch = matchCricbuzzToFixture(e.item, cricbuzzData);
+              const cbMatch = matchCricbuzzToFixture({ ...e.item, category: catOf(e) }, cricbuzzData);
               return (
                 <Card
                   key={`l-${e.sources[0]?.src || e.item?.id || i}`}
@@ -651,6 +837,91 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
 
       {midSlot}
 
+      {seriesJoined.length > 0 && (
+        <Group
+          title="Ongoing & Scheduled Cricket Series"
+          icon={Calendar}
+          tone="text-emerald-300"
+          count={seriesTabs[0]?.count || 0}
+        >
+          <div className="flex gap-2 overflow-x-auto pb-3 mb-4 -mx-1 px-1 scrollbar-none">
+            {seriesTabs.map((tab) => {
+              const active = tab.id === selectedSeries;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSeries(tab.id);
+                    setShowAllSeriesMatches(false);
+                  }}
+                  className={`flex-none inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition cursor-pointer ${
+                    active
+                      ? "bg-emerald-600 border-emerald-500 text-white"
+                      : "bg-white/[0.04] border-white/[0.08] text-gray-300 hover:bg-white/10"
+                  }`}
+                >
+                  {tab.liveCount > 0 && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" aria-hidden="true" />
+                  )}
+                  {tab.label}
+                  <span className="opacity-75">{tab.count}</span>
+                  {tab.playableCount > 0 && tab.id !== "All" && (
+                    <span className="ml-0.5 rounded bg-black/25 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                      {tab.playableCount} Live/Stream
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-6">
+            {(selectedSeries === "All" && !showAllSeriesMatches ? shownSeriesList.slice(0, 4) : shownSeriesList).map((ser) => {
+              const matchesToShow = selectedSeries === "All" ? ser.matches.slice(0, 6) : ser.matches;
+              return (
+                <div key={ser.seriesId || ser.seriesName} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h3 className="text-sm sm:text-base font-bold text-white truncate">{ser.seriesName}</h3>
+                      {ser.category && (
+                        <span className="rounded-full bg-white/[0.06] border border-white/[0.08] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-300 shrink-0">
+                          {ser.category}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs text-gray-400 shrink-0">
+                      {ser.liveCount > 0 ? `${ser.liveCount} live · ` : ""}
+                      {ser.upcomingCount > 0 ? `${ser.upcomingCount} upcoming` : `${ser.recentCount} completed`}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {matchesToShow.map((m) => (
+                      <SeriesMatchCard
+                        key={m.matchId}
+                        match={m}
+                        onWatch={openSeriesStream}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {selectedSeries === "All" && shownSeriesList.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowAllSeriesMatches((v) => !v)}
+              className="mt-4 w-full sm:w-auto rounded-full bg-white/[0.06] px-5 py-2 text-xs font-semibold
+                         text-gray-200 ring-1 ring-white/10 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
+            >
+              {showAllSeriesMatches ? "Show fewer series" : `View all ${shownSeriesList.length} ongoing series`}
+            </button>
+          )}
+        </Group>
+      )}
+
       {!loading && soon.length > 0 && (
         <Group title="Scheduled & Coming up" icon={Clock3} tone="text-gray-300" count={filteredSoon.length}>
           {soonCats.length > 0 && (
@@ -666,7 +937,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
           <div className={LANDSCAPE_GRID}>
             {shownSoon.map((e, i) => {
               const streamCount = e.sources?.length || 0;
-              const cbMatch = matchCricbuzzToFixture(e.item, cricbuzzData);
+              const cbMatch = matchCricbuzzToFixture({ ...e.item, category: catOf(e) }, cricbuzzData);
               return (
                 <Card key={`u-${e.item.id || i}`} item={e.item} live={false}
                   cricbuzzMatch={cbMatch}
