@@ -5,6 +5,8 @@ export {
   matchCricbuzzToFixture,
   deriveSeriesFromMatches,
   joinSeriesWithStreams,
+  matchStreamEntryToCricbuzz,
+  isCricketEntry,
   matchHighlightsForCricbuzzMatch,
   matchHighlightsForSeries,
   parseRecentOverBalls,

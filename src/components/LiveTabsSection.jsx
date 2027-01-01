@@ -16,6 +16,7 @@ import {
   matchCricbuzzToFixture,
   deriveSeriesFromMatches,
   joinSeriesWithStreams,
+  isCricketEntry,
   fetchMovieboxCricketHighlights,
   matchHighlightsForCricbuzzMatch,
   cricbuzzMatchCenterLink,
@@ -292,21 +293,26 @@ const SeriesMatchCard = ({ match, onWatch, onPlayHighlight }) => {
   const t2Logo = teamCrest(t2Code, cricbuzzTeamLogo(match.team2?.imageId));
   const sources = match.streamItem?._entry?.sources || [];
   const hasPlayable = match.hasStream && sources.length > 0;
+  const isCardLive = Boolean(match.isLive || (hasPlayable && match.streamItem?._isLiveFeed));
   const highlights = Array.isArray(match.highlights) ? match.highlights : [];
   const venueLine = [match.venue?.ground, match.venue?.city].filter(Boolean).join(", ");
   const kickoff = formatSeriesKickoff(match.startDate, match.scheduleDate);
 
   return (
     <div
-      className="group flex flex-col justify-between rounded-xl bg-white/[0.03] border border-white/[0.08]
-                 hover:border-white/20 hover:bg-white/[0.05] p-3.5 transition-colors"
+      className={`group flex flex-col justify-between rounded-xl bg-white/[0.03] border p-3.5 transition-colors ${
+        isCardLive ? "border-red-500/35 hover:border-red-400/55 bg-white/[0.04]" : "border-white/[0.08] hover:border-white/20 hover:bg-white/[0.05]"
+      }`}
     >
-      <div>
+      <div
+        onClick={hasPlayable ? () => onWatch(match) : undefined}
+        className={hasPlayable ? "cursor-pointer" : ""}
+      >
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <span className="font-semibold text-gray-300 truncate">
             {[match.matchDesc, match.matchFormat].filter(Boolean).join(" · ") || match.category || "Cricket"}
           </span>
-          {match.isLive ? (
+          {isCardLive ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-red-600/20 text-red-400 border border-red-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
               <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
               Live
@@ -417,7 +423,7 @@ const SeriesMatchCard = ({ match, onWatch, onPlayHighlight }) => {
   );
 };
 
-const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) => {
+const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onLiveStreamsChange = null }) => {
   const [fetched, setFetched] = useState(null);
   const [feeds, setFeeds] = useState({});
   const [cricfyEvents, setCricfyEvents] = useState([]);
@@ -721,39 +727,63 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
   }, [feeds, tabRows, mixCricfy, cricfyEvents, cricfyDone]);
 
   const catOf = (entry) => entry?.item?.category || entry?.item?.event || "Sports";
+
+  const { liveUnified, soonNonPromoted } = useMemo(() => {
+    const promotedKeys = new Set();
+    const promoted = [];
+    if (cricbuzzData && Array.isArray(cricbuzzData.live) && cricbuzzData.live.length > 0) {
+      for (const e of soon) {
+        if (!e?.sources?.length) continue;
+        const cbHit = matchCricbuzzToFixture({ ...e.item, category: catOf(e) }, cricbuzzData);
+        if (cbHit?.isLive) {
+          promotedKeys.add(fixtureKey(e.item));
+          promoted.push(e);
+        }
+      }
+    }
+    const existingKeys = new Set(live.map((e) => fixtureKey(e.item)));
+    const combinedLive = [
+      ...live,
+      ...promoted.filter((e) => !existingKeys.has(fixtureKey(e.item))),
+    ];
+    const remainingSoon = soon.filter((e) => !promotedKeys.has(fixtureKey(e.item)));
+    return { liveUnified: combinedLive, soonNonPromoted: remainingSoon };
+  }, [live, soon, cricbuzzData]);
+
+  useEffect(() => {
+    onLiveStreamsChange?.(liveUnified);
+  }, [liveUnified, onLiveStreamsChange]);
+
   const liveCats = useMemo(() => {
     const counts = {};
-    for (const e of live) { const c = catOf(e); counts[c] = (counts[c] || 0) + 1; }
+    for (const e of liveUnified) { const c = catOf(e); counts[c] = (counts[c] || 0) + 1; }
     const list = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    return list.length > 1 ? [["All", live.length], ...list] : [];
-  }, [live]);
-  const soonCats = useMemo(() => {
-    const counts = {};
-    for (const e of soon) { const c = catOf(e); counts[c] = (counts[c] || 0) + 1; }
-    const list = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    return list.length > 1 ? [["All", soon.length], ...list] : [];
-  }, [soon]);
-
-  const filteredLive = useMemo(
-    () => (liveCat === "All" ? live : live.filter((e) => catOf(e) === liveCat)),
-    [live, liveCat]
-  );
-  const filteredSoon = useMemo(
-    () => (soonCat === "All" ? soon : soon.filter((e) => catOf(e) === soonCat)),
-    [soon, soonCat]
-  );
+    return list.length > 1 ? [["All", liveUnified.length], ...list] : [];
+  }, [liveUnified]);
 
   const seriesJoined = useMemo(() => {
     const rawSeries = deriveSeriesFromMatches(cricbuzzData);
     if (!rawSeries.length) return [];
-    const streamPool = [...live, ...soon].map((e) => ({
-      ...e.item,
-      event: e.item?.event || e.label || "",
-      category: e.item?.category || e.item?.event || "",
-      sources: e.sources,
-      poster: e.poster,
-      _entry: e,
-    }));
+    const streamPool = [
+      ...liveUnified.map((e) => ({
+        ...e.item,
+        event: e.item?.event || e.label || "",
+        category: e.item?.category || e.item?.event || "",
+        sources: e.sources,
+        poster: e.poster,
+        _isLiveFeed: true,
+        _entry: e,
+      })),
+      ...soonNonPromoted.map((e) => ({
+        ...e.item,
+        event: e.item?.event || e.label || "",
+        category: e.item?.category || e.item?.event || "",
+        sources: e.sources,
+        poster: e.poster,
+        _isLiveFeed: false,
+        _entry: e,
+      })),
+    ];
     const joined = joinSeriesWithStreams(rawSeries, streamPool);
     return joined.map((ser) => {
       const matches = ser.matches.map((m) => ({
@@ -771,7 +801,30 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
       });
       return { ...ser, matches };
     });
-  }, [cricbuzzData, live, soon, mbHighlights]);
+  }, [cricbuzzData, liveUnified, soonNonPromoted, mbHighlights]);
+
+  // Consolidate Cricket schedules into Cricbuzz Ongoing & Scheduled Cricket Series;
+  // keep Scheduled & Coming up focused on other sports (Football, Basketball, Boxing, etc.)
+  const soonDisplay = useMemo(() => {
+    if (!seriesJoined.length) return soonNonPromoted;
+    return soonNonPromoted.filter((e) => !isCricketEntry(e));
+  }, [soonNonPromoted, seriesJoined.length]);
+
+  const soonCats = useMemo(() => {
+    const counts = {};
+    for (const e of soonDisplay) { const c = catOf(e); counts[c] = (counts[c] || 0) + 1; }
+    const list = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    return list.length > 1 ? [["All", soonDisplay.length], ...list] : [];
+  }, [soonDisplay]);
+
+  const filteredLive = useMemo(
+    () => (liveCat === "All" ? liveUnified : liveUnified.filter((e) => catOf(e) === liveCat)),
+    [liveUnified, liveCat]
+  );
+  const filteredSoon = useMemo(
+    () => (soonCat === "All" ? soonDisplay : soonDisplay.filter((e) => catOf(e) === soonCat)),
+    [soonDisplay, soonCat]
+  );
 
   const seriesTabs = useMemo(() => {
     if (!seriesJoined.length) return [];
@@ -842,7 +895,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
         </p>
       )}
 
-      {!loading && live.length > 0 && (
+      {!loading && liveUnified.length > 0 && (
         <Group title="Live now" icon={Radio} tone="text-red-400" count={filteredLive.length}>
           {liveCats.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-3 mb-2 -mx-1 px-1 scrollbar-none">
@@ -985,7 +1038,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
         </Group>
       )}
 
-      {!loading && soon.length > 0 && (
+      {!loading && soonDisplay.length > 0 && (
         <Group title="Scheduled & Coming up" icon={Clock3} tone="text-gray-300" count={filteredSoon.length}>
           {soonCats.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-3 mb-2 -mx-1 px-1 scrollbar-none">

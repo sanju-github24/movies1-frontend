@@ -5,6 +5,8 @@ import {
   matchCricbuzzToFixture,
   deriveSeriesFromMatches,
   joinSeriesWithStreams,
+  matchStreamEntryToCricbuzz,
+  isCricketEntry,
   matchHighlightsForCricbuzzMatch,
   matchHighlightsForSeries,
   parseRecentOverBalls,
@@ -104,6 +106,10 @@ test("joinSeriesWithStreams joins matching JSON streams and keeps unmatched sche
   // Same two teams 5 days later must NOT attach today's stream
   assert.equal(joined[0].matches[1].hasStream, false);
   assert.equal(joined[0].matches[1].streamItem, null);
+
+  assert.equal(matchStreamEntryToCricbuzz(series[0].matches[0], streams)?.name, "Central Stags vs Canterbury");
+  assert.equal(isCricketEntry({ category: "Cricket", event: "Big Bash League", name: "SYT vs PRS" }), true);
+  assert.equal(isCricketEntry({ category: "Football", event: "EPL", name: "Arsenal vs Chelsea" }), false);
 
   const fallbackGrouped = deriveSeriesFromMatches({
     live: [],

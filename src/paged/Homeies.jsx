@@ -6,12 +6,13 @@ import { Tv2, Trophy, ChevronRight, Activity, Clapperboard, Home, PlayCircle, Ca
 import HeroSection from "./HeroSection";
 import { absUrl, jsonLd } from "../utils/seo";
 import LiveTabsSection from "../components/LiveTabsSection";
+import LiveViewer from "../components/LiveViewer";
 import SportsNetworkRows from "../components/SportsNetworkRows";
 import { backendUrl } from "../utils/api";
 import HighlightPlayer from "../components/HighlightPlayer";
 import CricfyLiveSection from "../components/CricfyLiveSection";
 import { fetchBcciHighlightsList, matchBcciHighlightVideo } from "../utils/bcciHighlights";
-import { fetchCricbuzzMatches, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
+import { fetchCricbuzzMatches, matchStreamEntryToCricbuzz, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
 import { fetchFootballMatches, espnFootballCenterLink } from "../utils/football";
 import { teamCrest } from "../utils/teamCrest";
 
@@ -231,7 +232,7 @@ function TeamBadge({ team, sport, size = 44 }) {
 }
 
 // ─── BCCI-STYLE MATCH CARD (shared: live / scheduled / finished, cricket + football) ──
-function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, away, venue, link, result, tossText, highlight }) {
+function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, away, venue, link, result, tossText, highlight, liveSources = null, onPlayLive = null }) {
   const isLive = status === "live";
   const isFinished = status === "finished";
   const accent = sport === "cricket" ? "#8b5cf6" : "#1ed596";
@@ -271,27 +272,8 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
     return `${m}:${String(s).padStart(2, "0")}`;
   };
 
-  return (
+  const cardBody = (
     <>
-      {playerModal && (
-        <HighlightPlayer
-          title={playerModal.title || "Watch"}
-          page={playerModal.page}
-          stream={playerModal.stream}
-          poster={playerModal.poster || ""}
-          accent={accent}
-          onClose={() => setPlayerModal(null)}
-        />
-      )}
-
-      <Link to={link || "/live-cricket-tv"}
-        className="group/card flex rounded-2xl overflow-hidden border cursor-pointer transition-all duration-200 active:scale-[0.98] hover:-translate-y-0.5 hover:border-white/25"
-        style={{
-          borderColor: isLive ? `${accent}55` : "rgba(255,255,255,0.08)",
-          boxShadow: isLive ? `0 0 18px ${accent}22` : "0 1px 2px rgba(0,0,0,0.3)",
-        }}
-        onMouseEnter={e => { e.currentTarget.style.boxShadow = isLive ? `0 8px 28px ${accent}33` : "0 8px 24px rgba(0,0,0,0.45)"; }}
-        onMouseLeave={e => { e.currentTarget.style.boxShadow = isLive ? `0 0 18px ${accent}22` : "0 1px 2px rgba(0,0,0,0.3)"; }}>
         {/* side accent bar */}
         <div className="w-1.5 shrink-0" style={{ background: accent }} />
 
@@ -381,20 +363,81 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
               <span className="text-[8px] text-gray-600 font-bold truncate">
                 {result ? result : tossText ? `🪙 ${tossText}` : venue ? `📍 ${venue}` : ""}
               </span>
-              <span className="text-[8px] font-black uppercase shrink-0" style={{ color: accent }}>
-                {sport === "football" ? "Scorecard →" : "Match Info →"}
-              </span>
+              {onPlayLive && liveSources?.length > 0 ? (
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[8px] font-black uppercase text-red-400">▶ Watch Live</span>
+                  <Link
+                    to={link || "/live-cricket-tv"}
+                    onClick={(e) => e.stopPropagation()}
+                    className="text-[8px] font-black uppercase hover:underline"
+                    style={{ color: accent }}
+                  >
+                    Scorecard →
+                  </Link>
+                </div>
+              ) : (
+                <span className="text-[8px] font-black uppercase shrink-0" style={{ color: accent }}>
+                  {sport === "football" ? "Scorecard →" : "Match Info →"}
+                </span>
+              )}
             </div>
           )}
         </div>
-      </Link>
+    </>
+  );
+
+  const cardClass = "group/card flex rounded-2xl overflow-hidden border cursor-pointer transition-all duration-200 active:scale-[0.98] hover:-translate-y-0.5 hover:border-white/25";
+  const cardStyle = {
+    borderColor: isLive ? `${accent}55` : "rgba(255,255,255,0.08)",
+    boxShadow: isLive ? `0 0 18px ${accent}22` : "0 1px 2px rgba(0,0,0,0.3)",
+  };
+  const onEnter = (e) => { e.currentTarget.style.boxShadow = isLive ? `0 8px 28px ${accent}33` : "0 8px 24px rgba(0,0,0,0.45)"; };
+  const onLeave = (e) => { e.currentTarget.style.boxShadow = isLive ? `0 0 18px ${accent}22` : "0 1px 2px rgba(0,0,0,0.3)"; };
+
+  return (
+    <>
+      {playerModal && (
+        <HighlightPlayer
+          title={playerModal.title || "Watch"}
+          page={playerModal.page}
+          stream={playerModal.stream}
+          poster={playerModal.poster || ""}
+          accent={accent}
+          onClose={() => setPlayerModal(null)}
+        />
+      )}
+
+      {onPlayLive && liveSources?.length > 0 ? (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onPlayLive}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPlayLive(); } }}
+          className={cardClass}
+          style={cardStyle}
+          onMouseEnter={onEnter}
+          onMouseLeave={onLeave}
+        >
+          {cardBody}
+        </div>
+      ) : (
+        <Link
+          to={link || "/live-cricket-tv"}
+          className={cardClass}
+          style={cardStyle}
+          onMouseEnter={onEnter}
+          onMouseLeave={onLeave}
+        >
+          {cardBody}
+        </Link>
+      )}
     </>
   );
 }
 
 
 // ─── LIVE NOW STRIP ───────────────────────────────────────────────────────────
-function LiveNowStrip({ hideCricfy = false }) {
+function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
   const [wt20All, setWt20All] = useState([]);
   const [indiaLive, setIndiaLive] = useState([]);
   const [indiaUpcoming, setIndiaUpcoming] = useState([]);
@@ -403,6 +446,7 @@ function LiveNowStrip({ hideCricfy = false }) {
   const [cricbuzzAll, setCricbuzzAll] = useState({ live: [], recent: [], upcoming: [] });
   const [footballAll, setFootballAll] = useState({ live: [], recent: [], upcoming: [] });
   const [fbFilter, setFbFilter] = useState("all");
+  const [playingLive, setPlayingLive] = useState(null);
 
   // ── Load WT20 ──────────────────────────────────────────────────────────────
   const loadWt20 = useCallback(async () => {
@@ -560,6 +604,16 @@ function LiveNowStrip({ hideCricfy = false }) {
     String(m.team2?.shortName || m.team2?.name || "").toLowerCase(),
   ].sort().join("|");
 
+  const streamPool = (Array.isArray(liveStreams) ? liveStreams : []).map((e) => ({
+    ...e.item,
+    event: e.item?.event || e.label || "",
+    category: e.item?.category || e.item?.event || "",
+    sources: e.sources,
+    poster: e.poster,
+    _isLiveFeed: true,
+    _entry: e,
+  }));
+
   const cbToMatchCard = (m, status) => {
     const t1Code = m.team1?.shortName || teamCode("", m.team1?.name);
     const t2Code = m.team2?.shortName || teamCode("", m.team2?.name);
@@ -579,6 +633,8 @@ function LiveNowStrip({ hideCricfy = false }) {
       score: inn2 ? `${inn2.runs}/${inn2.wickets}` : null,
       overs: inn2?.overs != null ? `${inn2.overs} ov` : null,
     });
+    const matchedStream = status === "live" ? matchStreamEntryToCricbuzz(m, streamPool) : null;
+    const sources = matchedStream?._entry?.sources || null;
     return {
       id: `cb-${status}-${m.matchId}`,
       sport: "cricket",
@@ -590,6 +646,17 @@ function LiveNowStrip({ hideCricfy = false }) {
       venue: m.venue?.city || m.venue?.ground || "",
       result: m.status || null,
       link: cricbuzzMatchCenterLink(m),
+      liveSources: sources,
+      onPlayLive: sources?.length > 0
+        ? () => setPlayingLive({
+          title: `${m.team1?.name || t1Code} vs ${m.team2?.name || t2Code}`,
+          section: m.seriesName || "Live Now",
+          scorecardMatchId: m.matchId || "",
+          scorecardSport: "cricket",
+          sources,
+          poster: matchedStream?._entry?.poster || null,
+        })
+        : null,
     };
   };
 
@@ -923,6 +990,18 @@ function LiveNowStrip({ hideCricfy = false }) {
           </div>
         </div>
       )}
+
+      <LiveViewer
+        open={!!playingLive}
+        title={playingLive?.title || ""}
+        sources={playingLive?.sources}
+        poster={playingLive?.poster}
+        scorecardMatchId={playingLive?.scorecardMatchId || ""}
+        scorecardSport={playingLive?.scorecardSport || "cricket"}
+        streamType="live_sports"
+        section={playingLive?.section || "Live Now"}
+        onClose={() => setPlayingLive(null)}
+      />
     </div>
   );
 }
@@ -2000,6 +2079,7 @@ export function TournamentPage() {
 }
 
 export default function Homeies({ searchTerm }) {
+  const [liveStreamEntries, setLiveStreamEntries] = useState([]);
   return (
     <div className="min-h-screen bg-black text-white font-sans overflow-x-hidden">
       {/* Without this the page inherits index.html's site-wide title, so a live
@@ -2048,6 +2128,7 @@ export default function Homeies({ searchTerm }) {
           {/* ── LIVE NOW (mixed Cricfy + Willow/FanCode/SportLink) → SONYLIV & STAR SPORTS → SCHEDULED ── */}
           <LiveTabsSection
             mixCricfy
+            onLiveStreamsChange={setLiveStreamEntries}
             midSlot={(
               <div className="mb-8 sm:mb-10">
                 <SportsNetworkRows />
@@ -2057,7 +2138,7 @@ export default function Homeies({ searchTerm }) {
 
           {/* ── LIVE SCORES / TEAM SCHEDULE CARDS / RECENT RESULTS ── */}
           <div className="mt-6">
-            <LiveNowStrip hideCricfy />
+            <LiveNowStrip hideCricfy liveStreams={liveStreamEntries} />
           </div>
 
           {/* ── ICC HIGHLIGHTS (World Cup match highlights) ── */}

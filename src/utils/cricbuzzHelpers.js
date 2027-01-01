@@ -207,8 +207,9 @@ function scoreFixtureMatch(itemOrTitle, cbMatch, { requireWindowOverlap = false 
   if (itemFmt && cbFmt && itemFmt !== cbFmt) return -Infinity;
 
   const cbTs = Number(cbMatch.startDate || cbMatch.endDate || 0);
+  const maxUpcomingWindowMs = item._isLiveFeed ? 36 * 3600_000 : 96 * 3600_000;
   if (requireWindowOverlap && cbTs > 0) {
-    if (itemStartMs > 0 && Math.abs(itemStartMs - cbTs) > 36 * 3600_000) return -Infinity;
+    if (itemStartMs > 0 && Math.abs(itemStartMs - cbTs) > maxUpcomingWindowMs) return -Infinity;
     if (!itemStartMs && !cbMatch.isLive && Math.abs(Date.now() - cbTs) > 20 * 3600_000) return -Infinity;
   }
 
@@ -312,6 +313,37 @@ export function deriveSeriesFromMatches(payload) {
     grp.matches.push(m);
   }
   return [...map.values()].slice(0, 12);
+}
+
+/**
+ * Find the strongest strictly matching stream entry for a Cricbuzz match.
+ */
+export function matchStreamEntryToCricbuzz(cbMatch, streamEntries = []) {
+  if (!cbMatch?.matchId || !Array.isArray(streamEntries) || !streamEntries.length) return null;
+  let best = null;
+  let bestScore = 20;
+  for (const st of streamEntries) {
+    const sc = scoreFixtureMatch(st, cbMatch, { requireWindowOverlap: true });
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = st;
+    }
+  }
+  return best;
+}
+
+/**
+ * Identify Cricket fixtures cleanly so LiveTabsSection can consolidate all
+ * Cricket schedules under Cricbuzz Series while keeping other sports separate.
+ */
+export function isCricketEntry(itemOrEntry) {
+  const it = itemOrEntry?.item || itemOrEntry || {};
+  const text = `${it.category || ""} ${it.event || ""} ${it.name || ""}`.toLowerCase();
+  if (/\b(?:football|soccer|basketball|nba|boxing|ufc|mma|f1|formula|motorsport|motogp|tennis|wta|atp|badminton|hockey|golf|nfl|nhl|mlb|rugby)\b/i.test(text)) {
+    return false;
+  }
+  return /\b(?:cricket|t20i?|odi|bbl|wbbl|super smash|ipl|wpl|sa20|ilt20|psl|cpl|bpl|vijay hazare|ranji|big bash|ashes|hundred|shield|troph(?:y|ies))\b/i.test(text)
+    || /^(?:cricket)$/i.test(String(it.category || "").trim());
 }
 
 /**
