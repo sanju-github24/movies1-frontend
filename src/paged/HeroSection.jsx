@@ -503,12 +503,14 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
                   : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>}
                 {highlightLoading ? "Loading…" : "Watch Highlights"}
               </button>
-            ) : slide.playSrc ? (
+            ) : (slide.playSrc && !isUpcoming) ? (
               <button type="button" onClick={() => onPlay && onPlay(slide)} className={primaryCls}>{icon}{label}</button>
+            ) : slide.link ? (
+              <Link to={slide.link} className={primaryCls}>{icon}{label}</Link>
             ) : (
-              <Link to={slide.link || "/live-cricket-tv"} className={primaryCls}>{icon}{label}</Link>
+              <span className={`${primaryCls} opacity-85 cursor-default`}>{icon}{label}</span>
             )}
-            {slide.link && (hasHighlight || slide.playSrc) && (
+            {slide.link && (hasHighlight || (slide.playSrc && !isUpcoming)) && (
               <Link to={slide.link} className={secondaryCls}>Scorecard</Link>
             )}
           </>

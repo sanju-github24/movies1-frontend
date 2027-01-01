@@ -6,6 +6,7 @@ import ServerChipsRow from "./live/ServerChipsRow";
 import HotstarScorecardPanel from "./live/HotstarScorecardPanel";
 import { fetchCricbuzzMatches, matchCricbuzzToFixture } from "../utils/cricbuzz";
 import { fetchFootballMatches, matchFootballToFixture } from "../utils/football";
+import { fetchNbaMatches, matchNbaToFixture } from "../utils/nba";
 import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSources";
 import { startLiveStreamTracking, stopLiveStreamTracking } from "../utils/analytics";
 import { pickNextServerIndex, sendLiveProblemReport, fetchMoreLiveMatches, findLiveMatchForParty } from "../utils/livePlayerHelpers";
@@ -131,8 +132,14 @@ const LiveViewer = ({
     Promise.all([
       fetchCricbuzzMatches().catch(() => null),
       fetchFootballMatches().catch(() => null),
-    ]).then(([cbPayload, fbPayload]) => {
+      fetchNbaMatches().catch(() => null),
+    ]).then(([cbPayload, fbPayload, nbaPayload]) => {
       if (!alive) return;
+      if (scorecardSport === "basketball" || scorecardSport === "nba") {
+        const nbaHit = nbaPayload ? matchNbaToFixture(effTitle, nbaPayload) : null;
+        setMatchedScorecard(nbaHit?.gameId ? { matchId: String(nbaHit.gameId), sport: "basketball", match: nbaHit } : null);
+        return;
+      }
       const fbHit = scorecardSport === "football" || !cbPayload
         ? matchFootballToFixture(effTitle, fbPayload)
         : null;
@@ -146,7 +153,12 @@ const LiveViewer = ({
         return;
       }
       const fallbackFb = fbPayload ? matchFootballToFixture(effTitle, fbPayload) : null;
-      setMatchedScorecard(fallbackFb?.gameId ? { matchId: String(fallbackFb.gameId), sport: "football", match: fallbackFb } : null);
+      if (fallbackFb?.gameId) {
+        setMatchedScorecard({ matchId: String(fallbackFb.gameId), sport: "football", match: fallbackFb });
+        return;
+      }
+      const fallbackNba = nbaPayload ? matchNbaToFixture(effTitle, nbaPayload) : null;
+      setMatchedScorecard(fallbackNba?.gameId ? { matchId: String(fallbackNba.gameId), sport: "basketball", match: fallbackNba } : null);
     }).catch(() => {});
     return () => { alive = false; };
   }, [open, isTvMode, scorecardMatchId, scorecardSport, effStreamType, effSection, effTitle]);

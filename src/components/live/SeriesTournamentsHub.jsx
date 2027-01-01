@@ -35,8 +35,8 @@ export function SeriesMatchCard({ match, onWatch, onPlayHighlight }) {
   const t1Logo = teamCrest(t1Code, cricbuzzTeamLogo(match.team1?.imageId));
   const t2Logo = teamCrest(t2Code, cricbuzzTeamLogo(match.team2?.imageId));
   const sources = match.streamItem?._entry?.sources || [];
-  const hasPlayable = match.hasStream && sources.length > 0;
-  const isCardLive = Boolean(match.isLive || (hasPlayable && match.streamItem?._isLiveFeed));
+  const isCardLive = Boolean(match.isLive || (match.hasStream && match.streamItem?._isLiveFeed));
+  const hasPlayable = isCardLive && match.hasStream && sources.length > 0;
   const highlights = Array.isArray(match.highlights) ? match.highlights : [];
   const venueLine = [match.venue?.ground, match.venue?.city].filter(Boolean).join(", ");
   const kickoff = formatSeriesKickoff(match.startDate, match.scheduleDate);

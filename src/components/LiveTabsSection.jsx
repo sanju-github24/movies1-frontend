@@ -23,6 +23,7 @@ import {
   cricbuzzMatchCenterLink,
 } from "../utils/cricbuzz";
 import { fetchFootballMatches, matchFootballToFixture, espnFootballCenterLink } from "../utils/football";
+import { fetchNbaMatches, matchNbaToFixture, espnNbaCenterLink } from "../utils/nba";
 
 /* Fixtures behind the player's tabs, on the live page.
  *
@@ -112,7 +113,7 @@ function formatCountdown(startMs) {
   return `in ${m}m`;
 }
 
-const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPlay, allowExternal = true, cricbuzzMatch = null, footballMatch = null }) => {
+const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPlay, allowExternal = true, cricbuzzMatch = null, footballMatch = null, nbaMatch = null }) => {
   // Willow fixtures remain in the app even when no stream is available.
   const external = allowExternal && !href && item.link ? item.link : null;
   const poster = posterFor(item, fallbackPoster);
@@ -122,11 +123,13 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
   useEffect(() => { setImgFailed(false); }, [poster]);
   const scorecardLink = cricbuzzMatch
     ? cricbuzzMatchCenterLink(cricbuzzMatch)
-    : (footballMatch ? espnFootballCenterLink(footballMatch) : "");
-  const scoreSummaryText = cricbuzzMatch?.scoreSummary || footballMatch?.scoreSummary || "";
-  const scoreStatusText = cricbuzzMatch?.status || (footballMatch ? (footballMatch.goals?.[0]?.label || footballMatch.status?.shortDetail || footballMatch.league?.name || "") : "");
-  const isScoreLive = !!(cricbuzzMatch?.isLive || footballMatch?.isLive);
-  const isScoreFinished = !!(cricbuzzMatch?.isFinished || footballMatch?.isFinished);
+    : (footballMatch ? espnFootballCenterLink(footballMatch) : (nbaMatch ? espnNbaCenterLink(nbaMatch) : ""));
+  const scoreSummaryText = cricbuzzMatch?.scoreSummary || footballMatch?.scoreSummary || nbaMatch?.scoreSummary || "";
+  const scoreStatusText = cricbuzzMatch?.status
+    || (footballMatch ? (footballMatch.goals?.[0]?.label || footballMatch.status?.shortDetail || footballMatch.league?.name || "") : "")
+    || (nbaMatch ? (nbaMatch.status?.shortDetail || nbaMatch.league?.name || "NBA") : "");
+  const isScoreLive = !!(cricbuzzMatch?.isLive || footballMatch?.isLive || nbaMatch?.isLive);
+  const isScoreFinished = !!(cricbuzzMatch?.isFinished || footballMatch?.isFinished || nbaMatch?.isFinished);
 
   /* Upcoming rows have no URL because they are not signed yet. Rendering them
      as playable would promise something that can only fail, so they are plain.
@@ -282,6 +285,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
   const [showAllSoon, setShowAllSoon] = useState(false);
   const [cricbuzzData, setCricbuzzData] = useState(null);
   const [footballData, setFootballData] = useState(null);
+  const [nbaData, setNbaData] = useState(null);
   const [mbHighlights, setMbHighlights] = useState([]);
   const [playingHighlight, setPlayingHighlight] = useState(null);
   const given = Array.isArray(rows);
@@ -292,6 +296,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       fetchCricbuzzMatches().then((d) => { if (alive && d?.ok) setCricbuzzData(d); }).catch(() => {});
       fetchFootballMatches().then((d) => { if (alive && d?.ok) setFootballData(d); }).catch(() => {});
+      fetchNbaMatches().then((d) => { if (alive && d?.ok) setNbaData(d); }).catch(() => {});
     };
     pullScores();
     fetchMovieboxCricketHighlights().then((items) => { if (alive && items?.length) setMbHighlights(items); }).catch(() => {});
@@ -577,11 +582,17 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
   const { liveUnified, soonNonPromoted } = useMemo(() => {
     const promotedKeys = new Set();
     const promoted = [];
-    if (cricbuzzData && Array.isArray(cricbuzzData.live) && cricbuzzData.live.length > 0) {
+    const hasCbLive = Array.isArray(cricbuzzData?.live) && cricbuzzData.live.length > 0;
+    const hasFbLive = Array.isArray(footballData?.live) && footballData.live.length > 0;
+    const hasNbaLive = Array.isArray(nbaData?.live) && nbaData.live.length > 0;
+    if (hasCbLive || hasFbLive || hasNbaLive) {
       for (const e of soon) {
         if (!e?.sources?.length) continue;
-        const cbHit = matchCricbuzzToFixture({ ...e.item, category: catOf(e) }, cricbuzzData);
-        if (cbHit?.isLive) {
+        const itemCtx = { ...e.item, category: catOf(e) };
+        const cbHit = hasCbLive ? matchCricbuzzToFixture(itemCtx, cricbuzzData) : null;
+        const fbHit = (!cbHit && hasFbLive) ? matchFootballToFixture(itemCtx, footballData) : null;
+        const nbaHit = (!cbHit && !fbHit && hasNbaLive) ? matchNbaToFixture(itemCtx, nbaData) : null;
+        if (cbHit?.isLive || fbHit?.isLive || nbaHit?.isLive) {
           promotedKeys.add(fixtureKey(e.item));
           promoted.push(e);
         }
@@ -594,7 +605,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
     ];
     const remainingSoon = soon.filter((e) => !promotedKeys.has(fixtureKey(e.item)));
     return { liveUnified: combinedLive, soonNonPromoted: remainingSoon };
-  }, [live, soon, cricbuzzData]);
+  }, [live, soon, cricbuzzData, footballData, nbaData]);
 
   useEffect(() => {
     onLiveStreamsChange?.(liveUnified);
@@ -736,6 +747,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
             {filteredLive.map((e, i) => {
               const cbMatch = matchCricbuzzToFixture({ ...e.item, category: catOf(e) }, cricbuzzData);
               const fbMatch = !cbMatch ? matchFootballToFixture({ ...e.item, category: catOf(e) }, footballData) : null;
+              const nbaMatch = (!cbMatch && !fbMatch) ? matchNbaToFixture({ ...e.item, category: catOf(e) }, nbaData) : null;
               return (
                 <Card
                   key={`l-${e.sources[0]?.src || e.item?.id || i}`}
@@ -743,6 +755,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
                   live
                   cricbuzzMatch={cbMatch}
                   footballMatch={fbMatch}
+                  nbaMatch={nbaMatch}
                   href={e.sources[0]?.src || null}
                   fallbackPoster={e.poster}
                   badge={e.sources.length > 1
@@ -753,8 +766,8 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
                   onPlay={(item) => setPlaying({
                     title: item.name,
                     section: "Live Now",
-                    scorecardMatchId: cbMatch?.matchId || fbMatch?.gameId || "",
-                    scorecardSport: cbMatch ? "cricket" : fbMatch ? "football" : "",
+                    scorecardMatchId: cbMatch?.matchId || fbMatch?.gameId || nbaMatch?.gameId || "",
+                    scorecardSport: cbMatch ? "cricket" : fbMatch ? "football" : nbaMatch ? "basketball" : "",
                     sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
                       label,
                       src,
@@ -804,29 +817,17 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
               const streamCount = e.sources?.length || 0;
               const cbMatch = matchCricbuzzToFixture({ ...e.item, category: catOf(e) }, cricbuzzData);
               const fbMatch = !cbMatch ? matchFootballToFixture({ ...e.item, category: catOf(e) }, footballData) : null;
+              const nbaMatch = (!cbMatch && !fbMatch) ? matchNbaToFixture({ ...e.item, category: catOf(e) }, nbaData) : null;
               return (
                 <Card key={`u-${e.item.id || i}`} item={e.item} live={false}
                   cricbuzzMatch={cbMatch}
                   footballMatch={fbMatch}
-                  href={streamCount > 0 ? e.sources[0].src : null}
+                  nbaMatch={nbaMatch}
+                  href={null}
                   fallbackPoster={e.poster}
                   noStreams={e.key === "sportlink" && streamCount === 0}
                   badge={streamCount > 1 ? `${streamCount} streams` : streamCount === 1 ? (e.sources[0].label || e.label) : e.label}
-                  onPlay={streamCount > 0 ? (item) => setPlaying({
-                    title: item.name,
-                    section: "Scheduled",
-                    scorecardMatchId: cbMatch?.matchId || fbMatch?.gameId || "",
-                    scorecardSport: cbMatch ? "cricket" : fbMatch ? "football" : "",
-                    sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
-                      label,
-                      src,
-                      ...(kind ? { kind } : {}),
-                      ...(drm ? { drm } : {}),
-                      ...(proxy ? { proxy } : {}),
-                    })),
-                    poster: e.poster,
-                  }) : undefined}
-                  allowExternal={e.key !== "willow" && e.key !== "prime" && e.key !== "cricket" && e.key !== "sportlink" && e.key !== "cricfy"} />
+                  allowExternal={false} />
               );
             })}
           </div>

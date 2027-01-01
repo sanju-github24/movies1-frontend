@@ -14,6 +14,7 @@ import CricfyLiveSection from "../components/CricfyLiveSection";
 import { fetchBcciHighlightsList, matchBcciHighlightVideo } from "../utils/bcciHighlights";
 import { fetchCricbuzzMatches, matchStreamEntryToCricbuzz, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
 import { fetchFootballMatches, espnFootballCenterLink } from "../utils/football";
+import { fetchNbaMatches, espnNbaCenterLink, matchNbaToFixture } from "../utils/nba";
 import { teamCrest } from "../utils/teamCrest";
 
 function encodeMatchHash(payload) {
@@ -207,14 +208,14 @@ function TeamBadge({ team, sport, size = 44 }) {
   const [imgFailed, setImgFailed] = useState(false);
   const hasLogo = !!team?.logo && !imgFailed;
 
-  if (sport === "football") {
+  if (sport === "football" || sport === "basketball") {
     return hasLogo ? (
       <div className="rounded-lg overflow-hidden border border-white/10 shrink-0 bg-white/5 flex items-center justify-center" style={{ width: size, height: size }}>
-        <img src={team.logo} alt="" className="w-full h-full object-cover" onError={() => setImgFailed(true)} />
+        <img src={team.logo} alt="" className={`w-full h-full ${sport === "basketball" ? "object-contain p-1" : "object-cover"}`} onError={() => setImgFailed(true)} />
       </div>
     ) : (
       <div className="rounded-lg border border-white/10 shrink-0 bg-white/5 flex items-center justify-center" style={{ width: size, height: size }}>
-        <span style={{ fontSize: size * 0.55, lineHeight: 1 }}>🌍</span>
+        <span style={{ fontSize: size * 0.55, lineHeight: 1 }}>{sport === "basketball" ? "🏀" : "🌍"}</span>
       </div>
     );
   }
@@ -235,11 +236,11 @@ function TeamBadge({ team, sport, size = 44 }) {
 function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, away, venue, link, result, tossText, highlight, liveSources = null, onPlayLive = null }) {
   const isLive = status === "live";
   const isFinished = status === "finished";
-  const accent = sport === "cricket" ? "#8b5cf6" : "#1ed596";
+  const accent = sport === "cricket" ? "#8b5cf6" : sport === "basketball" ? "#fb923c" : "#1ed596";
   const hWon = isFinished && typeof home.score === "number" && typeof away.score === "number" && home.score > away.score;
   const aWon = isFinished && typeof home.score === "number" && typeof away.score === "number" && away.score > home.score;
   const showCricketScores = sport === "cricket" && (isLive || isFinished) && (home.score || away.score);
-  const showFootballScores = sport === "football" && (isLive || isFinished) && home.score !== null && home.score !== undefined;
+  const showFootballScores = (sport === "football" || sport === "basketball") && (isLive || isFinished) && home.score !== null && home.score !== undefined;
 
   const [playerModal, setPlayerModal] = useState(null); // { src } when open
 
@@ -377,7 +378,7 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
                 </div>
               ) : (
                 <span className="text-[8px] font-black uppercase shrink-0" style={{ color: accent }}>
-                  {sport === "football" ? "Scorecard →" : "Match Info →"}
+                  {sport === "football" || sport === "basketball" ? "Scorecard →" : "Match Info →"}
                 </span>
               )}
             </div>
@@ -445,7 +446,9 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
   const [indiaHighlights, setIndiaHighlights] = useState({});
   const [cricbuzzAll, setCricbuzzAll] = useState({ live: [], recent: [], upcoming: [] });
   const [footballAll, setFootballAll] = useState({ live: [], recent: [], upcoming: [] });
+  const [nbaAll, setNbaAll] = useState({ live: [], recent: [], upcoming: [] });
   const [fbFilter, setFbFilter] = useState("all");
+  const [nbaFilter, setNbaFilter] = useState("all");
   const [playingLive, setPlayingLive] = useState(null);
 
   // ── Load WT20 ──────────────────────────────────────────────────────────────
@@ -467,6 +470,14 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
     try {
       const d = await fetchFootballMatches();
       if (d?.ok) setFootballAll({ live: d.live || [], recent: d.recent || [], upcoming: d.upcoming || [] });
+    } catch { /* non-fatal */ }
+  }, []);
+
+  // ── Load ESPN NBA (Live, Final & Upcoming) ─────────────────────────────────
+  const loadNba = useCallback(async () => {
+    try {
+      const d = await fetchNbaMatches();
+      if (d?.ok) setNbaAll({ live: d.live || [], recent: d.recent || [], upcoming: d.upcoming || [] });
     } catch { /* non-fatal */ }
   }, []);
 
@@ -510,16 +521,17 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
   }, []);
 
   useEffect(() => {
-    loadWt20(); loadIndia(); loadCricbuzz(); loadFootball();
+    loadWt20(); loadIndia(); loadCricbuzz(); loadFootball(); loadNba();
     const t = setInterval(() => { loadWt20(); loadIndia(); }, 10 * 60 * 1000);
     const cbPoll = setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
         loadCricbuzz();
         loadFootball();
+        loadNba();
       }
     }, 30_000);
     return () => { clearInterval(t); clearInterval(cbPoll); };
-  }, [loadCricbuzz, loadFootball]);
+  }, [loadCricbuzz, loadFootball, loadNba]);
 
 
   useEffect(() => {
@@ -585,6 +597,67 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
   const fbLiveCards = (footballAll.live || []).map((m) => fbToMatchCard(m, "live"));
   const fbRecentCards = (footballAll.recent || []).slice(0, 8).map((m) => fbToMatchCard(m, "finished"));
   const fbUpcomingCards = (footballAll.upcoming || []).slice(0, 6).map((m) => fbToMatchCard(m, "upcoming"));
+
+  const liveStreamPool = (Array.isArray(liveStreams) ? liveStreams : []).filter((e) => !e?.isUpcoming);
+
+  // ── Classify ESPN NBA ──────────────────────────────────────────────────────
+  const nbaToMatchCard = (m, status) => {
+    const hScore = m.home?.score != null ? Number(m.home.score) : null;
+    const aScore = m.away?.score != null ? Number(m.away.score) : null;
+    const kickoffTxt = m.date
+      ? new Date(m.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : "";
+    const awaySide = buildSide({
+      code: m.away?.abbreviation || m.away?.shortName || "AWY",
+      name: m.away?.name,
+      logo: m.away?.logo || null,
+      score: Number.isFinite(aScore) ? aScore : m.away?.score,
+    });
+    const homeSide = buildSide({
+      code: m.home?.abbreviation || m.home?.shortName || "HOM",
+      name: m.home?.name,
+      logo: m.home?.logo || null,
+      score: Number.isFinite(hScore) ? hScore : m.home?.score,
+    });
+    const matchedEntry = status === "live"
+      ? liveStreamPool.find((e) => matchNbaToFixture(e?.item || {}, { live: [m] }))
+      : null;
+    const sources = matchedEntry?.sources || null;
+    return {
+      id: `nba-${status}-${m.gameId}`,
+      sport: "basketball",
+      status,
+      home: awaySide,
+      away: homeSide,
+      leagueLabel: "NBA",
+      matchLabel: status === "live"
+        ? `${m.status?.periodLabel || "LIVE"} ${m.status?.displayClock || ""}`.trim()
+        : "",
+      statusLabel: status === "upcoming"
+        ? (kickoffTxt || m.status?.shortDetail || "Scheduled")
+        : (m.status?.shortDetail || "Final"),
+      venue: m.venue?.city || m.venue?.fullName || "",
+      result: status === "finished"
+        ? (m.status?.shortDetail || "Final")
+        : (m.status?.detail || ""),
+      link: espnNbaCenterLink(m),
+      liveSources: sources,
+      onPlayLive: sources?.length > 0
+        ? () => setPlayingLive({
+          title: `${m.away?.name || awaySide.code} vs ${m.home?.name || homeSide.code}`,
+          section: "NBA",
+          scorecardMatchId: m.gameId || "",
+          scorecardSport: "basketball",
+          sources,
+          poster: matchedEntry?.poster || null,
+        })
+        : null,
+    };
+  };
+
+  const nbaLiveCards = (nbaAll.live || []).map((m) => nbaToMatchCard(m, "live"));
+  const nbaRecentCards = (nbaAll.recent || []).slice(0, 8).map((m) => nbaToMatchCard(m, "finished"));
+  const nbaUpcomingCards = (nbaAll.upcoming || []).slice(0, 6).map((m) => nbaToMatchCard(m, "upcoming"));
 
   // ── Classify WT20 ──────────────────────────────────────────────────────────
   const wt20Live = wt20All.filter(m => m.live);
@@ -670,7 +743,7 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
     .map((m) => cbToMatchCard(m, "finished"));
 
   // ── Live count for badge ───────────────────────────────────────────────────
-  const liveCount = indiaLive.length + wt20Live.length + cbLiveCards.length + fbLiveCards.length;
+  const liveCount = indiaLive.length + wt20Live.length + cbLiveCards.length + fbLiveCards.length + nbaLiveCards.length;
 
   // ── Build live+today cards ─────────────────────────────────────────────────
   // Each match builds ONE home object + ONE away object together, so the
@@ -746,6 +819,8 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
     }),
     // Football live matches (ESPN)
     ...fbLiveCards,
+    // NBA live games (ESPN)
+    ...nbaLiveCards,
     // Cricbuzz live matches (all leagues & internationals)
     ...cbLiveCards,
   ];
@@ -882,7 +957,22 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
     ...cbRecentCards,
     // Football recent Full-Time results (ESPN)
     ...fbRecentCards.slice(0, 4),
+    // NBA recent Final results (ESPN)
+    ...nbaRecentCards.slice(0, 4),
   ];
+
+  const allNbaSectionCards = [
+    ...nbaLiveCards,
+    ...nbaRecentCards,
+    ...nbaUpcomingCards,
+  ];
+  const visibleNbaCards = nbaFilter === "live"
+    ? nbaLiveCards
+    : nbaFilter === "ft"
+      ? nbaRecentCards
+      : nbaFilter === "upcoming"
+        ? nbaUpcomingCards
+        : allNbaSectionCards;
 
   const allFootballSectionCards = [
     ...fbLiveCards,
@@ -901,8 +991,9 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
   const showScheduled = scheduledCards.length > 0;
   const showResults = recentResults.length > 0;
   const showFootball = allFootballSectionCards.length > 0;
+  const showNba = allNbaSectionCards.length > 0;
 
-  if (!showLive && !showScheduled && !showResults && !showFootball) return null;
+  if (!showLive && !showScheduled && !showResults && !showFootball && !showNba) return null;
 
   return (
     <div className="space-y-8">
@@ -944,6 +1035,41 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {visibleFootballCards.slice(0, 9).map((c) => <MatchCard key={`sec-${c.id}`} {...c} />)}
+          </div>
+        </div>
+      )}
+
+      {showNba && (
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <h2 className="flex items-center gap-2.5 text-lg sm:text-[22px] font-bold text-white tracking-tight">
+              <span aria-hidden="true">🏀</span>
+              NBA · Live &amp; Scores
+            </h2>
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+              {[
+                { id: "all", label: `All ${allNbaSectionCards.length}` },
+                ...(nbaLiveCards.length > 0 ? [{ id: "live", label: `Live ${nbaLiveCards.length}` }] : []),
+                ...(nbaRecentCards.length > 0 ? [{ id: "ft", label: `Final ${nbaRecentCards.length}` }] : []),
+                ...(nbaUpcomingCards.length > 0 ? [{ id: "upcoming", label: `Upcoming ${nbaUpcomingCards.length}` }] : []),
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setNbaFilter(t.id)}
+                  className={`flex-none px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                    nbaFilter === t.id
+                      ? "bg-orange-500 border-orange-400 text-white"
+                      : "bg-white/[0.04] border-white/[0.08] text-gray-300 hover:bg-white/10"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {visibleNbaCards.slice(0, 9).map((c) => <MatchCard key={`sec-${c.id}`} {...c} />)}
           </div>
         </div>
       )}

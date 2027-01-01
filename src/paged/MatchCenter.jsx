@@ -15,6 +15,7 @@ import {
   parseRecentOverBalls,
 } from "../utils/cricbuzz";
 import FootballScorecardView from "../components/live/FootballScorecardView";
+import NbaScorecardView from "../components/live/NbaScorecardView";
 import { codeForTeam, teamCrest } from "../utils/teamCrest";
 
 const API_BASE = backendUrl;
@@ -3037,12 +3038,21 @@ export default function MatchCenter() {
   });
 
   const isFootball = payload?.sport === "football";
+  const isNba      = payload?.sport === "basketball" || payload?.sport === "nba";
   const isWt20     = payload?.type  === "wt20";
-  const accent     = isFootball ? "#34d399" : isWt20 ? ECB_RED : ECB_RED;
-  const sportLabel = isFootball ? (payload.leagueLabel ? `⚽ ${payload.leagueLabel}` : "⚽ Football") : isWt20 ? "♀ ICC WT20 WC 2026" : "🏏 India Cricket";
+  const accent     = isFootball ? "#34d399" : isNba ? "#fb923c" : ECB_RED;
+  const sportLabel = isFootball
+    ? (payload.leagueLabel ? `⚽ ${payload.leagueLabel}` : "⚽ Football")
+    : isNba
+      ? (payload.leagueLabel ? `🏀 ${payload.leagueLabel}` : "🏀 NBA")
+      : isWt20
+        ? "♀ ICC WT20 WC 2026"
+        : "🏏 India Cricket";
   const ambientBg  = isFootball
     ? "radial-gradient(ellipse 50% 28% at 50% 0%,rgba(52,211,153,0.1) 0%,transparent 50%)"
-    : "radial-gradient(ellipse 50% 28% at 50% 0%,rgba(0,27,78,0.5) 0%,transparent 50%)";
+    : isNba
+      ? "radial-gradient(ellipse 50% 28% at 50% 0%,rgba(251,146,60,0.12) 0%,transparent 50%)"
+      : "radial-gradient(ellipse 50% 28% at 50% 0%,rgba(0,27,78,0.5) 0%,transparent 50%)";
 
   // A slug still being looked up isn't a broken link — don't flash an error at
   // the reader, or hand a crawler one while the fixture is still loading.
@@ -3074,9 +3084,15 @@ export default function MatchCenter() {
   const displayHome = payload.homeCode || titleParts[0] || "Match";
   const displayAway = payload.awayCode || titleParts[1] || "";
   const matchTitle = displayAway ? `${displayHome} vs ${displayAway}` : displayHome;
-  const league     = payload.leagueLabel || payload.seriesText || (isFootball ? 'Football' : 'Cricket');
+  const league     = payload.leagueLabel || payload.seriesText || (isFootball ? 'Football' : isNba ? 'NBA' : 'Cricket');
   const seoTitle   = `${matchTitle} — Live Score, Scorecard & Result | ${league}`;
-  const seoDesc    = `${matchTitle} live score and full scorecard for ${league}. ${isFootball ? "Match stats, timeline, lineups and full-time result." : "Ball-by-ball updates, innings breakdown, squads and match result."}`;
+  const seoDesc    = `${matchTitle} live score and full scorecard for ${league}. ${
+    isFootball
+      ? "Match stats, timeline, lineups and full-time result."
+      : isNba
+        ? "Quarter-by-quarter linescores, box score, team stats and conference standings."
+        : "Ball-by-ball updates, innings breakdown, squads and match result."
+  }`;
 
   return (
     <div className="min-h-dvh bg-gray-950 text-white font-sans overflow-x-hidden">
@@ -3095,7 +3111,7 @@ export default function MatchCenter() {
           name: `${matchTitle} — ${league}`,
           description: seoDesc,
           url: absUrl(canonicalPath),
-          sport: isFootball ? 'Football' : 'Cricket',
+          sport: isFootball ? 'Football' : isNba ? 'Basketball' : 'Cricket',
           eventStatus: matchState.isLive
             ? 'https://schema.org/EventScheduled'
             : 'https://schema.org/EventScheduled',
@@ -3177,6 +3193,9 @@ export default function MatchCenter() {
         )}
         {payload.sport === "football" && (payload.type === "espn_football" || payload.type === "espn") && payload.matchId && (
           <FootballScorecardView gameId={payload.matchId} onMatchState={setMatchState} />
+        )}
+        {isNba && payload.matchId && (
+          <NbaScorecardView gameId={payload.matchId} onMatchState={setMatchState} />
         )}
         {payload.sport === "football" && payload.type === "fifa" && payload.matchId && (
           <FifaMatchCenter matchId={payload.matchId} onMatchState={setMatchState} />

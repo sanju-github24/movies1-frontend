@@ -9,8 +9,10 @@ import {
   parseRecentOverBalls,
 } from "../../utils/cricbuzz";
 import { espnFootballCenterLink } from "../../utils/football";
+import { espnNbaCenterLink } from "../../utils/nba";
 import HighlightPlayer from "../HighlightPlayer";
 import FootballScorecardView from "./FootballScorecardView";
+import NbaScorecardView from "./NbaScorecardView";
 import { codeForTeam, teamCrest } from "../../utils/teamCrest";
 
 function TeamBadgeSmall({ team, shortCode }) {
@@ -67,8 +69,10 @@ function formatTeamInningsSummary(team, inningsList = []) {
  */
 export default function HotstarScorecardPanel({ matchId, sport = "cricket", matchMeta = null, onClose, onNavigateToCenter }) {
   const isFootball = sport === "football";
+  const isNba = sport === "basketball" || sport === "nba";
+  const isExternalEspn = isFootball || isNba;
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(!isFootball);
+  const [loading, setLoading] = useState(!isExternalEspn);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState("scorecard");
   const [selInningsId, setSelInningsId] = useState(null);
@@ -76,14 +80,14 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
   const [hiModal, setHiModal] = useState(null);
 
   useEffect(() => {
-    if (isFootball) return undefined;
+    if (isExternalEspn) return undefined;
     let alive = true;
     fetchMovieboxCricketHighlights().then((items) => { if (alive && items?.length) setMbHighlights(items); }).catch(() => {});
     return () => { alive = false; };
-  }, [isFootball]);
+  }, [isExternalEspn]);
 
   const load = useCallback(async (silent = false) => {
-    if (!matchId || isFootball) return;
+    if (!matchId || isExternalEspn) return;
     if (!silent) setLoading(true);
     setRefreshing(true);
     try {
@@ -99,10 +103,10 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
       setLoading(false);
       setRefreshing(false);
     }
-  }, [matchId, isFootball]);
+  }, [matchId, isExternalEspn]);
 
   useEffect(() => {
-    if (isFootball) return undefined;
+    if (isExternalEspn) return undefined;
     setData(null);
     setSelInningsId(null);
     load(false);
@@ -112,10 +116,12 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
       }
     }, 15_000);
     return () => clearInterval(id);
-  }, [load, isFootball]);
+  }, [load, isExternalEspn]);
 
-  if (isFootball) {
-    const fbCenterHref = matchMeta?.gameId ? espnFootballCenterLink(matchMeta) : espnFootballCenterLink({ gameId: matchId });
+  if (isExternalEspn) {
+    const centerHref = isNba
+      ? (matchMeta?.gameId ? espnNbaCenterLink(matchMeta) : espnNbaCenterLink({ gameId: matchId }))
+      : (matchMeta?.gameId ? espnFootballCenterLink(matchMeta) : espnFootballCenterLink({ gameId: matchId }));
     return (
       <div
         className="flex flex-col h-full bg-[#0b0d13] text-white select-text"
@@ -124,16 +130,16 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
         <div className="px-4 py-3 border-b border-white/[0.07] bg-[#0e1119] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <h2 className="text-[15px] font-bold text-white truncate">
-              {matchMeta?.name || "Football Scorecard"}
+              {matchMeta?.name || (isNba ? "NBA Box Score" : "Football Scorecard")}
             </h2>
             {matchMeta?.league?.name && (
               <p className="text-xs text-gray-400 truncate">{matchMeta.league.name}</p>
             )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {fbCenterHref && (
+            {centerHref && (
               <Link
-                to={fbCenterHref}
+                to={centerHref}
                 onClick={() => onNavigateToCenter?.()}
                 className="min-h-9 px-2.5 rounded-full bg-white/[0.07] hover:bg-white/15 text-[11px] font-semibold text-gray-200 inline-flex items-center gap-1"
               >
@@ -152,7 +158,9 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
           </div>
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4">
-          <FootballScorecardView gameId={matchId} compact />
+          {isNba
+            ? <NbaScorecardView gameId={matchId} compact />
+            : <FootballScorecardView gameId={matchId} compact />}
         </div>
       </div>
     );
