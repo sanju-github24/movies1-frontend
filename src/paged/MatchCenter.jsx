@@ -12,7 +12,6 @@ import {
   fetchCricbuzzScorecard,
   fetchMovieboxCricketHighlights,
   matchHighlightsForCricbuzzMatch,
-  matchHighlightsForSeries,
   parseRecentOverBalls,
 } from "../utils/cricbuzz";
 import FootballScorecardView from "../components/live/FootballScorecardView";
@@ -2407,10 +2406,7 @@ function CricbuzzMatchCenter({ matchId, initialData = null, onMatchState }) {
     team1: t1,
     team2: t2,
   };
-  const exactHighlights = matchHighlightsForCricbuzzMatch(scMatchMeta, mbHighlights);
-  const scHighlights = exactHighlights.length > 0
-    ? exactHighlights
-    : matchHighlightsForSeries({ seriesName: header.seriesName || "", matches: [scMatchMeta] }, mbHighlights);
+  const scHighlights = matchHighlightsForCricbuzzMatch(scMatchMeta, mbHighlights);
 
   return (
     <div className="space-y-4">
@@ -2499,7 +2495,14 @@ function CricbuzzMatchCenter({ matchId, initialData = null, onMatchState }) {
                 >
                   <div className="relative aspect-video bg-black/70">
                     {clip.cover && (
-                      <img src={clip.cover} alt={clip.title} className="w-full h-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
+                      <img
+                        src={clip.cover}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={(ev) => { ev.currentTarget.style.display = "none"; }}
+                      />
                     )}
                     <div className="absolute inset-0 bg-black/30 flex items-center justify-center group-hover:bg-black/15 transition">
                       <PlayCircle className="w-10 h-10 text-white drop-shadow" />

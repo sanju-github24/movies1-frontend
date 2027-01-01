@@ -5,7 +5,6 @@ import {
   fetchCricbuzzScorecard,
   fetchMovieboxCricketHighlights,
   matchHighlightsForCricbuzzMatch,
-  matchHighlightsForSeries,
   cricbuzzMatchCenterLink,
   parseRecentOverBalls,
 } from "../../utils/cricbuzz";
@@ -199,10 +198,7 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
     team1: t1,
     team2: t2,
   };
-  const exactPanelHi = matchHighlightsForCricbuzzMatch(panelMatchMeta, mbHighlights);
-  const panelHighlights = exactPanelHi.length > 0
-    ? exactPanelHi
-    : matchHighlightsForSeries({ seriesName: panelMatchMeta.seriesName, matches: [panelMatchMeta] }, mbHighlights);
+  const panelHighlights = matchHighlightsForCricbuzzMatch(panelMatchMeta, mbHighlights);
 
   return (
     <div
@@ -405,7 +401,15 @@ export default function HotstarScorecardPanel({ matchId, sport = "cricket", matc
                     className="w-full flex items-center gap-3 rounded-xl bg-[#11141c] border border-white/[0.08] hover:border-amber-400/40 p-2 text-left transition cursor-pointer"
                   >
                     <div className="relative w-24 aspect-video rounded-lg overflow-hidden bg-black/70 shrink-0">
-                      {clip.cover && <img src={clip.cover} alt={clip.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />}
+                      {clip.cover && (
+                        <img
+                          src={clip.cover}
+                          alt=""
+                          className="w-full h-full object-cover"
+                          referrerPolicy="no-referrer"
+                          onError={(ev) => { ev.currentTarget.style.display = "none"; }}
+                        />
+                      )}
                       <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
                         <Play className="w-4 h-4 text-white fill-current" />
                       </div>

@@ -349,7 +349,7 @@ export function joinSeriesWithStreams(seriesList = [], streamEntries = []) {
   });
 }
 
-const NOISE_HIGHLIGHT_RE = /\b(?:press conference|podcast|rumours?|infrastruct|baithandbol|unfair to|kapil dev|cm\b|political|headbands|secret second jobs|ranking the top 10)\b/i;
+const NOISE_HIGHLIGHT_RE = /\b(?:press conference|podcast|rumours?|infrastruct|baithandbol|unfair to|kapil dev|cm\b|political|headbands|secret second jobs|ranking the top 10|today sports events|vikrant\s*gupta|aakashvani|mohammad shami|shreyas iyer pc)\b/i;
 
 const ORDINAL_WORDS = {
   first: "1", one: "1", "01": "1",
@@ -438,10 +438,10 @@ export function matchHighlightsForCricbuzzMatch(cbMatch, highlights = []) {
     if (cbQual.isWomen !== hQual.isWomen) continue;
     if (cbQual.isU19 !== hQual.isU19) continue;
 
-    const normHay = normTeamStr(rawHay);
-    const fused = hasFusedVsCode(rawHay, t1, t2);
-    const hit1 = fused || textMatchesAnyTerm(normHay, t1Terms);
-    const hit2 = fused || textMatchesAnyTerm(normHay, t2Terms);
+    const normTitle = normTeamStr(title);
+    const fused = hasFusedVsCode(title, t1, t2);
+    const hit1 = fused || textMatchesAnyTerm(normTitle, t1Terms);
+    const hit2 = fused || textMatchesAnyTerm(normTitle, t2Terms);
     if (!hit1 || !hit2) continue;
 
     const hFmt = extractFormatKeyword(title);

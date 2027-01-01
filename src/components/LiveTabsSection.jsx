@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
-import { Radio, Clock3, Play, ExternalLink, AlertCircle, ClipboardList, ChevronRight, Calendar, Film } from "lucide-react";
+import { Radio, Clock3, Play, ExternalLink, AlertCircle, ClipboardList, ChevronRight, Calendar } from "lucide-react";
 import LiveViewer from "./LiveViewer";
 import HighlightPlayer from "./HighlightPlayer";
 import { TeamsPoster } from "./CricfyLiveSection";
@@ -18,7 +18,6 @@ import {
   joinSeriesWithStreams,
   fetchMovieboxCricketHighlights,
   matchHighlightsForCricbuzzMatch,
-  matchHighlightsForSeries,
   cricbuzzMatchCenterLink,
   cricbuzzTeamLogo,
 } from "../utils/cricbuzz";
@@ -284,14 +283,6 @@ const formatSeriesKickoff = (startMs, fallbackDate) => {
   return fallbackDate || "Scheduled";
 };
 
-const formatDurationBadge = (secs) => {
-  const s = Math.max(0, Math.floor(Number(secs) || 0));
-  if (!s) return "";
-  const m = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${m}:${String(rem).padStart(2, "0")}`;
-};
-
 const SeriesMatchCard = ({ match, onWatch, onPlayHighlight }) => {
   const t1Name = match.team1?.name || match.team1?.shortName || "TBA";
   const t2Name = match.team2?.name || match.team2?.shortName || "TBA";
@@ -407,8 +398,8 @@ const SeriesMatchCard = ({ match, onWatch, onPlayHighlight }) => {
               className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
               title={highlights[0].title}
             >
-              <Film className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Highlights{highlights.length > 1 ? ` (${highlights.length})` : ""}</span>
+              <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+              <span>Watch Highlights{highlights.length > 1 ? ` (${highlights.length})` : ""}</span>
             </button>
           )}
         </div>
@@ -764,15 +755,22 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
       _entry: e,
     }));
     const joined = joinSeriesWithStreams(rawSeries, streamPool);
-    if (!mbHighlights.length) return joined;
-    return joined.map((ser) => ({
-      ...ser,
-      seriesHighlights: matchHighlightsForSeries(ser, mbHighlights),
-      matches: ser.matches.map((m) => ({
+    return joined.map((ser) => {
+      const matches = ser.matches.map((m) => ({
         ...m,
-        highlights: matchHighlightsForCricbuzzMatch(m, mbHighlights),
-      })),
-    }));
+        highlights: mbHighlights.length ? matchHighlightsForCricbuzzMatch(m, mbHighlights) : [],
+      }));
+      // Put live first, then playable/highlight matches, then upcoming chronologically
+      matches.sort((a, b) => {
+        if (a.isLive !== b.isLive) return a.isLive ? -1 : 1;
+        const aReady = (a.hasStream ? 2 : 0) + (a.highlights.length > 0 ? 1 : 0);
+        const bReady = (b.hasStream ? 2 : 0) + (b.highlights.length > 0 ? 1 : 0);
+        if (aReady !== bReady) return bReady - aReady;
+        if (a.isUpcoming !== b.isUpcoming) return a.isUpcoming ? -1 : 1;
+        return (a.startDate || a.endDate || 0) - (b.startDate || b.endDate || 0);
+      });
+      return { ...ser, matches };
+    });
   }, [cricbuzzData, live, soon, mbHighlights]);
 
   const seriesTabs = useMemo(() => {
@@ -969,47 +967,6 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
                       />
                     ))}
                   </div>
-                  {ser.seriesHighlights?.length > 0 && (
-                    <div className="pt-1">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300 mb-2">
-                        <Film className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Series Highlights ({ser.seriesHighlights.length})</span>
-                      </div>
-                      <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none">
-                        {ser.seriesHighlights.slice(0, 8).map((clip) => (
-                          <button
-                            key={clip.subjectId}
-                            type="button"
-                            onClick={() => setPlayingHighlight({
-                              subjectId: clip.subjectId,
-                              title: clip.title,
-                              poster: clip.cover || "",
-                            })}
-                            className="flex-none w-52 sm:w-56 rounded-xl bg-white/[0.03] border border-white/[0.08] hover:border-amber-400/40 overflow-hidden text-left transition cursor-pointer group"
-                          >
-                            <div className="relative aspect-video bg-black/60">
-                              {clip.cover && (
-                                <img src={clip.cover} alt={clip.title} className="w-full h-full object-cover" loading="lazy" referrerPolicy="no-referrer" />
-                              )}
-                              <div className="absolute inset-0 bg-black/30 flex items-center justify-center group-hover:bg-black/15 transition">
-                                <span className="w-9 h-9 rounded-full bg-amber-500 text-black flex items-center justify-center shadow-lg">
-                                  <Play className="w-4 h-4 fill-current ml-0.5" aria-hidden="true" />
-                                </span>
-                              </div>
-                              {clip.duration > 0 && (
-                                <span className="absolute bottom-1.5 right-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                                  {formatDurationBadge(clip.duration)}
-                                </span>
-                              )}
-                            </div>
-                            <p className="p-2 text-[11px] font-semibold text-gray-200 line-clamp-2 leading-snug">
-                              {clip.title}
-                            </p>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               );
             })}
