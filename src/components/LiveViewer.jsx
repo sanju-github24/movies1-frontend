@@ -5,6 +5,7 @@ import AnchorPlayer from "./AnchorPlayer";
 import ServerChipsRow from "./live/ServerChipsRow";
 import HotstarScorecardPanel from "./live/HotstarScorecardPanel";
 import { fetchCricbuzzMatches, matchCricbuzzToFixture } from "../utils/cricbuzz";
+import { fetchFootballMatches, matchFootballToFixture } from "../utils/football";
 import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSources";
 import { startLiveStreamTracking, stopLiveStreamTracking } from "../utils/analytics";
 import { pickNextServerIndex, sendLiveProblemReport, fetchMoreLiveMatches, findLiveMatchForParty } from "../utils/livePlayerHelpers";
@@ -48,7 +49,7 @@ function prioritizeWillowAlt(items) {
 
 const LiveViewer = ({
   open, title, src, sources, poster, streamType = "", section = "",
-  matchContext = "", scheduledStartMs = null, initialPartyCode = "", scorecardMatchId = "", onClose,
+  matchContext = "", scheduledStartMs = null, initialPartyCode = "", scorecardMatchId = "", scorecardSport = "", onClose,
   showWatermark = true, watermarkPosition = "top-right", watermarkSrc = "/brand/watermark.svg",
   watermarkOpacity = 0.45, watermarkTopOffset = "18%",
 }) => {
@@ -115,7 +116,7 @@ const LiveViewer = ({
       return undefined;
     }
     if (scorecardMatchId) {
-      setMatchedScorecard({ matchId: String(scorecardMatchId), match: null });
+      setMatchedScorecard({ matchId: String(scorecardMatchId), sport: scorecardSport || "cricket", match: null });
       return undefined;
     }
     const checkSports = effStreamType === "live_sports"
@@ -127,13 +128,28 @@ const LiveViewer = ({
       return undefined;
     }
     let alive = true;
-    fetchCricbuzzMatches().then((payload) => {
-      if (!alive || !payload) return;
-      const hit = matchCricbuzzToFixture(effTitle, payload);
-      setMatchedScorecard(hit?.matchId ? { matchId: String(hit.matchId), match: hit } : null);
+    Promise.all([
+      fetchCricbuzzMatches().catch(() => null),
+      fetchFootballMatches().catch(() => null),
+    ]).then(([cbPayload, fbPayload]) => {
+      if (!alive) return;
+      const fbHit = scorecardSport === "football" || !cbPayload
+        ? matchFootballToFixture(effTitle, fbPayload)
+        : null;
+      if (fbHit?.gameId) {
+        setMatchedScorecard({ matchId: String(fbHit.gameId), sport: "football", match: fbHit });
+        return;
+      }
+      const cbHit = cbPayload ? matchCricbuzzToFixture(effTitle, cbPayload) : null;
+      if (cbHit?.matchId) {
+        setMatchedScorecard({ matchId: String(cbHit.matchId), sport: "cricket", match: cbHit });
+        return;
+      }
+      const fallbackFb = fbPayload ? matchFootballToFixture(effTitle, fbPayload) : null;
+      setMatchedScorecard(fallbackFb?.gameId ? { matchId: String(fallbackFb.gameId), sport: "football", match: fallbackFb } : null);
     }).catch(() => {});
     return () => { alive = false; };
-  }, [open, isTvMode, scorecardMatchId, effStreamType, effSection, effTitle]);
+  }, [open, isTvMode, scorecardMatchId, scorecardSport, effStreamType, effSection, effTitle]);
   const partyReactions = usePartyReactions(party.sendReaction, { simpleEffects: isLowTv });
   useEffect(() => {
     party.setReactionListener((items) => partyReactions.pushReactions(items));
@@ -668,6 +684,7 @@ const LiveViewer = ({
         <div className="flex-1 min-h-0 w-full lg:flex-none lg:w-[400px] xl:w-[430px] lg:h-full border-t lg:border-t-0 lg:border-l border-white/10 overflow-hidden">
           <HotstarScorecardPanel
             matchId={matchedScorecard.matchId}
+            sport={matchedScorecard.sport || scorecardSport || "cricket"}
             matchMeta={matchedScorecard.match}
             onClose={() => setScorecardOpen(false)}
             onNavigateToCenter={() => {

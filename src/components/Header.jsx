@@ -41,10 +41,6 @@ function encodeMatchHash(payload) {
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 const API_BASE = backendUrl;
-const FIFA_API_BASE    = "https://api.fifa.com/api/v3";
-const FIFA_COMPETITION = "17";
-const FIFA_SEASON      = "285023";
-const FIFA_STAGE       = "289273";
 const WT20_SERIES_ID   = "12672";
 
 // ─── FLAGS / HELPERS ──────────────────────────────────────────────────────────
@@ -53,15 +49,8 @@ const ICC_FLAGS = {
   PAK:"🇵🇰",NZ:"🇳🇿",WI:"🏴",SCO:"🏴󠁧󠁢󠁳󠁣󠁴󠁿",IRE:"🇮🇪",BAN:"🇧🇩",NED:"🇳🇱",
 };
 function getFlag(c) { return ICC_FLAGS[c] || "🏏"; }
-function getFifaFlag(code) { return `https://api.fifa.com/api/v3/picture/flags-sq-1/${code}`; }
 const BCCI_FMT = { "One Day D/N":"ODI","One Day":"ODI","T20":"T20I","Test":"Test","Test D/N":"Test" };
 function bcciFmt(t) { return BCCI_FMT[t] || t || "MATCH"; }
-function fifaName(t) { return t?.TeamName?.find(x=>x.Locale==="en-GB")?.Description||t?.Abbreviation||""; }
-function fifaStatus(m) {
-  if (m.MatchStatus===3) return "live";
-  if (m.HomeTeamScore!==null&&m.HomeTeamScore!==undefined) return "finished";
-  return "upcoming";
-}
 
 // ─── LIVE SPORTS HOOK ─────────────────────────────────────────────────────────
 function useLiveSports() {
@@ -117,7 +106,7 @@ function useLiveSports() {
           }),
         }));
       }
-    } catch {}
+    } catch { /* non-fatal football score fetch */ }
 
     /* Anything watchable right now on FanCode or SonyLiv.
        BCCI and WT20 above say which matches exist; these say which ones this
@@ -201,41 +190,41 @@ function useLiveSports() {
           });
         });
       }
-    } catch {}
+    } catch { /* non-fatal football score fetch */ }
 
-    // FIFA WC 2026
+    // Football (ESPN live matches across EPL, Championship, La Liga, etc.)
     try {
-      const r = await fetch(
-        `${FIFA_API_BASE}/calendar/matches?language=en&idCompetition=${FIFA_COMPETITION}&idSeason=${FIFA_SEASON}&idStage=${FIFA_STAGE}&count=400`,
-        { headers: { Accept:"application/json" } }
-      );
+      const r = await fetch(`${API_BASE}/api/football/matches`, { signal: AbortSignal.timeout?.(6000) });
       if (r.ok) {
         const j = await r.json();
-        (j.Results||[]).filter(m=>fifaStatus(m)==="live").forEach(m => {
-          const h=m.Home, a=m.Away;
+        (j.live || []).slice(0, 6).forEach((m) => {
           out.push({
-            id: `fifa-${m.IdMatch}`,
-            sport: "football", type: "fifa",
-            badge: "FIFA WC",
-            homeCode: h?.Abbreviation||fifaName(h)||"—",
-            awayCode: a?.Abbreviation||fifaName(a)||"—",
-            homeFlagUrl: getFifaFlag(h?.IdCountry),
-            awayFlagUrl: getFifaFlag(a?.IdCountry),
-            homeScore: m.HomeTeamScore??null,
-            awayScore: m.AwayTeamScore??null,
+            id: `fb-${m.gameId}`,
+            sport: "football",
+            type: "espn_football",
+            badge: m.league?.abbreviation || m.league?.name || "Football",
+            homeCode: m.home?.abbreviation || m.home?.shortName || "—",
+            awayCode: m.away?.abbreviation || m.away?.shortName || "—",
+            homeFlagUrl: m.home?.logo || null,
+            awayFlagUrl: m.away?.logo || null,
+            homeScore: m.home?.score ?? null,
+            awayScore: m.away?.score ?? null,
             homeOvers: "",
             striker: "",
-            status: m.MatchTime||"",
+            status: m.status?.displayClock || m.status?.shortDetail || "",
             hash: encodeMatchHash({
-              sport:"football", type:"fifa",
-              homeCode: h?.Abbreviation||fifaName(h)||"—",
-              awayCode: a?.Abbreviation||fifaName(a)||"—",
-              matchId: m.IdMatch,
+              sport: "football",
+              type: "espn_football",
+              homeCode: m.home?.abbreviation || m.home?.shortName || "—",
+              awayCode: m.away?.abbreviation || m.away?.shortName || "—",
+              leagueLabel: m.league?.name || "Football",
+              title: `${m.home?.name || ""} vs ${m.away?.name || ""}`,
+              matchId: m.gameId,
             }),
           });
         });
       }
-    } catch {}
+    } catch { /* non-fatal football score fetch */ }
 
     /* Enrich every home hero match with its matching JSON feed streams (so clicking
        plays the actual JSON match in LiveViewer instead of opening Match Centre),

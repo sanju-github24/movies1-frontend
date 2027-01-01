@@ -12,6 +12,7 @@ import HighlightPlayer from "../components/HighlightPlayer";
 import CricfyLiveSection from "../components/CricfyLiveSection";
 import { fetchBcciHighlightsList, matchBcciHighlightVideo } from "../utils/bcciHighlights";
 import { fetchCricbuzzMatches, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
+import { fetchFootballMatches, espnFootballCenterLink } from "../utils/football";
 import { teamCrest } from "../utils/teamCrest";
 
 function encodeMatchHash(payload) {
@@ -32,10 +33,6 @@ function encodeMatchHash(payload) {
 
 
 const API_BASE = backendUrl;
-const FIFA_API_BASE = "https://api.fifa.com/api/v3";
-const FIFA_COMPETITION = "17";
-const FIFA_SEASON = "285023";
-const FIFA_STAGE = "289273";
 const WT20_SERIES_ID = "12672";
 
 
@@ -112,36 +109,6 @@ async function fetchIndiaHighlights(smMatchId) {
   }
 }
 
-// ─── FIFA HIGHLIGHTS ──────────────────────────────────────────────────────────
-const FIFA_VIDEOS_API = "https://cxm-api.fifa.com/fifaplusweb/api/sections/matchdetails/videos";
-
-async function fetchFifaHighlight(matchId, stageId = FIFA_STAGE) {
-  if (!matchId) return null;
-  const k = `fifa_highlight_${matchId}`;
-  const cached = getCached(k);
-  if (cached !== undefined && cached !== null) return cached;
-
-  try {
-    const url = `${FIFA_VIDEOS_API}?locale=en&competitionId=${FIFA_COMPETITION}&seasonId=${FIFA_SEASON}&stageId=${stageId}&matchId=${matchId}`;
-    const res = await fetch(url, { headers: { Accept: "application/json" } });
-    if (!res.ok) return null;
-    const json = await res.json();
-    const items = json?.vodVideosBaseCarousel?.items || [];
-    if (!items.length) { setCache(k, null); return null; }
-    const vid = items.find(v => !/sign language/i.test(v.title || "")) || items[0];
-    const highlight = {
-      title: vid.title,
-      thumbnail: vid.image?.src || null,
-      watchPath: vid.readMorePageUrl || null,
-    };
-    setCache(k, highlight);
-    return highlight;
-  } catch (e) {
-    console.error("[fifa highlight] fetch failed", matchId, e);
-    return null;
-  }
-}
-
 // ─── IPL HIGHLIGHTS ───────────────────────────────────────────────────────────
 // Fetches all highlight videos for one IPL 2026 match via the backend proxy.
 async function fetchIplMatchHighlights(smMatchId) {
@@ -175,22 +142,11 @@ async function fetchIplMatchHighlights(smMatchId) {
 
 
 
-// ─── FIFA / MISC HELPERS ──────────────────────────────────────────────────────
+// ─── MISC HELPERS ────────────────────────────────────────────────────────────
 const ICC_FLAGS = {
   ENG: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", SL: "🇱🇰", AUS: "🇦🇺", IND: "🇮🇳", AFG: "🇦🇫", SA: "🇿🇦",
   PAK: "🇵🇰", NZ: "🇳🇿", WI: "🏴", SCO: "🏴󠁧󠁢󠁳󠁣󠁴󠁿", IRE: "🇮🇪", BAN: "🇧🇩", NED: "🇳🇱",
 };
-function getFifaFlag(code) { return `https://api.fifa.com/api/v3/picture/flags-sq-1/${code}`; }
-function fifaAbbr(t) { return t?.Abbreviation || t?.TeamName?.find(x => x.Locale === "en-GB")?.Description || ""; }
-function fmtIST(d) {
-  try { return new Date(d).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }); }
-  catch { return ""; }
-}
-function getFifaStatus(m) {
-  if (m.MatchStatus === 3) return "live";
-  if (m.HomeTeamScore !== null && m.HomeTeamScore !== undefined) return "finished";
-  return "upcoming";
-}
 
 // ─── SIDE BUILDER ─────────────────────────────────────────────────────────────
 // Bundles code + name + logo + score + overs into ONE object per team so a
@@ -285,42 +241,21 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
   const showFootballScores = sport === "football" && (isLive || isFinished) && home.score !== null && home.score !== undefined;
 
   const [playerModal, setPlayerModal] = useState(null); // { src } when open
-  const [streamLoading, setStreamLoading] = useState(false);
 
-  const openHighlight = async (e, vid) => {
+  const openHighlight = (e, vid) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!vid) return;
+    if (!vid || sport === "football") return;
 
-    // BCCI cricket highlights (from bcci.tv highlights row or legacy smMatchId) play natively in VideoPlayer
-    if (sport !== "football") {
-      const watchUrl = vid.pageUrl
-        ? vid.pageUrl
-        : vid.shortCode
-          ? `https://www.bcci.tv/bccilink/videos/${vid.shortCode}`
-          : vid.urlSegment
-            ? `https://www.bcci.tv/videos/${vid.urlSegment}`
-            : null;
-      if (!watchUrl) return;
-      setPlayerModal({ page: watchUrl, title: vid.title || "Match Highlights", poster: vid.thumbnail || "" });
-      return;
-    }
-
-    const watchUrl = vid.watchPath ? `https://www.fifa.com${vid.watchPath}` : null;
-    if (!watchUrl || streamLoading) return;
-    setStreamLoading(true);
-    try {
-      const res = await fetch(
-        `${API_BASE}/api/get-stream?url=${encodeURIComponent(watchUrl)}`
-      );
-      const json = await res.json();
-      if (res.ok && json.success && json.url) {
-        setPlayerModal({ stream: json.url, title: vid.title || "Highlights", poster: vid.thumbnail || "" });
-        setStreamLoading(false);
-        return;
-      }
-    } catch { }
-    setStreamLoading(false);
+    const watchUrl = vid.pageUrl
+      ? vid.pageUrl
+      : vid.shortCode
+        ? `https://www.bcci.tv/bccilink/videos/${vid.shortCode}`
+        : vid.urlSegment
+          ? `https://www.bcci.tv/videos/${vid.urlSegment}`
+          : null;
+    if (!watchUrl) return;
+    setPlayerModal({ page: watchUrl, title: vid.title || "Match Highlights", poster: vid.thumbnail || "" });
   };
 
   // Pick the single "best" clip to show in the card footer
@@ -421,23 +356,19 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
           {bestClip ? (
             <button
               onClick={e => openHighlight(e, bestClip)}
-              disabled={streamLoading}
-              className="w-full flex items-center gap-2.5 px-3 py-2 border-t border-white/[0.06] text-left hover:bg-white/[0.03] transition-colors disabled:opacity-70"
+              className="w-full flex items-center gap-2.5 px-3 py-2 border-t border-white/[0.06] text-left hover:bg-white/[0.03] transition-colors"
             >
               <div className="relative w-12 h-8 rounded-md overflow-hidden shrink-0 bg-white/5 border border-white/10">
                 {bestClip.thumbnail && (
                   <img src={bestClip.thumbnail} alt="" className="w-full h-full object-cover" />
                 )}
                 <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                  {streamLoading
-                    ? <div className="w-4 h-4 rounded-full border-2 border-t-transparent animate-spin" style={{ borderColor: `${accent}40`, borderTopColor: accent }} />
-                    : <PlayCircle size={14} className="text-white" />
-                  }
+                  <PlayCircle size={14} className="text-white" />
                 </div>
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[8px] font-black uppercase tracking-wider" style={{ color: accent }}>
-                  {streamLoading ? "Extracting stream…" : "Watch Highlights"}
+                  Watch Highlights
                 </p>
                 <p className="text-[8px] text-gray-500 truncate">
                   {bestClip.title}
@@ -450,7 +381,9 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
               <span className="text-[8px] text-gray-600 font-bold truncate">
                 {result ? result : tossText ? `🪙 ${tossText}` : venue ? `📍 ${venue}` : ""}
               </span>
-              <span className="text-[8px] font-black uppercase shrink-0" style={{ color: accent }}>Match Info →</span>
+              <span className="text-[8px] font-black uppercase shrink-0" style={{ color: accent }}>
+                {sport === "football" ? "Scorecard →" : "Match Info →"}
+              </span>
             </div>
           )}
         </div>
@@ -463,13 +396,13 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
 // ─── LIVE NOW STRIP ───────────────────────────────────────────────────────────
 function LiveNowStrip({ hideCricfy = false }) {
   const [wt20All, setWt20All] = useState([]);
-  const [fifaAll, setFifaAll] = useState([]);
   const [indiaLive, setIndiaLive] = useState([]);
   const [indiaUpcoming, setIndiaUpcoming] = useState([]);
   const [indiaRecent, setIndiaRecent] = useState([]);
   const [indiaHighlights, setIndiaHighlights] = useState({});
-  const [fifaHighlights, setFifaHighlights] = useState({});
   const [cricbuzzAll, setCricbuzzAll] = useState({ live: [], recent: [], upcoming: [] });
+  const [footballAll, setFootballAll] = useState({ live: [], recent: [], upcoming: [] });
+  const [fbFilter, setFbFilter] = useState("all");
 
   // ── Load WT20 ──────────────────────────────────────────────────────────────
   const loadWt20 = useCallback(async () => {
@@ -485,18 +418,12 @@ function LiveNowStrip({ hideCricfy = false }) {
     } catch { }
   }, []);
 
-  // ── Load FIFA ──────────────────────────────────────────────────────────────
-  const loadFifa = useCallback(async () => {
-    const k = "home_fifa_v2";
-    const cached = getCached(k);
-    if (cached) { setFifaAll(cached); return; }
+  // ── Load ESPN Football (Live, Full-Time & Upcoming) ────────────────────────
+  const loadFootball = useCallback(async () => {
     try {
-      const url = `${FIFA_API_BASE}/calendar/matches?language=en&idCompetition=${FIFA_COMPETITION}&idSeason=${FIFA_SEASON}&idStage=${FIFA_STAGE}&count=400`;
-      const res = await fetch(url, { headers: { Accept: "application/json" } });
-      if (!res.ok) return;
-      const json = await res.json();
-      setCache(k, json.Results || []); setFifaAll(json.Results || []);
-    } catch { }
+      const d = await fetchFootballMatches();
+      if (d?.ok) setFootballAll({ live: d.live || [], recent: d.recent || [], upcoming: d.upcoming || [] });
+    } catch { /* non-fatal */ }
   }, []);
 
   // ── Load India BCCI ────────────────────────────────────────────────────────
@@ -539,13 +466,16 @@ function LiveNowStrip({ hideCricfy = false }) {
   }, []);
 
   useEffect(() => {
-    loadWt20(); loadFifa(); loadIndia(); loadCricbuzz();
-    const t = setInterval(() => { loadWt20(); loadFifa(); loadIndia(); }, 10 * 60 * 1000);
+    loadWt20(); loadIndia(); loadCricbuzz(); loadFootball();
+    const t = setInterval(() => { loadWt20(); loadIndia(); }, 10 * 60 * 1000);
     const cbPoll = setInterval(() => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") loadCricbuzz();
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadCricbuzz();
+        loadFootball();
+      }
     }, 30_000);
     return () => { clearInterval(t); clearInterval(cbPoll); };
-  }, [loadCricbuzz]);
+  }, [loadCricbuzz, loadFootball]);
 
 
   useEffect(() => {
@@ -573,31 +503,44 @@ function LiveNowStrip({ hideCricfy = false }) {
     return () => { cancelled = true; };
   }, [indiaRecent]);
 
-  // ── Classify FIFA ──────────────────────────────────────────────────────────
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const fifaLive = fifaAll.filter(m => getFifaStatus(m) === "live");
-  const fifaToday = fifaAll.filter(m => new Date(m.Date).toISOString().slice(0, 10) === todayStr && getFifaStatus(m) !== "live");
-  const fifaUpcoming = fifaAll.filter(m => getFifaStatus(m) === "upcoming").sort((a, b) => new Date(a.Date) - new Date(b.Date));
-  const fifaRecent = fifaAll.filter(m => getFifaStatus(m) === "finished").sort((a, b) => new Date(b.Date) - new Date(a.Date));
+  // ── Classify ESPN Football ─────────────────────────────────────────────────
+  const fbToMatchCard = (m, status) => {
+    const hScore = m.home?.score != null ? Number(m.home.score) : null;
+    const aScore = m.away?.score != null ? Number(m.away.score) : null;
+    const goalLine = (m.goals || []).slice(0, 2).map((g) => g.label).join(" · ");
+    const kickoffTxt = m.date
+      ? new Date(m.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : "";
+    const home = buildSide({
+      code: m.home?.abbreviation || m.home?.shortName || "HOM",
+      name: m.home?.name,
+      logo: m.home?.logo || null,
+      score: Number.isFinite(hScore) ? hScore : m.home?.score,
+    });
+    const away = buildSide({
+      code: m.away?.abbreviation || m.away?.shortName || "AWY",
+      name: m.away?.name,
+      logo: m.away?.logo || null,
+      score: Number.isFinite(aScore) ? aScore : m.away?.score,
+    });
+    return {
+      id: `fb-${status}-${m.gameId}`,
+      sport: "football",
+      status,
+      home,
+      away,
+      leagueLabel: m.league?.name || "Football",
+      matchLabel: status === "live" ? (m.status?.displayClock || m.status?.shortDetail || "") : "",
+      statusLabel: status === "upcoming" ? (kickoffTxt || m.status?.shortDetail || "Scheduled") : (m.status?.shortDetail || ""),
+      venue: m.venue?.city || m.venue?.fullName || "",
+      result: goalLine || (status === "finished" ? (m.status?.description || "Full Time") : (m.status?.detail || "")),
+      link: espnFootballCenterLink(m),
+    };
+  };
 
-  useEffect(() => {
-    if (!fifaRecent.length) return;
-    let cancelled = false;
-    (async () => {
-      const targets = fifaRecent.slice(0, 4);
-      const results = await Promise.allSettled(
-        targets.map(m => fetchFifaHighlight(m.IdMatch, m.IdStage || FIFA_STAGE))
-      );
-      if (cancelled) return;
-      const next = {};
-      targets.forEach((m, i) => {
-        const r = results[i];
-        if (r.status === "fulfilled" && r.value) next[m.IdMatch] = r.value;
-      });
-      setFifaHighlights(prev => ({ ...prev, ...next }));
-    })();
-    return () => { cancelled = true; };
-  }, [fifaRecent]);
+  const fbLiveCards = (footballAll.live || []).map((m) => fbToMatchCard(m, "live"));
+  const fbRecentCards = (footballAll.recent || []).slice(0, 8).map((m) => fbToMatchCard(m, "finished"));
+  const fbUpcomingCards = (footballAll.upcoming || []).slice(0, 6).map((m) => fbToMatchCard(m, "upcoming"));
 
   // ── Classify WT20 ──────────────────────────────────────────────────────────
   const wt20Live = wt20All.filter(m => m.live);
@@ -660,7 +603,7 @@ function LiveNowStrip({ hideCricfy = false }) {
     .map((m) => cbToMatchCard(m, "finished"));
 
   // ── Live count for badge ───────────────────────────────────────────────────
-  const liveCount = indiaLive.length + fifaLive.length + wt20Live.length + cbLiveCards.length;
+  const liveCount = indiaLive.length + wt20Live.length + cbLiveCards.length + fbLiveCards.length;
 
   // ── Build live+today cards ─────────────────────────────────────────────────
   // Each match builds ONE home object + ONE away object together, so the
@@ -734,27 +677,8 @@ function LiveNowStrip({ hideCricfy = false }) {
         })}`,
       };
     }),
-    // FIFA live
-    ...fifaLive.map(m => {
-      const home = buildSide({ code: fifaAbbr(m.Home) || "—", logo: m.Home?.IdCountry ? getFifaFlag(m.Home.IdCountry) : null, score: m.HomeTeamScore });
-      const away = buildSide({ code: fifaAbbr(m.Away) || "—", logo: m.Away?.IdCountry ? getFifaFlag(m.Away.IdCountry) : null, score: m.AwayTeamScore });
-      return {
-        id: `fifa-live-${m.IdMatch}`,
-        sport: "football",
-        status: "live",
-        home, away,
-        leagueLabel: "FIFA WC 2026",
-        venue: m.Stadium?.CityName?.find(x => x.Locale === "en-GB")?.Description || "",
-        link: `/match-center/${encodeMatchHash({
-          sport: "football",
-          type: "fifa",
-          matchId: m.IdMatch,
-          homeCode: fifaAbbr(m.Home) || "—",
-          awayCode: fifaAbbr(m.Away) || "—",
-          leagueLabel: "FIFA WC 2026",
-        })}`,
-      };
-    }),
+    // Football live matches (ESPN)
+    ...fbLiveCards,
     // Cricbuzz live matches (all leagues & internationals)
     ...cbLiveCards,
   ];
@@ -820,28 +744,8 @@ function LiveNowStrip({ hideCricfy = false }) {
         })}`,
       };
     }),
-    // FIFA today (not live) + next upcoming
-    ...[...fifaToday, ...fifaUpcoming.slice(0, 3)].slice(0, 3).map(m => {
-      const home = buildSide({ code: fifaAbbr(m.Home) || "—", logo: m.Home?.IdCountry ? getFifaFlag(m.Home.IdCountry) : null });
-      const away = buildSide({ code: fifaAbbr(m.Away) || "—", logo: m.Away?.IdCountry ? getFifaFlag(m.Away.IdCountry) : null });
-      return {
-        id: `fifa-up-${m.IdMatch}`,
-        sport: "football",
-        status: "upcoming",
-        home, away,
-        leagueLabel: "FIFA WC 2026",
-        venue: m.Stadium?.CityName?.find(x => x.Locale === "en-GB")?.Description || "",
-        statusLabel: countdownLabel(m.Date) || (fmtIST(m.Date) ? `${fmtIST(m.Date)} IST` : ""),
-        link: `/match-center/${encodeMatchHash({
-          sport: "football",
-          type: "fifa",
-          matchId: m.IdMatch,
-          homeCode: fifaAbbr(m.Home) || "—",
-          awayCode: fifaAbbr(m.Away) || "—",
-          leagueLabel: "FIFA WC 2026",
-        })}`,
-      };
-    }),
+    // Upcoming Football matches (ESPN)
+    ...fbUpcomingCards.slice(0, 3),
   ];
 
   // ── Build recent results ──────────────────────────────────────────────────
@@ -907,39 +811,31 @@ function LiveNowStrip({ hideCricfy = false }) {
         })}`,
       };
     }),
-    // FIFA recent results (last 4)
-    ...fifaRecent.slice(0, 4).map(m => {
-      const group = m.GroupName?.find(x => x.Locale === "en-GB")?.Description || "";
-      const city = m.Stadium?.CityName?.find(x => x.Locale === "en-GB")?.Description || "";
-      const hWon = m.HomeTeamScore > m.AwayTeamScore;
-      const aWon = m.AwayTeamScore > m.HomeTeamScore;
-      const home = buildSide({ code: fifaAbbr(m.Home) || "—", logo: m.Home?.IdCountry ? getFifaFlag(m.Home.IdCountry) : null, score: m.HomeTeamScore });
-      const away = buildSide({ code: fifaAbbr(m.Away) || "—", logo: m.Away?.IdCountry ? getFifaFlag(m.Away.IdCountry) : null, score: m.AwayTeamScore });
-      return {
-        id: `fifa-fin-${m.IdMatch}`, sport: "football", status: "finished",
-        home, away,
-        result: hWon ? `${home.code} win` : aWon ? `${away.code} win` : "Draw",
-        leagueLabel: "FIFA WC 2026", matchLabel: group, venue: city,
-        highlight: fifaHighlights[m.IdMatch] || null,
-        link: `/match-center/${encodeMatchHash({
-          sport: "football",
-          type: "fifa",
-          matchId: m.IdMatch,
-          homeCode: fifaAbbr(m.Home) || "—",
-          awayCode: fifaAbbr(m.Away) || "—",
-          leagueLabel: "FIFA WC 2026",
-        })}`,
-      };
-    }),
     // Cricbuzz recently completed ("overed") matches across leagues & internationals
     ...cbRecentCards,
+    // Football recent Full-Time results (ESPN)
+    ...fbRecentCards.slice(0, 4),
   ];
+
+  const allFootballSectionCards = [
+    ...fbLiveCards,
+    ...fbRecentCards,
+    ...fbUpcomingCards,
+  ];
+  const visibleFootballCards = fbFilter === "live"
+    ? fbLiveCards
+    : fbFilter === "ft"
+      ? fbRecentCards
+      : fbFilter === "upcoming"
+        ? fbUpcomingCards
+        : allFootballSectionCards;
 
   const showLive = liveCards.length > 0;
   const showScheduled = scheduledCards.length > 0;
   const showResults = recentResults.length > 0;
+  const showFootball = allFootballSectionCards.length > 0;
 
-  if (!showLive && !showScheduled && !showResults) return null;
+  if (!showLive && !showScheduled && !showResults && !showFootball) return null;
 
   return (
     <div className="space-y-8">
@@ -948,6 +844,41 @@ function LiveNowStrip({ hideCricfy = false }) {
           <CricfyLiveSection liveOnly heading="Live Now" />
           <CricfyLiveSection heading="Live Sports" />
         </>
+      )}
+
+      {showFootball && (
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <h2 className="flex items-center gap-2.5 text-lg sm:text-[22px] font-bold text-white tracking-tight">
+              <span aria-hidden="true">⚽</span>
+              Football · Live & Full-Time
+            </h2>
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+              {[
+                { id: "all", label: `All ${allFootballSectionCards.length}` },
+                ...(fbLiveCards.length > 0 ? [{ id: "live", label: `Live ${fbLiveCards.length}` }] : []),
+                ...(fbRecentCards.length > 0 ? [{ id: "ft", label: `Full Time ${fbRecentCards.length}` }] : []),
+                ...(fbUpcomingCards.length > 0 ? [{ id: "upcoming", label: `Upcoming ${fbUpcomingCards.length}` }] : []),
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setFbFilter(t.id)}
+                  className={`flex-none px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                    fbFilter === t.id
+                      ? "bg-emerald-600 border-emerald-500 text-white"
+                      : "bg-white/[0.04] border-white/[0.08] text-gray-300 hover:bg-white/10"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {visibleFootballCards.slice(0, 9).map((c) => <MatchCard key={`sec-${c.id}`} {...c} />)}
+          </div>
+        </div>
       )}
 
       {showLive && (
@@ -992,240 +923,6 @@ function LiveNowStrip({ hideCricfy = false }) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-// ─── FIFA WC 2026 HIGHLIGHTS ROW (Hotstar-style) ─────────────────────────────
-function FifaHighlightCard2026({ match, highlight, onPlay, loading }) {
-  const FIFA_GREEN = "#34d399";
-  const hName = match.Home?.Abbreviation || match.Home?.TeamName?.find(x => x.Locale === "en-GB")?.Description || "";
-  const aName = match.Away?.Abbreviation || match.Away?.TeamName?.find(x => x.Locale === "en-GB")?.Description || "";
-  const hScore = match.HomeTeamScore;
-  const aScore = match.AwayTeamScore;
-  const hFlag = match.Home?.IdCountry ? `https://api.fifa.com/api/v3/picture/flags-sq-1/${match.Home.IdCountry}` : null;
-  const aFlag = match.Away?.IdCountry ? `https://api.fifa.com/api/v3/picture/flags-sq-1/${match.Away.IdCountry}` : null;
-  const hWon = hScore !== null && aScore !== null && hScore > aScore;
-  const aWon = hScore !== null && aScore !== null && aScore > hScore;
-  const thumb = highlight?.thumbnail || null;
-  const group = match.GroupName?.find(x => x.Locale === "en-GB")?.Description || "";
-
-  return (
-    <div
-      className="relative flex-shrink-0 rounded-2xl overflow-hidden cursor-pointer group"
-      style={{
-        width: 220,
-        background: "#0d1117",
-        border: "1px solid rgba(52,211,153,0.12)",
-        transition: "transform 0.18s, box-shadow 0.18s",
-      }}
-      onClick={onPlay}
-    >
-      {/* Thumbnail */}
-      <div className="relative w-full" style={{ aspectRatio: "16/9", background: "#111" }}>
-        {thumb
-          ? <img src={thumb} alt="" className="w-full h-full object-cover" style={{ display: "block" }} />
-          : (
-            <div className="w-full h-full flex items-center justify-center" style={{ background: "linear-gradient(135deg, #0f2027 0%, #203a43 50%, #2c5364 100%)" }}>
-              <span style={{ fontSize: 32 }}>⚽</span>
-            </div>
-          )
-        }
-        {/* Dark overlay + play button */}
-        <div className="absolute inset-0 flex items-center justify-center"
-          style={{ background: "rgba(0,0,0,0.35)", transition: "background 0.18s" }}>
-          {loading
-            ? <div className="w-8 h-8 rounded-full border-2 border-t-transparent animate-spin" style={{ borderColor: `${FIFA_GREEN}40`, borderTopColor: FIFA_GREEN }} />
-            : (
-              <div className="w-10 h-10 rounded-full flex items-center justify-center"
-                style={{ background: "rgba(0,0,0,0.6)", border: `2px solid ${FIFA_GREEN}`, transition: "transform 0.15s" }}>
-                <svg width="16" height="16" viewBox="0 0 16 16" fill={FIFA_GREEN}><path d="M4 2.5l10 5.5-10 5.5z" /></svg>
-              </div>
-            )
-          }
-        </div>
-        {/* FT badge */}
-        <div className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider"
-          style={{ background: "rgba(0,0,0,0.7)", color: FIFA_GREEN, border: `1px solid ${FIFA_GREEN}30` }}>FT</div>
-        {/* Group label */}
-        {group && (
-          <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider"
-            style={{ background: "rgba(0,0,0,0.7)", color: "rgba(255,255,255,0.6)" }}>{group.replace("Group ", "Grp ")}</div>
-        )}
-      </div>
-
-      {/* Score row */}
-      <div className="px-3 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          {/* Home */}
-          <div className="flex flex-col items-center gap-1 flex-1 min-w-0">
-            {hFlag && <img src={hFlag} alt="" className="w-7 h-7 rounded-md object-cover" />}
-            <span className="text-[10px] font-black uppercase truncate w-full text-center" style={{ color: hWon ? "#4ade80" : "rgba(255,255,255,0.9)" }}>{hName}</span>
-            {hScore !== null && hScore !== undefined && (
-              <span className="text-[13px] font-black" style={{ color: hWon ? "#4ade80" : "white" }}>{hScore}</span>
-            )}
-          </div>
-          {/* VS */}
-          <span className="text-[10px] font-black text-white/30 shrink-0">:</span>
-          {/* Away */}
-          <div className="flex flex-col items-center gap-1 flex-1 min-w-0">
-            {aFlag && <img src={aFlag} alt="" className="w-7 h-7 rounded-md object-cover" />}
-            <span className="text-[10px] font-black uppercase truncate w-full text-center" style={{ color: aWon ? "#4ade80" : "rgba(255,255,255,0.9)" }}>{aName}</span>
-            {aScore !== null && aScore !== undefined && (
-              <span className="text-[13px] font-black" style={{ color: aWon ? "#4ade80" : "white" }}>{aScore}</span>
-            )}
-          </div>
-        </div>
-        {/* Title */}
-        {highlight?.title && (
-          <p className="text-[8px] text-gray-600 mt-1.5 truncate">{highlight.title}</p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function FifaHighlightsRow() {
-  const FIFA_GREEN = "#34d399";
-  const [fifaAll, setFifaAll] = useState([]);
-  const [highlights, setHighlights] = useState({}); // matchId → { title, thumbnail, watchPath }
-  const [playerModal, setPlayerModal] = useState(null); // { src, title }
-  const [loadingId, setLoadingId] = useState(null);    // matchId being extracted
-
-  // Fetch all FIFA matches
-  useEffect(() => {
-    const k = "home_fifa_v2";
-    const cached = getCached(k);
-    if (cached) { setFifaAll(cached); return; }
-    (async () => {
-      try {
-        const url = `${FIFA_API_BASE}/calendar/matches?language=en&idCompetition=${FIFA_COMPETITION}&idSeason=${FIFA_SEASON}&idStage=${FIFA_STAGE}&count=400`;
-        const res = await fetch(url, { headers: { Accept: "application/json" } });
-        if (!res.ok) return;
-        const json = await res.json();
-        const all = json.Results || [];
-        setCache(k, all);
-        setFifaAll(all);
-      } catch { }
-    })();
-  }, []);
-
-  // Finished matches sorted newest → oldest (most recent first)
-  const finished = fifaAll
-    .filter(m => getFifaStatus(m) === "finished")
-    .sort((a, b) => new Date(b.Date) - new Date(a.Date));
-
-  // Fetch highlights for ALL finished matches (batched)
-  useEffect(() => {
-    if (!finished.length) return;
-    let cancelled = false;
-    (async () => {
-      const results = await Promise.allSettled(
-        finished.map(m => fetchFifaHighlight(m.IdMatch, m.IdStage || FIFA_STAGE))
-      );
-      if (cancelled) return;
-      const next = {};
-      finished.forEach((m, i) => {
-        const r = results[i];
-        if (r.status === "fulfilled" && r.value) next[m.IdMatch] = r.value;
-      });
-      setHighlights(prev => ({ ...prev, ...next }));
-    })();
-    return () => { cancelled = true; };
-  }, [finished.length]);
-
-  const handlePlay = async (match) => {
-    const h = highlights[match.IdMatch];
-    if (!h?.watchPath) return;
-    if (loadingId) return;
-    const watchUrl = `https://www.fifa.com${h.watchPath}`;
-    const hName = match.Home?.Abbreviation || "";
-    const aName = match.Away?.Abbreviation || "";
-    const title = `${hName} vs ${aName} · FIFA WC 2026`;
-    setLoadingId(match.IdMatch);
-    try {
-      const res = await fetch(`${API_BASE}/api/get-stream?url=${encodeURIComponent(watchUrl)}`);
-      const json = await res.json();
-      if (res.ok && json.success && json.url) {
-        const params = new URLSearchParams({ url: json.url, title });
-        setPlayerModal({ src: `https://m3u8-player-orcin.vercel.app/?${params}`, title });
-        setLoadingId(null);
-        return;
-      }
-    } catch { }
-    setLoadingId(null);
-    // Stream extraction failed — stay in-app, do NOT open external browser.
-  };
-
-  if (!finished.length) return null;
-
-  return (
-    <div className="mt-8">
-      {/* Fullscreen player modal */}
-      {playerModal && (
-        <div style={{
-          position: "fixed", inset: 0, zIndex: 9999,
-          background: "rgba(0,0,0,0.97)",
-          display: "flex", flexDirection: "column",
-        }}>
-          <div style={{
-            display: "flex", alignItems: "center", justifyContent: "space-between",
-            padding: "10px 16px", background: "rgba(0,0,0,0.8)", flexShrink: 0,
-          }}>
-            <span style={{ color: FIFA_GREEN, fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.15em" }}>
-              ▶ {playerModal.title}
-            </span>
-            <button onClick={() => setPlayerModal(null)} style={{
-              background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)",
-              color: "#fff", borderRadius: 8, width: 32, height: 32,
-              cursor: "pointer", fontSize: 18, display: "flex", alignItems: "center", justifyContent: "center",
-            }}>×</button>
-          </div>
-          <iframe src={playerModal.src}
-            style={{ flex: 1, width: "100%", border: "none" }}
-            allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-            allowFullScreen
-          />
-        </div>
-      )}
-
-      {/* Section header */}
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          <span style={{ fontSize: 15 }}>⚽</span>
-          <span className="text-[11px] font-black text-white uppercase tracking-[0.2em]">FIFA WC 2026 · All Matches</span>
-          <span className="px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider"
-            style={{ background: "rgba(52,211,153,0.12)", color: FIFA_GREEN, border: "1px solid rgba(52,211,153,0.2)" }}>
-            {finished.length} Played
-          </span>
-        </div>
-      </div>
-
-      {/* Horizontal scroll row */}
-      <div
-        className="flex gap-3 overflow-x-auto pb-3"
-        style={{
-          scrollbarWidth: "thin",
-          scrollbarColor: "rgba(52,211,153,0.25) transparent",
-          WebkitOverflowScrolling: "touch",
-        }}
-      >
-        {finished.map(match => (
-          <FifaHighlightCard2026
-            key={match.IdMatch}
-            match={match}
-            highlight={highlights[match.IdMatch] || null}
-            loading={loadingId === match.IdMatch}
-            onPlay={() => handlePlay(match)}
-          />
-        ))}
-      </div>
-
-      {/* Scroll hint fade-edge */}
-      <style>{`
-        .fifa-row::-webkit-scrollbar { height: 3px; }
-        .fifa-row::-webkit-scrollbar-thumb { background: rgba(52,211,153,0.2); border-radius: 2px; }
-      `}</style>
     </div>
   );
 }
@@ -2312,14 +2009,14 @@ export default function Homeies({ searchTerm }) {
         <title>Live Cricket Scores, IPL Points Table & Match Schedule</title>
         <meta
           name="description"
-          content="Live cricket scores, ball-by-ball updates, full scorecards, points tables and fixtures for IPL, international cricket and the FIFA World Cup."
+          content="Live cricket and football scores, full scorecards, points tables and fixtures for international cricket, T20 leagues, Premier League, Champions League and top football."
         />
         <link rel="canonical" href={absUrl('/sports')} />
         <meta property="og:type" content="website" />
-        <meta property="og:title" content="Live Cricket Scores, IPL Points Table & Match Schedule" />
+        <meta property="og:title" content="Live Cricket & Football Scores, Scorecards & Match Schedule" />
         <meta
           property="og:description"
-          content="Live scores, scorecards, points tables and fixtures for IPL, international cricket and the FIFA World Cup."
+          content="Live scores, full-time football and cricket scorecards, points tables and match schedules."
         />
         <meta property="og:url" content={absUrl('/sports')} />
         <meta name="twitter:card" content="summary_large_image" />

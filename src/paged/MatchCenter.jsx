@@ -9,6 +9,7 @@ import HighlightPlayer from "../components/HighlightPlayer";
 import { sanitizeArticle } from "../utils/sanitizeHtml";
 import { backendUrl } from "../utils/api";
 import { fetchCricbuzzScorecard, parseRecentOverBalls } from "../utils/cricbuzz";
+import FootballScorecardView from "../components/live/FootballScorecardView";
 import { codeForTeam, teamCrest } from "../utils/teamCrest";
 
 const API_BASE = backendUrl;
@@ -2961,7 +2962,7 @@ export default function MatchCenter() {
   const isFootball = payload?.sport === "football";
   const isWt20     = payload?.type  === "wt20";
   const accent     = isFootball ? "#34d399" : isWt20 ? ECB_RED : ECB_RED;
-  const sportLabel = isFootball ? "⚽ FIFA WC 2026" : isWt20 ? "♀ ICC WT20 WC 2026" : "🏏 India Cricket";
+  const sportLabel = isFootball ? (payload.leagueLabel ? `⚽ ${payload.leagueLabel}` : "⚽ Football") : isWt20 ? "♀ ICC WT20 WC 2026" : "🏏 India Cricket";
   const ambientBg  = isFootball
     ? "radial-gradient(ellipse 50% 28% at 50% 0%,rgba(52,211,153,0.1) 0%,transparent 50%)"
     : "radial-gradient(ellipse 50% 28% at 50% 0%,rgba(0,27,78,0.5) 0%,transparent 50%)";
@@ -2996,9 +2997,9 @@ export default function MatchCenter() {
   const displayHome = payload.homeCode || titleParts[0] || "Match";
   const displayAway = payload.awayCode || titleParts[1] || "";
   const matchTitle = displayAway ? `${displayHome} vs ${displayAway}` : displayHome;
-  const league     = payload.leagueLabel || payload.seriesText || (isFootball ? 'FIFA World Cup 2026' : 'Cricket');
+  const league     = payload.leagueLabel || payload.seriesText || (isFootball ? 'Football' : 'Cricket');
   const seoTitle   = `${matchTitle} — Live Score, Scorecard & Result | ${league}`;
-  const seoDesc    = `${matchTitle} live score and full scorecard for ${league}. Ball-by-ball updates, innings breakdown, squads and match result.`;
+  const seoDesc    = `${matchTitle} live score and full scorecard for ${league}. ${isFootball ? "Match stats, timeline, lineups and full-time result." : "Ball-by-ball updates, innings breakdown, squads and match result."}`;
 
   return (
     <div className="min-h-dvh bg-gray-950 text-white font-sans overflow-x-hidden">
@@ -3096,6 +3097,9 @@ export default function MatchCenter() {
         )}
         {payload.sport === "cricket" && payload.type === "fancode" && payload.matchId && (
           <FanCodeMatchCenter matchId={payload.matchId} title={payload.title || ""} seriesText={payload.seriesText || ""} onMatchState={setMatchState} />
+        )}
+        {payload.sport === "football" && (payload.type === "espn_football" || payload.type === "espn") && payload.matchId && (
+          <FootballScorecardView gameId={payload.matchId} onMatchState={setMatchState} />
         )}
         {payload.sport === "football" && payload.type === "fifa" && payload.matchId && (
           <FifaMatchCenter matchId={payload.matchId} onMatchState={setMatchState} />

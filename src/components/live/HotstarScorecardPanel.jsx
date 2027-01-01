@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { X, RefreshCw, ExternalLink, Loader2 } from "lucide-react";
 import { fetchCricbuzzScorecard, cricbuzzMatchCenterLink, parseRecentOverBalls } from "../../utils/cricbuzz";
+import { espnFootballCenterLink } from "../../utils/football";
+import FootballScorecardView from "./FootballScorecardView";
 import { codeForTeam, teamCrest } from "../../utils/teamCrest";
 
 function TeamBadgeSmall({ team, shortCode }) {
@@ -56,15 +58,16 @@ function formatTeamInningsSummary(team, inningsList = []) {
  * Hotstar-style dark mobile/compact scorecard docked beneath (or beside)
  * LiveViewer's active video stream when matched with Cricbuzz.
  */
-export default function HotstarScorecardPanel({ matchId, matchMeta = null, onClose, onNavigateToCenter }) {
+export default function HotstarScorecardPanel({ matchId, sport = "cricket", matchMeta = null, onClose, onNavigateToCenter }) {
+  const isFootball = sport === "football";
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!isFootball);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState("scorecard");
   const [selInningsId, setSelInningsId] = useState(null);
 
   const load = useCallback(async (silent = false) => {
-    if (!matchId) return;
+    if (!matchId || isFootball) return;
     if (!silent) setLoading(true);
     setRefreshing(true);
     try {
@@ -80,9 +83,10 @@ export default function HotstarScorecardPanel({ matchId, matchMeta = null, onClo
       setLoading(false);
       setRefreshing(false);
     }
-  }, [matchId]);
+  }, [matchId, isFootball]);
 
   useEffect(() => {
+    if (isFootball) return undefined;
     setData(null);
     setSelInningsId(null);
     load(false);
@@ -92,7 +96,51 @@ export default function HotstarScorecardPanel({ matchId, matchMeta = null, onClo
       }
     }, 15_000);
     return () => clearInterval(id);
-  }, [load]);
+  }, [load, isFootball]);
+
+  if (isFootball) {
+    const fbCenterHref = matchMeta?.gameId ? espnFootballCenterLink(matchMeta) : espnFootballCenterLink({ gameId: matchId });
+    return (
+      <div
+        className="flex flex-col h-full bg-[#0b0d13] text-white select-text"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        <div className="px-4 py-3 border-b border-white/[0.07] bg-[#0e1119] flex items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-bold text-white truncate">
+              {matchMeta?.name || "Football Scorecard"}
+            </h2>
+            {matchMeta?.league?.name && (
+              <p className="text-xs text-gray-400 truncate">{matchMeta.league.name}</p>
+            )}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {fbCenterHref && (
+              <Link
+                to={fbCenterHref}
+                onClick={() => onNavigateToCenter?.()}
+                className="min-h-9 px-2.5 rounded-full bg-white/[0.07] hover:bg-white/15 text-[11px] font-semibold text-gray-200 inline-flex items-center gap-1"
+              >
+                <span>Full</span>
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close scorecard"
+              className="min-h-9 min-w-9 flex items-center justify-center rounded-full text-gray-300 hover:text-white hover:bg-white/10"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4">
+          <FootballScorecardView gameId={matchId} compact />
+        </div>
+      </div>
+    );
+  }
 
   const header = data?.header || {};
   const innings = Array.isArray(data?.innings) ? data.innings : [];

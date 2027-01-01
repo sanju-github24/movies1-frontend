@@ -11,6 +11,7 @@ import { codeForTeam, teamCrest } from "../utils/teamCrest";
 import { warmPlayer } from "../utils/liveSources";
 import { LANDSCAPE_GRID } from "../utils/posterGrid";
 import { fetchCricbuzzMatches, matchCricbuzzToFixture, joinSeriesWithStreams, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
+import { fetchFootballMatches, matchFootballToFixture, espnFootballCenterLink } from "../utils/football";
 
 /* Fixtures behind the player's tabs, on the live page.
  *
@@ -100,7 +101,7 @@ function formatCountdown(startMs) {
   return `in ${m}m`;
 }
 
-const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPlay, allowExternal = true, cricbuzzMatch = null }) => {
+const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPlay, allowExternal = true, cricbuzzMatch = null, footballMatch = null }) => {
   // Willow fixtures remain in the app even when no stream is available.
   const external = allowExternal && !href && item.link ? item.link : null;
   const poster = posterFor(item, fallbackPoster);
@@ -108,7 +109,13 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
   const countdown = !live ? formatCountdown(item?.startMs) : "";
   const [imgFailed, setImgFailed] = useState(false);
   useEffect(() => { setImgFailed(false); }, [poster]);
-  const scorecardLink = cricbuzzMatch ? cricbuzzMatchCenterLink(cricbuzzMatch) : "";
+  const scorecardLink = cricbuzzMatch
+    ? cricbuzzMatchCenterLink(cricbuzzMatch)
+    : (footballMatch ? espnFootballCenterLink(footballMatch) : "");
+  const scoreSummaryText = cricbuzzMatch?.scoreSummary || footballMatch?.scoreSummary || "";
+  const scoreStatusText = cricbuzzMatch?.status || (footballMatch ? (footballMatch.goals?.[0]?.label || footballMatch.status?.shortDetail || footballMatch.league?.name || "") : "");
+  const isScoreLive = !!(cricbuzzMatch?.isLive || footballMatch?.isLive);
+  const isScoreFinished = !!(cricbuzzMatch?.isFinished || footballMatch?.isFinished);
 
   /* Upcoming rows have no URL because they are not signed yet. Rendering them
      as playable would promise something that can only fail, so they are plain.
@@ -190,15 +197,15 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
               !live && (item.start || when),
             ].filter(Boolean).join(" · ")}
           </p>
-          {cricbuzzMatch && (cricbuzzMatch.scoreSummary || cricbuzzMatch.status) && (
+          {(scoreSummaryText || scoreStatusText) && (
             <div className="mt-2 rounded-lg bg-white/[0.04] border border-white/[0.06] px-2.5 py-1.5 space-y-0.5">
-              {cricbuzzMatch.scoreSummary && (
+              {scoreSummaryText && (
                 <p className="text-[11px] font-bold text-emerald-300 tabular-nums truncate">
-                  {cricbuzzMatch.scoreSummary}
+                  {scoreSummaryText}
                 </p>
               )}
-              {cricbuzzMatch.status && (
-                <p className="text-[10px] text-gray-400 truncate">{cricbuzzMatch.status}</p>
+              {scoreStatusText && (
+                <p className="text-[10px] text-gray-400 truncate">{scoreStatusText}</p>
               )}
             </div>
           )}
@@ -212,7 +219,7 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
         >
           <span className="inline-flex items-center gap-1.5 truncate">
             <ClipboardList className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{cricbuzzMatch?.isLive ? "Live Scorecard" : cricbuzzMatch?.isFinished ? "Full Scorecard" : "Match Scorecard"}</span>
+            <span>{isScoreLive ? "Live Scorecard" : isScoreFinished ? "Full Scorecard" : "Match Scorecard"}</span>
           </span>
           <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
         </Link>
@@ -393,6 +400,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
   const [playing, setPlaying] = useState(null);
   const [showAllSoon, setShowAllSoon] = useState(false);
   const [cricbuzzData, setCricbuzzData] = useState(null);
+  const [footballData, setFootballData] = useState(null);
   const [selectedSeries, setSelectedSeries] = useState("All");
   const [showAllSeriesMatches, setShowAllSeriesMatches] = useState(false);
   const given = Array.isArray(rows);
@@ -402,6 +410,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
     const pullScores = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       fetchCricbuzzMatches().then((d) => { if (alive && d?.ok) setCricbuzzData(d); }).catch(() => {});
+      fetchFootballMatches().then((d) => { if (alive && d?.ok) setFootballData(d); }).catch(() => {});
     };
     pullScores();
     const id = setInterval(pullScores, 30_000);
@@ -802,12 +811,14 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
           <div className={LANDSCAPE_GRID}>
             {filteredLive.map((e, i) => {
               const cbMatch = matchCricbuzzToFixture({ ...e.item, category: catOf(e) }, cricbuzzData);
+              const fbMatch = !cbMatch ? matchFootballToFixture({ ...e.item, category: catOf(e) }, footballData) : null;
               return (
                 <Card
                   key={`l-${e.sources[0]?.src || e.item?.id || i}`}
                   item={e.item}
                   live
                   cricbuzzMatch={cbMatch}
+                  footballMatch={fbMatch}
                   href={e.sources[0]?.src || null}
                   fallbackPoster={e.poster}
                   badge={e.sources.length > 1
@@ -818,7 +829,8 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
                   onPlay={(item) => setPlaying({
                     title: item.name,
                     section: "Live Now",
-                    scorecardMatchId: cbMatch?.matchId || "",
+                    scorecardMatchId: cbMatch?.matchId || fbMatch?.gameId || "",
+                    scorecardSport: cbMatch ? "cricket" : fbMatch ? "football" : "",
                     sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
                       label,
                       src,
@@ -938,9 +950,11 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
             {shownSoon.map((e, i) => {
               const streamCount = e.sources?.length || 0;
               const cbMatch = matchCricbuzzToFixture({ ...e.item, category: catOf(e) }, cricbuzzData);
+              const fbMatch = !cbMatch ? matchFootballToFixture({ ...e.item, category: catOf(e) }, footballData) : null;
               return (
                 <Card key={`u-${e.item.id || i}`} item={e.item} live={false}
                   cricbuzzMatch={cbMatch}
+                  footballMatch={fbMatch}
                   href={streamCount > 0 ? e.sources[0].src : null}
                   fallbackPoster={e.poster}
                   noStreams={e.key === "sportlink" && streamCount === 0}
@@ -948,7 +962,8 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
                   onPlay={streamCount > 0 ? (item) => setPlaying({
                     title: item.name,
                     section: "Scheduled",
-                    scorecardMatchId: cbMatch?.matchId || "",
+                    scorecardMatchId: cbMatch?.matchId || fbMatch?.gameId || "",
+                    scorecardSport: cbMatch ? "cricket" : fbMatch ? "football" : "",
                     sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
                       label,
                       src,
@@ -995,6 +1010,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
         sources={playing?.sources}
         poster={playing?.poster}
         scorecardMatchId={playing?.scorecardMatchId || ""}
+        scorecardSport={playing?.scorecardSport || ""}
         streamType="live_sports"
         section={playing?.section || "Live Sports"}
         onClose={() => setPlaying(null)}
