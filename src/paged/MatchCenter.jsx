@@ -1,55 +1,15 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { absUrl, jsonLd } from "../utils/seo";
 import {
-  RefreshCw, Trophy, Star, AlertCircle,
-  Tv2, Maximize2, PlayCircle
+  RefreshCw, Trophy, Star, AlertCircle, PlayCircle
 } from "lucide-react";
-import { CRICKET_CHANNELS, FOOTBALL_CHANNELS } from "./channels";
+import HighlightPlayer from "../components/HighlightPlayer";
 import { sanitizeArticle } from "../utils/sanitizeHtml";
 import { backendUrl } from "../utils/api";
-import { fetchStarSportsGroups, preferredLanguage } from "../utils/starSports";
-
-// ── FanCode match → live stream channel (cricket match centers) ──────────────
-const FANCODE_FEED = "https://raw.githubusercontent.com/doctor-8trange/zyphx8/refs/heads/main/data/fancode.json";
-function fcBestVariant(masterText) {
-  if (!masterText) return "";
-  const L = masterText.split("\n"); let best = { r: -1, u: "" };
-  for (let i = 0; i < L.length; i++) {
-    const m = /RESOLUTION=\d+x(\d+)/i.exec(L[i]);
-    if (m) { const r = +m[1], u = (L[i + 1] || "").trim(); if (u && !u.startsWith("#") && r > best.r) best = { r, u }; }
-  }
-  return best.u;
-}
-// If this match is LIVE on FanCode, returns a channel object for the player switcher.
-function useFancodeMatch(homeName, awayName) {
-  const [ch, setCh] = useState(null);
-  useEffect(() => {
-    const h = (homeName || "").toLowerCase().trim(), a = (awayName || "").toLowerCase().trim();
-    if (h.length < 3 || a.length < 3) { setCh(null); return; }
-    let alive = true;
-    fetch(`${FANCODE_FEED}?_=${Date.now()}`).then(r => r.json()).then(j => {
-      if (!alive) return;
-      const m = (j.matches || []).find(x => {
-        if ((x.status || "").toUpperCase() !== "LIVE" || !x.auto_streams || !x.auto_streams[0]) return false;
-        const hay = `${x.title} ${(x.team || []).map(t => t.name).join(" ")}`.toLowerCase();
-        return hay.includes(h) && hay.includes(a);
-      });
-      if (m) {
-        const url = fcBestVariant(m.auto_streams[0].auto);
-        if (url) { setCh({
-          id: "fancode-live", name: "FanCode", sub: "Live", useIcon: false, logo: "/fancode.svg",
-          color: "#ec1c24", glow: "rgba(236,28,36,0.3)", border: "rgba(236,28,36,0.25)", bg: "rgba(236,28,36,0.06)",
-          url: `https://m3u8-player-orcin.vercel.app/?url=${encodeURIComponent(url)}&title=${encodeURIComponent(m.title)}`,
-        }); return; }
-      }
-      setCh(null);
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [homeName, awayName]);
-  return ch;
-}
+import { fetchCricbuzzScorecard, parseRecentOverBalls } from "../utils/cricbuzz";
+import { codeForTeam, teamCrest } from "../utils/teamCrest";
 
 const API_BASE = backendUrl;
 const FIFA_API_BASE = "https://api.fifa.com/api/v3";
@@ -959,310 +919,8 @@ function ResultPopup({ result, mom, momRuns, momWickets, momImg, sport }) {
   );
 }
 
-// ── Hotstar stream resolver for MatchCenter ──────────────────────────────────
-const _SK_MC = "sx2025xjio";
-function _xorMC(str, k) {
-  let r = "";
-  for (let i = 0; i < str.length; i++)
-    r += String.fromCharCode(str.charCodeAt(i) ^ k.charCodeAt(i % k.length));
-  return r;
-}
-function obfMC(s) {
-  if (!s) return "";
-  try { return btoa(_xorMC(unescape(encodeURIComponent(s)), _SK_MC)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, ""); }
-  catch { return btoa(s); }
-}
-
-function buildChannelUrlMC(basePlayerUrl, channel) {
-  const params = new URLSearchParams();
-  params.set("src", obfMC(channel.url));
-  params.set("t", obfMC(channel.name || ""));
-  if (channel.keyId) params.set("k1", obfMC(channel.keyId));
-  if (channel.key) params.set("k2", obfMC(channel.key));
-  if (channel.cookie) params.set("k3", obfMC(channel.cookie));
-  if (channel.logo) params.set("lg", obfMC(channel.logo));
-  return `${basePlayerUrl}?${params}`;
-}
-
-const HOTSTAR_FEED_MC = "https://jtv-proxy.sanjusanjay0444.workers.dev/?feed=hotstar";
-let _hsCacheMC = null, _hsCachedAtMC = 0;
-async function fetchHotstarChannelMC(hotstarId) {
-  if (!_hsCacheMC || Date.now() - _hsCachedAtMC > 600_000) {
-    try {
-      const r = await fetch(`${HOTSTAR_FEED_MC}&_=${Date.now()}`, { cache: "no-store", signal: AbortSignal.timeout(12000) });
-      const body = await r.json();
-      const list = body.channels || (Array.isArray(body) ? body : []);
-      _hsCacheMC = {};
-      for (const ch of list) {
-        const id = ch.id || ch.channel_id || "";
-        if (id) _hsCacheMC[id] = ch;
-      }
-      _hsCachedAtMC = Date.now();
-    } catch { _hsCacheMC = {}; }
-  }
-  if (!hotstarId) return null;
-  const cleanId = hotstarId.trim().toLowerCase();
-  return _hsCacheMC[cleanId]
-      || _hsCacheMC[`${cleanId}-digital`]
-      || _hsCacheMC[cleanId.replace(/-digital$/, "")]
-      || Object.values(_hsCacheMC).find(c => {
-          const cid = (c.id || "").toLowerCase();
-          return cid === cleanId || cid === `${cleanId}-digital` || cid.includes(cleanId) || cleanId.includes(cid);
-        })
-      || null;
-}
-
-/* Star Sports 1 and 2 from the live feed, one entry each with its languages
-   inside. null while loading, [] when the feed has neither — and then the
-   Hotstar list in channels.js is what shows, as it did before. */
-function useStarSportsChannels(enabled) {
-  const [groups, setGroups] = useState(null);
-  useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    fetchStarSportsGroups()
-      .then((g) => { if (alive) setGroups(g); })
-      .catch(() => { if (alive) setGroups([]); });
-    return () => { alive = false; };
-  }, [enabled]);
-  return useMemo(() => groups?.length ? groups.map(({ num, languages }) => {
-    const lang = preferredLanguage(languages);
-    return {
-      id: `star-sports-${num}`, name: `Star Sports ${num}`, sub: lang.label,
-      group: "Star Sports",
-      color: "#00a8e1", glow: "rgba(0,168,225,0.3)", border: "rgba(0,168,225,0.25)",
-      bg: "rgba(0,168,225,0.06)", useIcon: false,
-      logo: `/star-sports-${num}.jpg`,
-      url: lang.url, lang: lang.code, languages,
-    };
-  }) : groups, [groups]);
-}
-
-function LivePlayer({ sport, fancodeChannel }) {
-  const starGroups = useStarSportsChannels(sport !== "football");
-  // Willow, plus Star Sports 1 and 2 grouped by language from the live feed;
-  // the Hotstar Digital list only when the feed has given us nothing.
-  const willow = CRICKET_CHANNELS.filter((c) => c.group === "Willow");
-  const hotstarStar = CRICKET_CHANNELS.filter(
-    (c) => c.group === "Star Sports" && (c.id.includes("digital") || c.url?.includes("tab=bb"))
-  );
-  const cricketBase = starGroups?.length ? [...starGroups, ...willow] : [...willow, ...hotstarStar];
-  const base = sport === "football"
-    ? FOOTBALL_CHANNELS
-    : cricketBase;
-  const channels = fancodeChannel ? [fancodeChannel, ...base] : base;
-  const [active, setActive] = useState(channels[0]);
-  const [activeUrl, setActiveUrl] = useState(channels[0]?.url || "");
-  const [switching, setSwitching] = useState(false);
-  const playerRef = useRef(null);
-  // Once someone has picked a channel, the feed arriving late does not move them.
-  const picked = useRef(false);
-
-  const resolveStream = useCallback(async (ch) => {
-    if (!ch?.url) return ch?.url || "";
-    if (ch.url.includes("tab=bb")) {
-      try {
-        const hsId = new URL(ch.url).searchParams.get("id");
-        if (hsId) {
-          const live = await fetchHotstarChannelMC(hsId);
-          if (live && (live.url || live.channel_url || live.stream_url)) {
-            const streamUrl = live.url || live.channel_url || live.stream_url;
-            return buildChannelUrlMC("https://m3u8-player-orcin.vercel.app/", {
-              url: streamUrl,
-              name: ch.name,
-              keyId: live.keyId || live.key_id || "",
-              key: live.key || "",
-              cookie: live.cookie || "",
-              logo: ch.logo || "",
-            });
-          }
-        }
-      } catch (e) {
-        console.error("Failed to resolve Hotstar channel in MatchCenter:", e);
-      }
-    }
-    return ch.url;
-  }, []);
-
-  useEffect(() => {
-    if (picked.current) return;
-    let activeFlag = true;
-    (async () => {
-      const initialCh = fancodeChannel || channels[0];
-      if (initialCh) {
-        setActive(initialCh);
-        const resolved = await resolveStream(initialCh);
-        if (activeFlag) setActiveUrl(resolved);
-      }
-    })();
-    return () => { activeFlag = false; };
-  }, [fancodeChannel, resolveStream, starGroups]);
-
-  const switchTo = async (ch) => {
-    if (ch.id === active.id) return;
-    picked.current = true;
-    setSwitching(true);
-    setActive(ch);
-    const resolved = await resolveStream(ch);
-    setActiveUrl(resolved);
-    setTimeout(() => setSwitching(false), 300);
-  };
-
-  // Same channel, another commentary: only the stream changes.
-  const switchLang = (lang) => {
-    if (lang.code === active.lang) return;
-    picked.current = true;
-    setActive({ ...active, url: lang.url, lang: lang.code, sub: lang.label });
-    setActiveUrl(lang.url);
-  };
-
-  const goFullscreen = () => {
-    if (!document.fullscreenElement) playerRef.current?.requestFullscreen?.();
-    else document.exitFullscreen?.();
-  };
-
-  return (
-    <div className="rounded-2xl overflow-hidden border border-white/[0.08] shadow-2xl bg-black">
-      {/* Container: Stack vertically on mobile, horizontal row on desktop */}
-      <div className="flex flex-col sm:flex-row max-h-[85vh]">
-        {/* Widescreen 16:9 Player Viewport */}
-        <div className="flex-1 relative aspect-video bg-black" ref={playerRef}>
-          {switching ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black z-10">
-              <div className="w-8 h-8 rounded-full border-2 border-t-transparent animate-spin mb-2" style={{ borderColor: `${active.color || '#3b82f6'}30`, borderTopColor: active.color || '#3b82f6' }} />
-              <p className="text-[10px] font-black uppercase tracking-widest text-gray-300">Switching channel…</p>
-            </div>
-          ) : (
-            <iframe
-              key={`${active.id}:${active.lang || ""}`}
-              src={activeUrl || active.url}
-              className="absolute inset-0 w-full h-full border-none"
-              allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-              allowFullScreen
-              scrolling="no"
-            />
-          )}
-
-          {/* Badges & Overlay Controls */}
-          <div className="absolute top-3 left-3 z-20 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/75 backdrop-blur-md border border-white/10">
-            <PulsingDot color={active.color || '#ef4444'} size={7} />
-            <span className="text-[9px] font-black uppercase tracking-wider text-white truncate max-w-[150px]">
-              {active.name || "Live"} {active.sub ? `(${active.sub})` : ""}
-            </span>
-          </div>
-
-          <button
-            onClick={goFullscreen}
-            className="absolute top-3 right-3 z-20 p-2 rounded-lg bg-black/75 hover:bg-white/20 transition-all backdrop-blur-md border border-white/10"
-            title="Fullscreen"
-          >
-            <Maximize2 size={13} className="text-gray-300 hover:text-white" />
-          </button>
-
-          <div className="absolute bottom-0 left-0 right-0 z-20 flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-t from-black/90 via-black/40 to-transparent">
-            <AlertCircle size={10} className="text-gray-400 shrink-0" />
-            <p className="text-[8px] text-gray-400 font-bold uppercase tracking-wider truncate">
-              AnchorHD Live Player · Third-party stream
-            </p>
-          </div>
-        </div>
-
-        {/* Channels Sidebar (Desktop: Right column / Mobile: Scrollable section) */}
-        <div className="flex flex-col border-t sm:border-t-0 sm:border-l border-white/[0.08] bg-white/[0.02] sm:w-48 md:w-56 shrink-0 max-h-[160px] sm:max-h-none overflow-y-auto">
-          <div className="px-3 py-2 border-b border-white/[0.06] bg-black/40 sticky top-0 z-10 flex items-center justify-between">
-            <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest">Live Channels</p>
-            <span className="text-[9px] font-bold text-gray-500">{channels.length} available</span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-1 gap-1.5 p-2 flex-1 overflow-y-auto">
-            {channels.map((ch) => {
-              const isActive = active.id === ch.id;
-              return (
-                <button
-                  key={ch.id}
-                  onClick={() => switchTo(ch)}
-                  className="flex items-center gap-2 px-2.5 py-2 rounded-xl border transition-all duration-200 active:scale-95 text-left w-full"
-                  style={{
-                    background: isActive ? (ch.bg || "rgba(255,255,255,0.1)") : "rgba(255,255,255,0.02)",
-                    borderColor: isActive ? (ch.border || "rgba(255,255,255,0.3)") : "rgba(255,255,255,0.06)",
-                    boxShadow: isActive ? `0 0 12px ${ch.glow || 'rgba(255,255,255,0.1)'}` : "none",
-                  }}
-                >
-                  <div
-                    className="w-7 h-7 rounded-lg flex items-center justify-center overflow-hidden shrink-0"
-                    style={{
-                      background: isActive ? `${ch.color || '#fff'}20` : "rgba(255,255,255,0.05)",
-                      border: `1px solid ${isActive ? (ch.border || 'rgba(255,255,255,0.3)') : "rgba(255,255,255,0.08)"}`,
-                    }}
-                  >
-                    {ch.useIcon ? (
-                      <Tv2 size={13} style={{ color: isActive ? (ch.color || "#fff") : "#6b7280" }} />
-                    ) : (
-                      <img
-                        src={ch.logo}
-                        alt=""
-                        className="w-full h-full object-contain p-0.5"
-                        style={{ filter: isActive ? "none" : "grayscale(100%) brightness(0.6)" }}
-                      />
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0 flex flex-col justify-center">
-                    <span
-                      className="text-[10px] font-black tracking-tight truncate leading-snug"
-                      style={{ color: isActive ? "#ffffff" : "#d1d5db" }}
-                    >
-                      {ch.name}
-                    </span>
-                    {(isActive ? active.sub : ch.languages ? `${ch.languages.length} languages` : ch.sub) && (
-                      <span
-                        className="text-[8px] font-bold uppercase tracking-wider truncate"
-                        style={{ color: isActive ? (ch.color || "#60a5fa") : "#6b7280" }}
-                      >
-                        {isActive ? active.sub : ch.languages ? `${ch.languages.length} languages` : ch.sub}
-                      </span>
-                    )}
-                  </div>
-
-                  {isActive && (
-                    <div className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse" style={{ background: ch.color || "#3b82f6" }} />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {active.languages?.length > 1 && (
-        <div className="flex items-center gap-2 px-3 py-2 border-t border-white/[0.08] bg-white/[0.02] overflow-x-auto">
-          <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest shrink-0">Commentary</span>
-          {active.languages.map((l) => {
-            const on = l.code === active.lang;
-            return (
-              <button
-                key={l.code}
-                onClick={() => switchLang(l)}
-                className="shrink-0 px-3 py-1 rounded-full border text-[10px] font-black uppercase tracking-wider transition-all duration-200 active:scale-95"
-                style={{
-                  background: on ? (active.bg || "rgba(255,255,255,0.1)") : "rgba(255,255,255,0.02)",
-                  borderColor: on ? (active.border || "rgba(255,255,255,0.3)") : "rgba(255,255,255,0.08)",
-                  color: on ? "#ffffff" : "#9ca3af",
-                }}
-              >
-                {l.label}{l.hd ? " HD" : ""}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LiveChannelSwitcher({ sport, isLive, isFinished, result, mom, momRuns, momWickets, momImg, homeName, awayName }) {
-  const fancodeChannel = useFancodeMatch(homeName, awayName);   // hook must run unconditionally
-  if (isLive) return <LivePlayer sport={sport} fancodeChannel={fancodeChannel} />;
+function LiveChannelSwitcher({ sport, isFinished, result, mom, momRuns, momWickets, momImg }) {
+  // MatchCenter is scorecard-only (no embedded iframe video players).
   if (isFinished) return <ResultPopup result={result} mom={mom} momRuns={momRuns} momWickets={momWickets} momImg={momImg} sport={sport} />;
   return null;
 }
@@ -1734,8 +1392,7 @@ function BcciMatchCenter({ matchData, onMatchState }) {
                 );
                 const json = await res.json();
                 if (res.ok && json.success && json.url) {
-                  const params = new URLSearchParams({ url: json.url, title: vid.title });
-                  setPlayerModal({ src: `https://m3u8-player-orcin.vercel.app/?${params}`, title: vid.title });
+                  setPlayerModal({ stream: json.url, title: vid.title });
                   setStreamLoading(false);
                   setStreamingId(null);
                   return;
@@ -1809,38 +1466,14 @@ function BcciMatchCenter({ matchData, onMatchState }) {
   </div>
 )}
 
-{/* Fullscreen player modal */}
+{/* Native HighlightPlayer modal (zero iframe) */}
 {playerModal && (
-  <div
-    style={{
-      position: "fixed", inset: 0, zIndex: 9999,
-      background: "rgba(0,0,0,0.96)",
-      display: "flex", flexDirection: "column",
-    }}
-  >
-    <div style={{
-      display: "flex", alignItems: "center", justifyContent: "space-between",
-      padding: "10px 16px", background: "rgba(0,0,0,0.7)", flexShrink: 0,
-    }}>
-      <span style={{ color: ECB_RED, fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.15em" }}>
-        ▶ {playerModal.title}
-      </span>
-      <button
-        onClick={() => setPlayerModal(null)}
-        style={{
-          background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)",
-          color: "#fff", borderRadius: 8, width: 32, height: 32,
-          cursor: "pointer", fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center",
-        }}
-      >×</button>
-    </div>
-    <iframe
-      src={playerModal.src}
-      style={{ flex: 1, width: "100%", border: "none" }}
-      allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-      allowFullScreen
-    />
-  </div>
+  <HighlightPlayer
+    title={playerModal.title}
+    stream={playerModal.stream}
+    accent={ECB_RED}
+    onClose={() => setPlayerModal(null)}
+  />
 )}
 
 {/* Upcoming */}
@@ -2068,8 +1701,7 @@ function HighlightsStrip({ highlights, accent = ECB_RED }) {
     setStreamingId(vid.id); setStreamLoading(true);
 
     const open = url => {
-      const p = new URLSearchParams({ url, title: vid.title });
-      setPlayerModal({ src: `https://m3u8-player-orcin.vercel.app/?${p}`, title: vid.title });
+      setPlayerModal({ stream: url, title: vid.title });
       setStreamLoading(false); setStreamingId(null);
     };
 
@@ -2144,23 +1776,12 @@ function HighlightsStrip({ highlights, accent = ECB_RED }) {
       </EcbScorecardCard>
 
       {playerModal && (
-        <div style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.96)", display: "flex", flexDirection: "column" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 16px", background: "rgba(0,0,0,0.7)", flexShrink: 0 }}>
-            <span style={{ color: accent, fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.15em" }}>
-              ▶ {playerModal.title}
-            </span>
-            <button
-              onClick={() => setPlayerModal(null)}
-              style={{ background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)", color: "#fff", borderRadius: 8, width: 32, height: 32, cursor: "pointer", fontSize: 16 }}
-            >×</button>
-          </div>
-          <iframe
-            src={playerModal.src}
-            style={{ flex: 1, width: "100%", border: "none" }}
-            allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-            allowFullScreen
-          />
-        </div>
+        <HighlightPlayer
+          title={playerModal.title}
+          stream={playerModal.stream}
+          accent={accent}
+          onClose={() => setPlayerModal(null)}
+        />
       )}
     </>
   );
@@ -2630,6 +2251,325 @@ function Wt20MatchCenter({ matchId, onMatchState }) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
+   CRICBUZZ MATCH CENTER — Scorecard-only, live & completed matches
+═══════════════════════════════════════════════════════════════════════════ */
+function CricbuzzMatchCenter({ matchId, onMatchState }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [tab, setTab] = useState("scorecard");
+  const [selInningsId, setSelInningsId] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [countdown, setCountdown] = useState(20);
+  const [lastUpdate, setLastUpdate] = useState(null);
+
+  const load = useCallback(async (silent = false) => {
+    if (!matchId) return;
+    if (!silent) setLoading(true);
+    setRefreshing(true);
+    try {
+      const sc = await fetchCricbuzzScorecard({ matchId, force: silent });
+      if (!sc?.available) throw new Error("Scorecard unavailable");
+      setData(sc);
+      setSelInningsId((prev) => {
+        if (prev != null && sc.innings?.some((i) => i.inningsId === prev)) return prev;
+        return sc.innings?.[sc.innings.length - 1]?.inningsId || sc.innings?.[0]?.inningsId || 1;
+      });
+      setLastUpdate(new Date());
+      setCountdown(20);
+      setError(null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [matchId]);
+
+  useEffect(() => {
+    load(false);
+    const poll = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") load(true);
+    }, 20_000);
+    return () => clearInterval(poll);
+  }, [load]);
+
+  useEffect(() => {
+    const t = setInterval(() => setCountdown((c) => (c <= 1 ? 20 : c - 1)), 1000);
+    return () => clearInterval(t);
+  }, [lastUpdate]);
+
+  useEffect(() => {
+    if (!data) return;
+    onMatchState?.({
+      isLive: !!data.isLive,
+      isFinished: !!data.isFinished,
+      result: data.header?.result || data.header?.status || "",
+      mom: data.header?.potm?.name || "",
+      momRuns: "",
+      momWickets: "",
+      momImg: "",
+    });
+  }, [data, onMatchState]);
+
+  if (loading) return (
+    <div className="flex flex-col items-center justify-center py-32 gap-4">
+      <div className="w-10 h-10 rounded-full border-2 border-t-transparent animate-spin" style={{ borderColor: "rgba(207,20,43,0.2)", borderTopColor: ECB_RED }} />
+      <p className="text-xs text-white/30 font-semibold uppercase tracking-widest">Loading scorecard</p>
+    </div>
+  );
+
+  if (error || !data?.available) return (
+    <div className="flex flex-col items-center justify-center py-16 gap-4 text-center px-4">
+      <AlertCircle size={28} className="text-white/20" />
+      <p className="text-sm text-white/35">Scorecard not available yet</p>
+      <button onClick={() => load(false)} className="px-5 py-2.5 rounded-xl border text-sm font-semibold text-white/50" style={{ borderColor: "rgba(255,255,255,0.12)" }}>Try again</button>
+    </div>
+  );
+
+  const innings = Array.isArray(data.innings) ? data.innings : [];
+  const header = data.header || {};
+  const mini = data.miniscore || null;
+
+  const t1 = innings[0]?.batTeamId
+    ? { id: innings[0].batTeamId, name: innings[0].batTeamName, shortName: innings[0].batTeamShortName }
+    : (data.team1 || {});
+  const t2 = innings.find((i) => i.batTeamId && i.batTeamId !== t1.id)
+    ? (() => {
+        const second = innings.find((i) => i.batTeamId !== t1.id);
+        return { id: second.batTeamId, name: second.batTeamName, shortName: second.batTeamShortName };
+      })()
+    : (data.team1?.id && data.team1.id !== t1.id ? data.team1 : (data.team2 || {}));
+
+  const homeCode = t1.shortName || codeForTeam(t1.name) || "T1";
+  const awayCode = t2.shortName || codeForTeam(t2.name) || "T2";
+  const toHeroInnings = (team) => innings
+    .filter((i) => team?.id && i.batTeamId === team.id)
+    .map((i, idx) => ({
+      label: idx === 0 ? "1st Inn" : "2nd Inn",
+      score: `${i.runs}/${i.wickets}`,
+      overs: `${i.overs} ov`,
+    }));
+
+  const activeInn = innings.find((i) => i.inningsId === selInningsId) || innings[innings.length - 1] || innings[0] || null;
+  const overBalls = parseRecentOverBalls(mini?.recentOvsStats || "", mini?.overs)
+    .filter((tok) => tok.kind === "ball")
+    .slice(-8)
+    .map((tok) => tok.label);
+
+  const batRows = (activeInn?.batsmen || []).map((b) => ({
+    name: `${b.name}${b.isCaptain ? " (c)" : ""}${b.isKeeper ? " (wk)" : ""}`,
+    isNotOut: b.isNotOut,
+    dismissal: b.outDesc,
+    runs: b.runs,
+    balls: b.balls,
+    fours: b.fours,
+    sixes: b.sixes,
+    sr: b.strikeRate,
+  }));
+
+  const bowlRows = (activeInn?.bowlers || []).map((b) => ({
+    name: b.name,
+    overs: b.overs,
+    maidens: b.maidens,
+    runs: b.runs,
+    wickets: b.wickets,
+    eco: b.economy,
+    isCurrent: mini?.bowler?.name && mini.bowler.name === b.name,
+  }));
+
+  return (
+    <div className="space-y-4">
+      <EcbHero
+        homeCode={homeCode}
+        homeName={t1.name || homeCode}
+        homeLogo={teamCrest(homeCode)}
+        homeFlag={getIccTeam(homeCode).flag}
+        awayCode={awayCode}
+        awayName={t2.name || awayCode}
+        awayLogo={teamCrest(awayCode)}
+        awayFlag={getIccTeam(awayCode).flag}
+        homeInnings={toHeroInnings(t1)}
+        awayInnings={toHeroInnings(t2)}
+        isLive={data.isLive}
+        isFinished={data.isFinished}
+        statusText={header.status}
+        tossText={header.toss}
+        seriesText={header.seriesName}
+        venueText={[header.venue, header.city].filter(Boolean).join(", ")}
+        matchTypeText={[header.matchFormat, header.matchDesc].filter(Boolean).join(" · ")}
+        countdown={countdown}
+        refreshing={refreshing}
+        onRefresh={() => load(true)}
+      >
+        {(data.isLive || mini?.striker) && (mini?.striker || mini?.bowler) && (
+          <EcbCreaseCards
+            bowlerName={mini?.bowler?.name}
+            bowlerFigures={mini?.bowler ? `${mini.bowler.wickets}-${mini.bowler.runs}` : ""}
+            bowlerEco={mini?.bowler?.economy}
+            bowlerOvers={mini?.bowler?.overs}
+            strikerName={mini?.striker?.name}
+            strikerRuns={mini?.striker?.runs}
+            strikerBalls={mini?.striker?.balls}
+            strikerFours={mini?.striker?.fours}
+            strikerSixes={mini?.striker?.sixes}
+            strikerSR={mini?.striker?.sr}
+            nonStrikerName={mini?.nonStriker?.name}
+            nonStrikerRuns={mini?.nonStriker?.runs}
+            nonStrikerBalls={mini?.nonStriker?.balls}
+          />
+        )}
+
+        {overBalls.length > 0 && (
+          <EcbOverStrip balls={overBalls} bowlerName={mini?.bowler?.name || ""} />
+        )}
+
+        {data.isFinished && (header.result || header.potm?.name) && (
+          <EcbResultBanner resultText={header.result || header.status} mom={header.potm?.name || ""} />
+        )}
+      </EcbHero>
+
+      <EcbScorecardCard>
+        <EcbTabBar
+          tabs={[
+            { k: "scorecard", l: "Scorecard" },
+            { k: "bowling", l: "Bowling" },
+            { k: "overview", l: "Overview" },
+          ]}
+          active={tab}
+          onChange={setTab}
+          accent={ECB_RED}
+        />
+
+        {tab === "overview" && (
+          <div>
+            {header.seriesName && <EcbStatRow label="Series" value={header.seriesName} />}
+            {header.matchDesc && <EcbStatRow label="Match" value={header.matchDesc} />}
+            {header.matchFormat && <EcbStatRow label="Format" value={header.matchFormat} />}
+            {(header.venue || header.city) && (
+              <EcbStatRow label="Venue" value={[header.venue, header.city].filter(Boolean).join(", ")} />
+            )}
+            {header.toss && <EcbStatRow label="Toss" value={header.toss} />}
+            {innings.map((inn) => (
+              <EcbStatRow
+                key={inn.inningsId}
+                label={`${inn.batTeamShortName || inn.batTeamName} · Inn ${inn.inningsId}`}
+                value={`${inn.runs}/${inn.wickets}`}
+                sub={`${inn.overs} ov · RR ${inn.runRate}`}
+              />
+            ))}
+            {mini?.crr > 0 && <EcbStatRow label="Current RR" value={String(mini.crr)} color="#4ade80" />}
+            {lastUpdate && (
+              <EcbStatRow
+                label="Updated"
+                value={`${lastUpdate.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} IST`}
+              />
+            )}
+          </div>
+        )}
+
+        {tab === "scorecard" && (
+          <div>
+            {innings.length > 0 && (
+              <div className="flex gap-2 px-5 py-3.5 overflow-x-auto" style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                {innings.map((inn) => {
+                  const on = inn.inningsId === activeInn?.inningsId;
+                  return (
+                    <button
+                      key={inn.inningsId}
+                      type="button"
+                      onClick={() => setSelInningsId(inn.inningsId)}
+                      className="shrink-0 px-3.5 py-2 rounded-xl text-left transition-colors"
+                      style={{
+                        background: on ? "rgba(207,20,43,0.14)" : "rgba(255,255,255,0.04)",
+                        border: `1px solid ${on ? "rgba(207,20,43,0.5)" : "rgba(255,255,255,0.08)"}`,
+                      }}
+                    >
+                      <span className="block text-[9px] font-black uppercase tracking-widest" style={{ color: on ? ECB_RED : "rgba(255,255,255,0.3)" }}>
+                        {inn.batTeamShortName || inn.batTeamName}
+                      </span>
+                      <span className="block text-sm font-black text-white mt-0.5">
+                        {inn.runs}/{inn.wickets} ({inn.overs})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <EcbBattingTable rows={batRows} />
+
+            {activeInn && (
+              <div className="px-5 py-3.5 flex items-center justify-between text-xs text-white/60 border-t border-white/[0.06] bg-white/[0.02]">
+                <span>
+                  Extras <strong className="text-white ml-1">{activeInn.extras?.total ?? 0}</strong>
+                  <span className="text-[11px] text-white/35 ml-2">
+                    (b {activeInn.extras?.byes ?? 0}, lb {activeInn.extras?.legByes ?? 0}, w {activeInn.extras?.wides ?? 0}, nb {activeInn.extras?.noBalls ?? 0})
+                  </span>
+                </span>
+                <span className="font-black text-white">{activeInn.runs}/{activeInn.wickets} ({activeInn.overs} ov)</span>
+              </div>
+            )}
+
+            {activeInn?.didNotBat?.length > 0 && (
+              <div className="px-5 py-3 text-[11px] text-white/45 border-t border-white/[0.05]">
+                <span className="font-bold uppercase tracking-wider text-white/25 mr-2">Did not bat:</span>
+                {activeInn.didNotBat.map((p) => p.name).join(", ")}
+              </div>
+            )}
+
+            {activeInn?.wicketsData?.length > 0 && (
+              <div className="px-5 py-3.5 border-t border-white/[0.05]">
+                <p className="text-[9px] font-black uppercase tracking-[0.2em] text-white/25 mb-2">Fall of wickets</p>
+                <div className="flex flex-wrap gap-2">
+                  {activeInn.wicketsData.map((w) => (
+                    <span
+                      key={w.wktNbr}
+                      className="text-[11px] text-white/60 bg-white/[0.04] border border-white/[0.07] rounded-lg px-2.5 py-1"
+                    >
+                      <strong className="text-white">{w.wktRuns}/{w.wktNbr}</strong> ({w.batName}, {w.wktOver})
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "bowling" && (
+          <div>
+            {innings.length > 0 && (
+              <div className="flex gap-2 px-5 py-3.5 overflow-x-auto" style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                {innings.map((inn) => {
+                  const on = inn.inningsId === activeInn?.inningsId;
+                  return (
+                    <button
+                      key={inn.inningsId}
+                      type="button"
+                      onClick={() => setSelInningsId(inn.inningsId)}
+                      className="shrink-0 px-3.5 py-2 rounded-xl text-left transition-colors"
+                      style={{
+                        background: on ? "rgba(207,20,43,0.14)" : "rgba(255,255,255,0.04)",
+                        border: `1px solid ${on ? "rgba(207,20,43,0.5)" : "rgba(255,255,255,0.08)"}`,
+                      }}
+                    >
+                      <span className="block text-[9px] font-black uppercase tracking-widest" style={{ color: on ? ECB_RED : "rgba(255,255,255,0.3)" }}>
+                        {inn.bowlTeamShortName || inn.bowlTeamName || `Innings ${inn.inningsId}`} Bowling
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <EcbBowlingTable rows={bowlRows} />
+          </div>
+        )}
+      </EcbScorecardCard>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
    FANCODE MATCH CENTER — scorecard only (public data via /api/fancode/scorecard)
    Clicking a FanCode live match opens its live scorecard here. No video stream.
 ═══════════════════════════════════════════════════════════════════════════ */
@@ -2882,8 +2822,7 @@ function FifaMatchCenter({ matchId, onMatchState }) {
                 );
                 const json = await res.json();
                 if (res.ok && json.success && json.url) {
-                  const params = new URLSearchParams({ url: json.url, title });
-                  setPlayerModal({ src: `https://m3u8-player-orcin.vercel.app/?${params}`, title });
+                  setPlayerModal({ stream: json.url, title });
                   setStreamLoading(false);
                   return;
                 }
@@ -2896,40 +2835,14 @@ function FifaMatchCenter({ matchId, onMatchState }) {
           />
         )}
 
-        {/* Fullscreen player modal */}
+        {/* Native HighlightPlayer modal (zero iframe) */}
         {playerModal && (
-          <div
-            style={{
-              position: "fixed", inset: 0, zIndex: 9999,
-              background: "rgba(0,0,0,0.96)",
-              display: "flex", flexDirection: "column",
-            }}
-          >
-            {/* Top bar */}
-            <div style={{
-              display: "flex", alignItems: "center", justifyContent: "space-between",
-              padding: "10px 16px", background: "rgba(0,0,0,0.7)", flexShrink: 0,
-            }}>
-              <span style={{ color: FIFA_GREEN, fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.15em" }}>
-                ▶ {playerModal.title}
-              </span>
-              <button
-                onClick={() => setPlayerModal(null)}
-                style={{
-                  background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.15)",
-                  color: "#fff", borderRadius: 8, width: 32, height: 32,
-                  cursor: "pointer", fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center",
-                }}
-              >×</button>
-            </div>
-            {/* Player iframe fills the rest */}
-            <iframe
-              src={playerModal.src}
-              style={{ flex: 1, width: "100%", border: "none" }}
-              allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-              allowFullScreen
-            />
-          </div>
+          <HighlightPlayer
+            title={playerModal.title}
+            stream={playerModal.stream}
+            accent={FIFA_GREEN}
+            onClose={() => setPlayerModal(null)}
+          />
         )}
 
         {/* Upcoming */}
@@ -3116,23 +3029,25 @@ export default function MatchCenter() {
           {payload.leagueLabel && <p className="text-sm text-gray-400 mt-2.5">{payload.leagueLabel}</p>}
         </div>
 
-        {/* Live stream / result popup */}
-        <div className="mb-6">
-          <LiveChannelSwitcher
-            sport={payload.sport}
-            isLive={!matchState.isFinished || matchState.isLive}
-            isFinished={matchState.isFinished}
-            result={matchState.result}
-            mom={matchState.mom}
-            momRuns={matchState.momRuns}
-            momWickets={matchState.momWickets}
-            momImg={matchState.momImg}
-            homeName={payload.matchData?.HomeTeamName || payload.homeCode}
-            awayName={payload.matchData?.AwayTeamName || payload.awayCode}
-          />
-        </div>
+        {/* Result banner (scorecard-only: no embedded video iframes) */}
+        {matchState.isFinished && (
+          <div className="mb-6">
+            <LiveChannelSwitcher
+              sport={payload.sport}
+              isFinished={matchState.isFinished}
+              result={matchState.result}
+              mom={matchState.mom}
+              momRuns={matchState.momRuns}
+              momWickets={matchState.momWickets}
+              momImg={matchState.momImg}
+            />
+          </div>
+        )}
 
         {/* Match centers */}
+        {payload.sport === "cricket" && payload.type === "cricbuzz" && payload.matchId && (
+          <CricbuzzMatchCenter matchId={payload.matchId} onMatchState={setMatchState} />
+        )}
         {payload.sport === "cricket" && payload.type === "bcci" && payload.matchData && (
           <BcciMatchCenter matchData={payload.matchData} onMatchState={setMatchState} />
         )}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { backendUrl } from "./api";
 import { splitTeams } from "./liveTabs";
+import { fetchCricbuzzMatches, matchCricbuzzToFixture } from "./cricbuzz";
 
 const normTeam = (s) => String(s || "")
   .toLowerCase()
@@ -49,9 +50,25 @@ export function formatBcciScoreSummary(m) {
   };
 }
 
+export function formatCricbuzzTickerSummary(m) {
+  if (!m) return null;
+  const teams = [m.team1?.shortName || m.team1?.name, m.team2?.shortName || m.team2?.name].filter(Boolean).join(" vs ");
+  const contextLine = [m.matchFormat, m.matchDesc, m.venue?.city || m.seriesName].filter(Boolean).join(" · ");
+  const scoreLine = m.scoreSummary || m.status || "";
+  return {
+    teams,
+    result: m.status || "",
+    contextLine,
+    scoreLine,
+    matchId: m.matchId,
+    updatedAt: Date.now(),
+  };
+}
+
 /**
- * Fetches & refreshes live cricket match score/context from /api/bcci/live
- * every intervalMs only while the tab is visible.
+ * Fetches & refreshes live cricket match score/context from /api/cricbuzz/matches
+ * (all International, League, Domestic, Women) and /api/bcci/live every intervalMs
+ * only while the tab is visible.
  */
 export function useLiveScoreTicker({ title = "", enabled = false, intervalMs = 20_000 } = {}) {
   const [score, setScore] = useState(null);
@@ -67,17 +84,30 @@ export function useLiveScoreTicker({ title = "", enabled = false, intervalMs = 2
     const load = async () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       try {
-        const res = await fetch(`${backendUrl}/api/bcci/live`, { signal: AbortSignal.timeout?.(8000) });
-        if (!res.ok) return;
-        const json = await res.json().catch(() => null);
-        const list = Array.isArray(json?.liveMatches) ? json.liveMatches : [];
+        const [cbRes, bcciRes] = await Promise.allSettled([
+          fetchCricbuzzMatches(),
+          fetch(`${backendUrl}/api/bcci/live`, { signal: AbortSignal.timeout?.(8000) }).then((r) => (r.ok ? r.json() : null)),
+        ]);
+
+        if (!alive) return;
+
+        const cbPayload = cbRes.status === "fulfilled" ? cbRes.value : null;
+        const cbMatch = cbPayload ? matchCricbuzzToFixture(title, cbPayload) : null;
+        if (cbMatch && (cbMatch.scoreSummary || cbMatch.status)) {
+          setScore(formatCricbuzzTickerSummary(cbMatch));
+          return;
+        }
+
+        const list = bcciRes.status === "fulfilled" && Array.isArray(bcciRes.value?.liveMatches)
+          ? bcciRes.value.liveMatches
+          : [];
         let best = null;
         let bestRank = 0;
         for (const m of list) {
           const rank = matchTitleSimilarity(title, m);
           if (rank > bestRank) { bestRank = rank; best = m; }
         }
-        if (alive && best) setScore(formatBcciScoreSummary(best));
+        if (best) setScore(formatBcciScoreSummary(best));
       } catch { /* non-fatal */ }
     };
 

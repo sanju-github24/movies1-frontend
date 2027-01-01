@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { supabase } from "../utils/supabaseClient";
-import { Radio, Clock3, Play, ExternalLink, AlertCircle } from "lucide-react";
+import { Radio, Clock3, Play, ExternalLink, AlertCircle, ClipboardList, ChevronRight } from "lucide-react";
 import LiveViewer from "./LiveViewer";
 import { TeamsPoster } from "./CricfyLiveSection";
 import { fetchCricfyEvents, cricfySources } from "../utils/cricfy";
@@ -9,6 +10,7 @@ import { fetchTabFeed, parseTabUrl, tabItemUrl, posterFor, startLabel, fixtureKe
 import { codeForTeam, teamCrest } from "../utils/teamCrest";
 import { warmPlayer } from "../utils/liveSources";
 import { LANDSCAPE_GRID } from "../utils/posterGrid";
+import { fetchCricbuzzMatches, matchCricbuzzToFixture, cricbuzzMatchCenterLink } from "../utils/cricbuzz";
 
 /* Fixtures behind the player's tabs, on the live page.
  *
@@ -98,7 +100,7 @@ function formatCountdown(startMs) {
   return `in ${m}m`;
 }
 
-const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPlay, allowExternal = true }) => {
+const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPlay, allowExternal = true, cricbuzzMatch = null }) => {
   // Willow fixtures remain in the app even when no stream is available.
   const external = allowExternal && !href && item.link ? item.link : null;
   const poster = posterFor(item, fallbackPoster);
@@ -106,6 +108,7 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
   const countdown = !live ? formatCountdown(item?.startMs) : "";
   const [imgFailed, setImgFailed] = useState(false);
   useEffect(() => { setImgFailed(false); }, [poster]);
+  const scorecardLink = cricbuzzMatch ? cricbuzzMatchCenterLink(cricbuzzMatch) : "";
 
   /* Upcoming rows have no URL because they are not signed yet. Rendering them
      as playable would promise something that can only fail, so they are plain.
@@ -120,75 +123,101 @@ const Card = ({ item, href, live, fallbackPoster, badge, noStreams = false, onPl
       : {};
 
   return (
-    <Tag
-      {...linkProps}
-      className={`group relative block w-full text-left overflow-hidden rounded-xl bg-white/[0.03] ring-1 ring-white/[0.06]
-                  ${href || external ? "hover:ring-white/20 transition-shadow cursor-pointer" : "cursor-default"}`}
-    >
-      <div className="relative aspect-video bg-[#0b0e17] overflow-hidden">
-        {poster && !imgFailed ? (
-          <img
-            src={poster}
-            alt={item.name}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-top"
-            onError={() => setImgFailed(true)}
-          />
-        ) : (item?.logoA || item?.logoB || item?.coverPoster || item?.mobilePoster) ? (
-          <TeamsPoster ev={item} />
-        ) : (
-          <MatchPosterFallback item={item} />
-        )}
+    <div className={`flex flex-col overflow-hidden rounded-xl bg-white/[0.03] ring-1 ring-white/[0.06] ${href || external ? "hover:ring-white/20 transition-shadow" : ""}`}>
+      <Tag
+        {...linkProps}
+        className={`group relative block w-full flex-1 text-left ${href || external ? "cursor-pointer" : "cursor-default"}`}
+      >
+        <div className="relative aspect-video bg-[#0b0e17] overflow-hidden">
+          {poster && !imgFailed ? (
+            <img
+              src={poster}
+              alt={item.name}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-top"
+              onError={() => setImgFailed(true)}
+            />
+          ) : (item?.logoA || item?.logoB || item?.coverPoster || item?.mobilePoster) ? (
+            <TeamsPoster ev={item} />
+          ) : (
+            <MatchPosterFallback item={item} />
+          )}
 
-        <span
-          className={`absolute top-2 left-2 inline-flex items-center gap-1 rounded-md px-2 py-0.5
-                      text-[10px] font-black uppercase tracking-widest
-                      ${live
-                        ? "bg-red-600 text-white"
-                        : countdown
-                          ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/35"
-                          : "bg-black/70 text-gray-200 ring-1 ring-white/15"}`}
-        >
-          {live ? <Radio className="w-3 h-3" aria-hidden="true" />
-            : <Clock3 className="w-3 h-3" aria-hidden="true" />}
-          {live ? "Live" : (countdown || "Scheduled")}
-        </span>
-
-        {/* Which publisher / stream state this carries. */}
-        {(noStreams || badge) && (
           <span
-            className={`absolute top-2 right-2 rounded-md px-2 py-0.5 text-[10px] font-black uppercase tracking-widest ${
-              noStreams
-                ? "bg-black/70 text-gray-400 ring-1 ring-white/10"
-                : "bg-black/70 text-gray-200 ring-1 ring-white/15"
-            }`}
+            className={`absolute top-2 left-2 inline-flex items-center gap-1 rounded-md px-2 py-0.5
+                        text-[10px] font-black uppercase tracking-widest
+                        ${live
+                          ? "bg-red-600 text-white"
+                          : countdown
+                            ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/35"
+                            : "bg-black/70 text-gray-200 ring-1 ring-white/15"}`}
           >
-            {noStreams ? "No streams" : badge}
+            {live ? <Radio className="w-3 h-3" aria-hidden="true" />
+              : <Clock3 className="w-3 h-3" aria-hidden="true" />}
+            {live ? "Live" : (countdown || "Scheduled")}
           </span>
-        )}
 
-        {(href || external) && (
-          <span className="absolute inset-0 hidden items-center justify-center bg-black/45 group-hover:flex">
-            {href
-              ? <Play className="w-7 h-7 text-white fill-white" aria-hidden="true" />
-              : <ExternalLink className="w-6 h-6 text-white" aria-hidden="true" />}
+          {/* Which publisher / stream state this carries. */}
+          {(noStreams || badge) && (
+            <span
+              className={`absolute top-2 right-2 rounded-md px-2 py-0.5 text-[10px] font-black uppercase tracking-widest ${
+                noStreams
+                  ? "bg-black/70 text-gray-400 ring-1 ring-white/10"
+                  : "bg-black/70 text-gray-200 ring-1 ring-white/15"
+              }`}
+            >
+              {noStreams ? "No streams" : badge}
+            </span>
+          )}
+
+          {(href || external) && (
+            <span className="absolute inset-0 hidden items-center justify-center bg-black/45 group-hover:flex">
+              {href
+                ? <Play className="w-7 h-7 text-white fill-white" aria-hidden="true" />
+                : <ExternalLink className="w-6 h-6 text-white" aria-hidden="true" />}
+            </span>
+          )}
+        </div>
+
+        <div className="p-3">
+          <p className="text-sm font-bold leading-snug line-clamp-2">{item.name}</p>
+          <p className="mt-1 text-[11px] text-gray-500 line-clamp-1">
+            {[
+              item.event && item.event !== item.name ? item.event : "",
+              item.category,
+              item.lang,
+              !live && (item.start || when),
+            ].filter(Boolean).join(" · ")}
+          </p>
+          {cricbuzzMatch && (cricbuzzMatch.scoreSummary || cricbuzzMatch.status) && (
+            <div className="mt-2 rounded-lg bg-white/[0.04] border border-white/[0.06] px-2.5 py-1.5 space-y-0.5">
+              {cricbuzzMatch.scoreSummary && (
+                <p className="text-[11px] font-bold text-emerald-300 tabular-nums truncate">
+                  {cricbuzzMatch.scoreSummary}
+                </p>
+              )}
+              {cricbuzzMatch.status && (
+                <p className="text-[10px] text-gray-400 truncate">{cricbuzzMatch.status}</p>
+              )}
+            </div>
+          )}
+        </div>
+      </Tag>
+
+      {scorecardLink && (
+        <Link
+          to={scorecardLink}
+          className="flex items-center justify-between gap-2 px-3 py-2 border-t border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.06] text-[11px] font-bold text-sky-300 transition-colors"
+        >
+          <span className="inline-flex items-center gap-1.5 truncate">
+            <ClipboardList className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{cricbuzzMatch?.isLive ? "Live Scorecard" : cricbuzzMatch?.isFinished ? "Full Scorecard" : "Match Scorecard"}</span>
           </span>
-        )}
-      </div>
-
-      <div className="p-3">
-        <p className="text-sm font-bold leading-snug line-clamp-2">{item.name}</p>
-        <p className="mt-1 text-[11px] text-gray-500 line-clamp-1">
-          {[
-            item.event && item.event !== item.name ? item.event : "",
-            item.category,
-            item.lang,
-            !live && (item.start || when),
-          ].filter(Boolean).join(" · ")}
-        </p>
-      </div>
-    </Tag>
+          <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+        </Link>
+      )}
+    </div>
   );
 };
 
@@ -233,7 +262,25 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
   const [soonCat, setSoonCat] = useState("All");
   const [playing, setPlaying] = useState(null);
   const [showAllSoon, setShowAllSoon] = useState(false);
+  const [cricbuzzData, setCricbuzzData] = useState(null);
   const given = Array.isArray(rows);
+
+  useEffect(() => {
+    let alive = true;
+    const pullScores = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      fetchCricbuzzMatches().then((d) => { if (alive && d?.ok) setCricbuzzData(d); }).catch(() => {});
+    };
+    pullScores();
+    const id = setInterval(pullScores, 30_000);
+    const onVis = () => { if (document.visibilityState === "visible") pullScores(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      alive = false;
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
 
   useEffect(() => {
     if (!mixCricfy) { setCricfyDone(true); return; }
@@ -567,32 +614,37 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
             </div>
           )}
           <div className={LANDSCAPE_GRID}>
-            {filteredLive.map((e, i) => (
-              <Card
-                key={`l-${e.sources[0]?.src || e.item?.id || i}`}
-                item={e.item}
-                live
-                href={e.sources[0]?.src || null}
-                fallbackPoster={e.poster}
-                badge={e.sources.length > 1
-                  ? `${e.sources.length} sources`
-                  : e.item.langCount > 1
-                    ? `${e.sources[0]?.label} · ${e.item.langCount} languages`
-                    : e.sources[0]?.label}
-                onPlay={(item) => setPlaying({
-                  title: item.name,
-                  section: "Live Now",
-                  sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
-                    label,
-                    src,
-                    ...(kind ? { kind } : {}),
-                    ...(drm ? { drm } : {}),
-                    ...(proxy ? { proxy } : {}),
-                  })),
-                  poster: e.poster,
-                })}
-              />
-            ))}
+            {filteredLive.map((e, i) => {
+              const cbMatch = matchCricbuzzToFixture(e.item, cricbuzzData);
+              return (
+                <Card
+                  key={`l-${e.sources[0]?.src || e.item?.id || i}`}
+                  item={e.item}
+                  live
+                  cricbuzzMatch={cbMatch}
+                  href={e.sources[0]?.src || null}
+                  fallbackPoster={e.poster}
+                  badge={e.sources.length > 1
+                    ? `${e.sources.length} sources`
+                    : e.item.langCount > 1
+                      ? `${e.sources[0]?.label} · ${e.item.langCount} languages`
+                      : e.sources[0]?.label}
+                  onPlay={(item) => setPlaying({
+                    title: item.name,
+                    section: "Live Now",
+                    scorecardMatchId: cbMatch?.matchId || "",
+                    sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
+                      label,
+                      src,
+                      ...(kind ? { kind } : {}),
+                      ...(drm ? { drm } : {}),
+                      ...(proxy ? { proxy } : {}),
+                    })),
+                    poster: e.poster,
+                  })}
+                />
+              );
+            })}
           </div>
         </Group>
       )}
@@ -614,8 +666,10 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
           <div className={LANDSCAPE_GRID}>
             {shownSoon.map((e, i) => {
               const streamCount = e.sources?.length || 0;
+              const cbMatch = matchCricbuzzToFixture(e.item, cricbuzzData);
               return (
                 <Card key={`u-${e.item.id || i}`} item={e.item} live={false}
+                  cricbuzzMatch={cbMatch}
                   href={streamCount > 0 ? e.sources[0].src : null}
                   fallbackPoster={e.poster}
                   noStreams={e.key === "sportlink" && streamCount === 0}
@@ -623,6 +677,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
                   onPlay={streamCount > 0 ? (item) => setPlaying({
                     title: item.name,
                     section: "Scheduled",
+                    scorecardMatchId: cbMatch?.matchId || "",
                     sources: e.sources.map(({ label, src, kind, drm, proxy }) => ({
                       label,
                       src,
@@ -668,6 +723,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null }) =
         title={playing?.title || ""}
         sources={playing?.sources}
         poster={playing?.poster}
+        scorecardMatchId={playing?.scorecardMatchId || ""}
         streamType="live_sports"
         section={playing?.section || "Live Sports"}
         onClose={() => setPlaying(null)}

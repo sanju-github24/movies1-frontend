@@ -11,6 +11,8 @@ import { backendUrl } from "../utils/api";
 import HighlightPlayer from "../components/HighlightPlayer";
 import CricfyLiveSection from "../components/CricfyLiveSection";
 import { fetchBcciHighlightsList, matchBcciHighlightVideo } from "../utils/bcciHighlights";
+import { fetchCricbuzzMatches, cricbuzzMatchCenterLink, cricbuzzTeamLogo } from "../utils/cricbuzz";
+import { teamCrest } from "../utils/teamCrest";
 
 function encodeMatchHash(payload) {
   // Escape Unicode as ASCII JSON before Base64 encoding.
@@ -467,6 +469,7 @@ function LiveNowStrip({ hideCricfy = false }) {
   const [indiaRecent, setIndiaRecent] = useState([]);
   const [indiaHighlights, setIndiaHighlights] = useState({});
   const [fifaHighlights, setFifaHighlights] = useState({});
+  const [cricbuzzAll, setCricbuzzAll] = useState({ live: [], recent: [], upcoming: [] });
 
   // ── Load WT20 ──────────────────────────────────────────────────────────────
   const loadWt20 = useCallback(async () => {
@@ -527,11 +530,22 @@ function LiveNowStrip({ hideCricfy = false }) {
     } catch { }
   }, []);
 
-  useEffect(() => {
-    loadWt20(); loadFifa(); loadIndia();
-    const t = setInterval(() => { loadWt20(); loadFifa(); loadIndia(); }, 10 * 60 * 1000);
-    return () => clearInterval(t);
+  // ── Load Cricbuzz live + completed scores ─────────────────────────────────
+  const loadCricbuzz = useCallback(async () => {
+    try {
+      const d = await fetchCricbuzzMatches();
+      if (d?.ok) setCricbuzzAll({ live: d.live || [], recent: d.recent || [], upcoming: d.upcoming || [] });
+    } catch { /* non-fatal */ }
   }, []);
+
+  useEffect(() => {
+    loadWt20(); loadFifa(); loadIndia(); loadCricbuzz();
+    const t = setInterval(() => { loadWt20(); loadFifa(); loadIndia(); }, 10 * 60 * 1000);
+    const cbPoll = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") loadCricbuzz();
+    }, 30_000);
+    return () => { clearInterval(t); clearInterval(cbPoll); };
+  }, [loadCricbuzz]);
 
 
   useEffect(() => {
@@ -590,8 +604,63 @@ function LiveNowStrip({ hideCricfy = false }) {
   const wt20Recent = wt20All.filter(m => m.recent && !m.live);
   const wt20Upcoming = wt20All.filter(m => m.upcoming);
 
+  // ── Cricbuzz deduped live & overed/recent cricket cards ────────────────────
+  const existingCricketPairKeys = new Set([
+    ...indiaLive, ...indiaUpcoming, ...indiaRecent,
+  ].map((m) => [
+    String(m.HomeTeamCode || m.HomeTeamName || "").toLowerCase(),
+    String(m.AwayTeamCode || m.AwayTeamName || "").toLowerCase(),
+  ].sort().join("|")));
+
+  const cbKeyFor = (m) => [
+    String(m.team1?.shortName || m.team1?.name || "").toLowerCase(),
+    String(m.team2?.shortName || m.team2?.name || "").toLowerCase(),
+  ].sort().join("|");
+
+  const cbToMatchCard = (m, status) => {
+    const t1Code = m.team1?.shortName || teamCode("", m.team1?.name);
+    const t2Code = m.team2?.shortName || teamCode("", m.team2?.name);
+    const inn1 = m.team1?.innings?.[m.team1.innings.length - 1];
+    const inn2 = m.team2?.innings?.[m.team2.innings.length - 1];
+    const home = buildSide({
+      code: t1Code,
+      name: m.team1?.name,
+      logo: teamCrest(t1Code, cricbuzzTeamLogo(m.team1?.imageId)),
+      score: inn1 ? `${inn1.runs}/${inn1.wickets}` : null,
+      overs: inn1?.overs != null ? `${inn1.overs} ov` : null,
+    });
+    const away = buildSide({
+      code: t2Code,
+      name: m.team2?.name,
+      logo: teamCrest(t2Code, cricbuzzTeamLogo(m.team2?.imageId)),
+      score: inn2 ? `${inn2.runs}/${inn2.wickets}` : null,
+      overs: inn2?.overs != null ? `${inn2.overs} ov` : null,
+    });
+    return {
+      id: `cb-${status}-${m.matchId}`,
+      sport: "cricket",
+      status,
+      home,
+      away,
+      leagueLabel: m.seriesName || "Cricket",
+      matchLabel: m.matchDesc || "",
+      venue: m.venue?.city || m.venue?.ground || "",
+      result: m.status || null,
+      link: cricbuzzMatchCenterLink(m),
+    };
+  };
+
+  const cbLiveCards = (cricbuzzAll.live || [])
+    .filter((m) => !existingCricketPairKeys.has(cbKeyFor(m)))
+    .map((m) => cbToMatchCard(m, "live"));
+
+  const cbRecentCards = (cricbuzzAll.recent || [])
+    .filter((m) => !existingCricketPairKeys.has(cbKeyFor(m)))
+    .slice(0, 8)
+    .map((m) => cbToMatchCard(m, "finished"));
+
   // ── Live count for badge ───────────────────────────────────────────────────
-  const liveCount = indiaLive.length + fifaLive.length + wt20Live.length;
+  const liveCount = indiaLive.length + fifaLive.length + wt20Live.length + cbLiveCards.length;
 
   // ── Build live+today cards ─────────────────────────────────────────────────
   // Each match builds ONE home object + ONE away object together, so the
@@ -686,6 +755,8 @@ function LiveNowStrip({ hideCricfy = false }) {
         })}`,
       };
     }),
+    // Cricbuzz live matches (all leagues & internationals)
+    ...cbLiveCards,
   ];
 
   // ── Build scheduled (today + next upcoming) ───────────────────────────────
@@ -860,6 +931,8 @@ function LiveNowStrip({ hideCricfy = false }) {
         })}`,
       };
     }),
+    // Cricbuzz recently completed ("overed") matches across leagues & internationals
+    ...cbRecentCards,
   ];
 
   const showLive = liveCards.length > 0;
@@ -888,7 +961,7 @@ function LiveNowStrip({ hideCricfy = false }) {
             </Link>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {liveCards.slice(0, 6).map(c => <MatchCard key={c.id} {...c} />)}
+            {liveCards.slice(0, 9).map(c => <MatchCard key={c.id} {...c} />)}
           </div>
         </div>
       )}
@@ -915,7 +988,7 @@ function LiveNowStrip({ hideCricfy = false }) {
             <h2 className="text-lg sm:text-[22px] font-bold text-white tracking-tight">Recent results</h2>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {recentResults.slice(0, 6).map(r => <MatchCard key={r.id} {...r} />)}
+            {recentResults.slice(0, 8).map(r => <MatchCard key={r.id} {...r} />)}
           </div>
         </div>
       )}

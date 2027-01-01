@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { Loader2, X, Users, Copy, Check, LogIn, Share2 } from "lucide-react";
 import AnchorPlayer from "./AnchorPlayer";
 import ServerChipsRow from "./live/ServerChipsRow";
+import HotstarScorecardPanel from "./live/HotstarScorecardPanel";
+import { fetchCricbuzzMatches, matchCricbuzzToFixture } from "../utils/cricbuzz";
 import { parseSourceLink, resolveSource, forgetFeeds } from "../utils/liveSources";
 import { startLiveStreamTracking, stopLiveStreamTracking } from "../utils/analytics";
 import { pickNextServerIndex, sendLiveProblemReport, fetchMoreLiveMatches, findLiveMatchForParty } from "../utils/livePlayerHelpers";
@@ -46,13 +48,18 @@ function prioritizeWillowAlt(items) {
 
 const LiveViewer = ({
   open, title, src, sources, poster, streamType = "", section = "",
-  matchContext = "", scheduledStartMs = null, initialPartyCode = "", onClose,
+  matchContext = "", scheduledStartMs = null, initialPartyCode = "", scorecardMatchId = "", onClose,
   showWatermark = true, watermarkPosition = "top-right", watermarkSrc = "/brand/watermark.svg",
   watermarkOpacity = 0.45, watermarkTopOffset = "18%",
 }) => {
   const [activeMatch, setActiveMatch] = useState(null);
+  const [matchedScorecard, setMatchedScorecard] = useState(null);
+  const [scorecardOpen, setScorecardOpen] = useState(false);
   useEffect(() => {
-    if (!open) setActiveMatch(null);
+    if (!open) {
+      setActiveMatch(null);
+      setScorecardOpen(false);
+    }
   }, [open, title, src, sources]);
 
   const effTitle = activeMatch?.title || title;
@@ -100,6 +107,33 @@ const LiveViewer = ({
 
   const party = useWatchParty();
   const isLowTv = typeof document !== "undefined" && document.documentElement.classList.contains("tv-low");
+  const isTvMode = typeof document !== "undefined" && document.documentElement.classList.contains("is-tv");
+
+  useEffect(() => {
+    if (!open || isTvMode) {
+      setMatchedScorecard(null);
+      return undefined;
+    }
+    if (scorecardMatchId) {
+      setMatchedScorecard({ matchId: String(scorecardMatchId), match: null });
+      return undefined;
+    }
+    const checkSports = effStreamType === "live_sports"
+      || effSection === "Live Now"
+      || effSection === "Scheduled"
+      || /\b(?:vs\.?|v)\b/i.test(effTitle || "");
+    if (!checkSports || !effTitle) {
+      setMatchedScorecard(null);
+      return undefined;
+    }
+    let alive = true;
+    fetchCricbuzzMatches().then((payload) => {
+      if (!alive || !payload) return;
+      const hit = matchCricbuzzToFixture(effTitle, payload);
+      setMatchedScorecard(hit?.matchId ? { matchId: String(hit.matchId), match: hit } : null);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [open, isTvMode, scorecardMatchId, effStreamType, effSection, effTitle]);
   const partyReactions = usePartyReactions(party.sendReaction, { simpleEffects: isLowTv });
   useEffect(() => {
     party.setReactionListener((items) => partyReactions.pushReactions(items));
@@ -412,11 +446,12 @@ const LiveViewer = ({
       }
       if (partyModalOpen) { setPartyModalOpen(false); return; }
       if (moreOpen) { setMoreOpen(false); return; }
+      if (scorecardOpen) { setScorecardOpen(false); return; }
       onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, partyModalOpen, moreOpen]);
+  }, [open, partyModalOpen, moreOpen, scorecardOpen]);
 
   // Stamp URL with a unique per-click live identifier (?live=<slug>&lt=<tv|sports>&lid=<id>)
   // and report live playback to analytics while this stream viewer is active.
@@ -459,8 +494,15 @@ const LiveViewer = ({
     >
       {/* The player is the whole screen, as Hotstar's is: its own top bar
           carries the way back, the title and the menus — nothing sits over
-          the picture but them, and they fade with the rest of the controls. */}
-      <div className="flex-1 min-h-0 w-full h-full">
+          the picture but them, and they fade with the rest of the controls.
+          When the viewer taps Scorecard on mobile web/APK, the video docks
+          cleanly above the scrollable Hotstar-style scorecard sheet. */}
+      <div className={`flex-1 min-h-0 w-full flex ${scorecardOpen && !isTvMode && matchedScorecard?.matchId ? "flex-col lg:flex-row" : "flex-col"}`}>
+      <div className={
+        scorecardOpen && !isTvMode && matchedScorecard?.matchId
+          ? "w-full aspect-video max-h-[42dvh] shrink-0 bg-black lg:flex-1 lg:min-w-0 lg:h-full lg:max-h-none lg:aspect-auto"
+          : "flex-1 min-h-0 w-full h-full"
+      }>
         {isScheduled ? (
           <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center overflow-hidden">
             {effPoster && (
@@ -565,6 +607,9 @@ const LiveViewer = ({
                   watermarkSrc={watermarkSrc}
                   watermarkOpacity={watermarkOpacity}
                   watermarkTopOffset={watermarkTopOffset}
+                  hasScorecard={Boolean(!isTvMode && matchedScorecard?.matchId)}
+                  scorecardOpen={scorecardOpen}
+                  onToggleScorecard={() => setScorecardOpen((v) => !v)}
                   autoSwitch={autoSwitch}
                   onToggleAutoSwitch={toggleAutoSwitch}
                   chipFocused={chipFocused}
@@ -617,6 +662,21 @@ const LiveViewer = ({
             <p className="text-[11px] font-black uppercase tracking-[0.2em] text-white/60">Finding the stream</p>
           </div>
         )}
+      </div>
+
+      {scorecardOpen && !isTvMode && matchedScorecard?.matchId && (
+        <div className="flex-1 min-h-0 w-full lg:flex-none lg:w-[400px] xl:w-[430px] lg:h-full border-t lg:border-t-0 lg:border-l border-white/10 overflow-hidden">
+          <HotstarScorecardPanel
+            matchId={matchedScorecard.matchId}
+            matchMeta={matchedScorecard.match}
+            onClose={() => setScorecardOpen(false)}
+            onNavigateToCenter={() => {
+              setScorecardOpen(false);
+              onCloseRef.current?.();
+            }}
+          />
+        </div>
+      )}
       </div>
 
       {moreOpen && (
