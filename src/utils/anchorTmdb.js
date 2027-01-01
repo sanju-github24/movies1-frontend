@@ -22,9 +22,9 @@ const viaWorker = (url, { ref = "", ua = "" } = {}) =>
   + (ua ? "&ua=" + encodeURIComponent(ua) : "");
 
 import { isTamilOnlyTitle } from "./tamilOnly.js";
-import { isApkClient, applyApkServerOrder } from "./streamOrder.js";
+import { isApkClient, applyApkServerOrder, applyBrowserServerOrder, filterPinnedKeysForClient } from "./streamOrder.js";
 
-export { isTamilOnlyTitle, isApkClient, applyApkServerOrder };
+export { isTamilOnlyTitle, isApkClient, applyApkServerOrder, applyBrowserServerOrder, filterPinnedKeysForClient };
 
 const MOVIESDA_CACHE_TTL_MS = 45 * 60_000;
 const moviesdaMemCache = new Map();
@@ -609,9 +609,9 @@ const ownStream = (o) => async () => {
    expand to several providers (languages = India4Movies/HDHub4u/1TamilMV). */
 export const SERVER_DEFS = [
   { key: "own", label: "AnchorHD · our CDN" },
-  { key: "hdplay4u", label: "HDPlay4u · multi-language & 4K" },
   { key: "moviebox", label: "MoviBox · multi-language" },
   { key: "castle", label: "Castle · multi-language" },
+  { key: "hdplay4u", label: "HDPlay4u · multi-language & 4K" },
   { key: "languages", label: "India4Movies / HDHub4u / 1TamilMV" },
   { key: "singularity", label: "Singularity" },
   { key: "bingr", label: "BingR servers" },
@@ -819,9 +819,11 @@ export async function* tmdbStreams({ tmdbId, imdbId = "", type = "movie", season
     withTimeout(warmAnchor({ tmdbId, type, title, year: base.year, season, episode, onlyIfCached: true, backendUrl }), 2500),
   ]);
   const tamilOnlyDirect = isTamilOnly && !!cfg.moviesdaTamilOnly;
-  const adminOrder = prioritizePinnedOrder(cfg.order, warm?.pinned);
-  // APK clients always keep own -> hdplay4u -> moviebox -> castle; web keeps admin-configured order.
-  const effectiveOrder = apkClient ? applyApkServerOrder(adminOrder) : adminOrder;
+  const pinnedForClient = filterPinnedKeysForClient(warm?.pinned, { apkClient });
+  const adminOrder = prioritizePinnedOrder(cfg.order, pinnedForClient);
+  // APK clients keep own -> hdplay4u -> moviebox -> castle (native segment bypass).
+  // Website browsers always try moviebox & castle before falling back to hdplay4u.
+  const effectiveOrder = apkClient ? applyApkServerOrder(adminOrder) : applyBrowserServerOrder(adminOrder);
 
   /* Ask every provider for one title, best first. Shared across the title
      fallbacks so a stream already seen is never offered twice. */

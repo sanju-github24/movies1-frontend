@@ -72,9 +72,9 @@ export const pickFailoverCandidate = (items, { failedItem = null, preferredLang 
 
   const failedProv = classifyProvider(failedItem);
   const tierOrder = failedProv === "moviebox"
-    ? ["castle", "other"]
+    ? ["castle", "hdplay4u", "other"]
     : failedProv === "castle"
-      ? ["moviebox", "other"]
+      ? ["moviebox", "hdplay4u", "other"]
       : ["moviebox", "castle", "other"];
 
   const wantPrimary = canonicalLang(preferredLang);
