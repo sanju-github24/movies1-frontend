@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { isIndiaMensMatch } from "../utils/indiaMatch";
 import { Link, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
@@ -6,6 +6,7 @@ import { Tv2, Trophy, ChevronRight, Activity, Clapperboard, Home, PlayCircle, Ca
 import HeroSection from "./HeroSection";
 import { absUrl, jsonLd } from "../utils/seo";
 import LiveTabsSection from "../components/LiveTabsSection";
+import LiveNowCarousel from "../components/sports/LiveNowCarousel";
 import LiveViewer from "../components/LiveViewer";
 import SportsNetworkRows from "../components/SportsNetworkRows";
 import { backendUrl } from "../utils/api";
@@ -17,6 +18,15 @@ import { fetchFootballMatches, espnFootballCenterLink } from "../utils/football"
 import { fetchNbaMatches, espnNbaCenterLink, matchNbaToFixture } from "../utils/nba";
 import { teamCrest } from "../utils/teamCrest";
 import { useSessionUiState } from "../utils/sessionUiState";
+import {
+  normalizeStreamEntryToMatch,
+  normalizeCricbuzzToMatch,
+  normalizeFootballToMatch,
+  normalizeNbaToMatch,
+  normalizeBcciToMatch,
+  normalizeWt20ToMatch,
+  dedupeMatches,
+} from "../utils/sportsNormalize";
 
 function encodeMatchHash(payload) {
   // Escape Unicode as ASCII JSON before Base64 encoding.
@@ -47,10 +57,6 @@ const WT20_SERIES_ID = "12672";
 // 389, 390 = Women A / emerging
 // 393 = India A / A-tour (not senior men's)
 
-function bcciFmt(type) {
-  const MAP = { "One Day D/N": "ODI", "One Day": "ODI", "T20": "T20I", "Test": "Test", "Test D/N": "Test" };
-  return MAP[type] || type || "MATCH";
-}
 function bcciFmtDate(s) {
   try { return new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }); }
   catch { return s; }
@@ -268,12 +274,6 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
     ? (highlight.find(v => (v.title || "").toLowerCase().includes("match highlights")) || highlight[0])
     : highlight;
 
-  const fmtDur = d => {
-    if (!d) return "";
-    const m = Math.floor(d / 60), s = d % 60;
-    return `${m}:${String(s).padStart(2, "0")}`;
-  };
-
   const cardBody = (
     <>
         {/* side accent bar */}
@@ -439,7 +439,7 @@ function MatchCard({ sport, status, leagueLabel, matchLabel, statusLabel, home, 
 
 
 // ─── LIVE NOW STRIP ───────────────────────────────────────────────────────────
-function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
+function LiveNowStrip({ hideCricfy = false, liveStreams = [], onExtraScoresChange = null }) {
   const [wt20All, setWt20All] = useState([]);
   const [indiaLive, setIndiaLive] = useState([]);
   const [indiaUpcoming, setIndiaUpcoming] = useState([]);
@@ -463,7 +463,7 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
       const json = await res.json();
       const m = json.data?.matches || [];
       setCache(k, m); setWt20All(m);
-    } catch { }
+    } catch { /* ignore */ }
   }, []);
 
   // ── Load ESPN Football (Live, Full-Time & Upcoming) ────────────────────────
@@ -510,7 +510,7 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
       };
       setCache(k, payload);
       setIndiaLive(payload.live); setIndiaUpcoming(payload.upcoming); setIndiaRecent(payload.recent);
-    } catch { }
+    } catch { /* ignore */ }
   }, []);
 
   // ── Load Cricbuzz live + completed scores ─────────────────────────────────
@@ -559,6 +559,18 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
     })();
     return () => { cancelled = true; };
   }, [indiaRecent]);
+
+  // ── Emit normalized BCCI/WT20 items upward so Live now strip stays canonical ──
+  useEffect(() => {
+    if (typeof onExtraScoresChange !== "function") return;
+    onExtraScoresChange({
+      indiaLive,
+      indiaUpcoming,
+      indiaRecent,
+      indiaHighlights,
+      wt20All,
+    });
+  }, [onExtraScoresChange, indiaLive, indiaUpcoming, indiaRecent, indiaHighlights, wt20All]);
 
   // ── Classify ESPN Football ─────────────────────────────────────────────────
   const fbToMatchCard = (m, status) => {
@@ -1264,7 +1276,7 @@ function IndiaHighlightsRow() {
         const all = (json.recentMatches || json.postMatches || []).filter(isIndiaMensMatch).slice(0, 15);
         setCache(k, all);
         setRecentMatches(all);
-      } catch { }
+      } catch { /* ignore */ }
     })();
   }, []);
 
@@ -1307,7 +1319,7 @@ function IndiaHighlightsRow() {
         setLoadingId(null);
         return;
       }
-    } catch { }
+    } catch { /* ignore */ }
     setLoadingId(null);
     // Stay in-app — do NOT open an external browser tab
   };
@@ -1532,7 +1544,7 @@ function IplHighlightsRow() {
         const all = json.matches || [];
         setCache(k, all);
         setMatches(all);
-      } catch { }
+      } catch { /* ignore */ }
     })();
   }, []);
 
@@ -1685,7 +1697,7 @@ function IccHighlightsRow() {
         setVideos(prev => [...prev, ...(j.videos || []).filter(v => !prev.some(p => p.uuid === v.uuid))]);
         setHasMore(!!j.hasMore);
       }
-    } catch { }
+    } catch { /* ignore */ }
     setLoadingMore(false);
   };
 
@@ -1698,7 +1710,7 @@ function IccHighlightsRow() {
         const params = new URLSearchParams({ url: j.manifestUrl, title: v.title || "ICC Highlights" });
         setModal({ src: `https://m3u8-player-orcin.vercel.app/?${params}`, title: v.title || "ICC Highlights" });
       }
-    } catch { }
+    } catch { /* ignore */ }
     setLoadingId(null);
   };
 
@@ -1799,7 +1811,7 @@ function BcciHighlightsRow() {
         setHasMore(!!j.hasMore);
         setPage(next);
       }
-    } catch { }
+    } catch { /* ignore */ }
     setLoadingMore(false);
   };
 
@@ -2105,7 +2117,7 @@ export function TournamentPage() {
       if (src && typeof src === "object") setModal({ ...src, title: it.title });   // ours to play
       else if (src) setModal({ src, title: it.title });
     }
-    catch { } finally { setBusy(false); }
+    catch { /* ignore */ } finally { setBusy(false); }
   };
 
   const featured = items.slice(0, 4);   // hero: 1 big + 3 thumbs
@@ -2205,8 +2217,90 @@ export function TournamentPage() {
   );
 }
 
-export default function Homeies({ searchTerm }) {
+export default function Homeies() {
   const [liveStreamEntries, setLiveStreamEntries] = useState([]);
+  const [sportsFeedData, setSportsFeedData] = useState(null);
+  const [extraScoreData, setExtraScoreData] = useState(null);
+  const [playingHeroLive, setPlayingHeroLive] = useState(null);
+  const [playingLiveHighlight, setPlayingLiveHighlight] = useState(null);
+
+  const handleExtraScoresChange = useCallback((d) => {
+    setExtraScoreData(d);
+  }, []);
+
+  const liveNowMatches = useMemo(() => {
+    const rawStreams = sportsFeedData?.liveUnified || liveStreamEntries || [];
+    const cbData = sportsFeedData?.cricbuzzData || null;
+    const fbData = sportsFeedData?.footballData || null;
+    const nbaData = sportsFeedData?.nbaData || null;
+    const mbHighlights = sportsFeedData?.mbHighlights || [];
+    const streamPool = rawStreams.map((e) => ({
+      ...e.item,
+      event: e.item?.event || e.label || "",
+      category: e.item?.category || e.item?.event || "",
+      sources: e.sources,
+      poster: e.poster,
+      _isLiveFeed: true,
+      _entry: e,
+    }));
+
+    const items = [];
+    for (const entry of rawStreams) {
+      const m = normalizeStreamEntryToMatch(entry, {
+        isLive: true,
+        cricbuzzData: cbData,
+        footballData: fbData,
+        nbaData,
+        mbHighlights,
+      });
+      if (m) items.push(m);
+    }
+    for (const m of cbData?.live || []) {
+      items.push(normalizeCricbuzzToMatch(m, "live", streamPool, mbHighlights));
+    }
+    for (const m of fbData?.live || []) {
+      items.push(normalizeFootballToMatch(m, "live", streamPool));
+    }
+    for (const m of nbaData?.live || []) {
+      items.push(normalizeNbaToMatch(m, "live", streamPool));
+    }
+    for (const m of extraScoreData?.indiaLive || []) {
+      items.push(normalizeBcciToMatch(m, "live", encodeMatchHash, extraScoreData?.indiaHighlights));
+    }
+    for (const m of (extraScoreData?.wt20All || []).filter((x) => x.live)) {
+      items.push(normalizeWt20ToMatch(m, "live", encodeMatchHash));
+    }
+    return dedupeMatches(items.filter(Boolean));
+  }, [sportsFeedData, liveStreamEntries, extraScoreData]);
+
+  const handleWatchMatch = useCallback((match) => {
+    if (!match?.sources?.length) return;
+    const awayTitle = match.away?.name ? ` vs ${match.away.name}` : "";
+    setPlayingHeroLive({
+      title: `${match.home?.name || "Live Match"}${awayTitle}`,
+      section: match.competition || "Live Now",
+      scorecardMatchId: match.raw?.matchId || match.raw?.gameId || "",
+      scorecardSport: match.sport || "cricket",
+      sources: match.sources.map(({ label, src, kind, drm, proxy }) => ({
+        label,
+        src,
+        ...(kind ? { kind } : {}),
+        ...(drm ? { drm } : {}),
+        ...(proxy ? { proxy } : {}),
+      })),
+      poster: match.poster || match.home?.logo || "",
+    });
+  }, []);
+
+  const handlePlayHighlight = useCallback((clip) => {
+    if (!clip?.subjectId) return;
+    setPlayingLiveHighlight({
+      subjectId: clip.subjectId,
+      title: clip.title || "Highlights",
+      poster: clip.cover || "",
+    });
+  }, []);
+
   return (
     <div className="min-h-screen bg-black text-white font-sans overflow-x-hidden">
       {/* Without this the page inherits index.html's site-wide title, so a live
@@ -2252,10 +2346,19 @@ export default function Homeies({ searchTerm }) {
 
           <h1 className="sr-only">Live cricket scores, highlights and fixtures</h1>
 
-          {/* ── LIVE NOW (mixed Cricfy + Willow/FanCode/SportLink) → SONYLIV & STAR SPORTS → SCHEDULED ── */}
+          {/* ── JOB 2: LIVE NOW STRIP (directly under Hero, hides cleanly if empty) ── */}
+          <LiveNowCarousel
+            matches={liveNowMatches}
+            onWatch={handleWatchMatch}
+            onPlayHighlight={handlePlayHighlight}
+          />
+
+          {/* ── SERIES / CHANNELS → SONYLIV & STAR SPORTS → SCHEDULED ── */}
           <LiveTabsSection
             mixCricfy
+            hideLiveSection
             onLiveStreamsChange={setLiveStreamEntries}
+            onSportsDataChange={setSportsFeedData}
             midSlot={(
               <div className="mb-8 sm:mb-10">
                 <SportsNetworkRows />
@@ -2265,7 +2368,11 @@ export default function Homeies({ searchTerm }) {
 
           {/* ── LIVE SCORES / TEAM SCHEDULE CARDS / RECENT RESULTS ── */}
           <div className="mt-6">
-            <LiveNowStrip hideCricfy liveStreams={liveStreamEntries} />
+            <LiveNowStrip
+              hideCricfy
+              liveStreams={liveStreamEntries}
+              onExtraScoresChange={handleExtraScoresChange}
+            />
           </div>
 
           {/* ── ICC HIGHLIGHTS (World Cup match highlights) ── */}
@@ -2313,6 +2420,28 @@ export default function Homeies({ searchTerm }) {
         </div>
         </div>
       </main>
+
+      <LiveViewer
+        open={!!playingHeroLive}
+        title={playingHeroLive?.title || ""}
+        sources={playingHeroLive?.sources}
+        poster={playingHeroLive?.poster}
+        scorecardMatchId={playingHeroLive?.scorecardMatchId || ""}
+        scorecardSport={playingHeroLive?.scorecardSport || "cricket"}
+        streamType="live_sports"
+        section={playingHeroLive?.section || "Live Now"}
+        onClose={() => setPlayingHeroLive(null)}
+      />
+
+      {playingLiveHighlight && (
+        <HighlightPlayer
+          mbSubjectId={playingLiveHighlight.subjectId}
+          title={playingLiveHighlight.title}
+          poster={playingLiveHighlight.poster}
+          accent="#f59e0b"
+          onClose={() => setPlayingLiveHighlight(null)}
+        />
+      )}
     </div>
   );
 }

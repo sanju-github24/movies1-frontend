@@ -275,7 +275,15 @@ const Group = (props) => {
   );
 };
 
-const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onLiveStreamsChange = null }) => {
+const LiveTabsSection = ({
+  rows,
+  heading,
+  mixCricfy = false,
+  midSlot = null,
+  onLiveStreamsChange = null,
+  hideLiveSection = false,
+  onSportsDataChange = null,
+}) => {
   const [fetched, setFetched] = useState(null);
   const [feeds, setFeeds] = useState({});
   const [cricfyEvents, setCricfyEvents] = useState([]);
@@ -669,6 +677,31 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
     return soonNonPromoted.filter((e) => !isCricketEntry(e));
   }, [soonNonPromoted, seriesJoined.length]);
 
+  useEffect(() => {
+    onSportsDataChange?.({
+      liveUnified,
+      soonNonPromoted,
+      soonDisplay,
+      cricbuzzData,
+      footballData,
+      nbaData,
+      mbHighlights,
+      seriesJoined,
+      loading,
+    });
+  }, [
+    onSportsDataChange,
+    liveUnified,
+    soonNonPromoted,
+    soonDisplay,
+    cricbuzzData,
+    footballData,
+    nbaData,
+    mbHighlights,
+    seriesJoined,
+    loading,
+  ]);
+
   const soonCats = useMemo(() => {
     const counts = {};
     for (const e of soonDisplay) { const c = catOf(e); counts[c] = (counts[c] || 0) + 1; }
@@ -732,7 +765,7 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
         </p>
       )}
 
-      {!loading && liveUnified.length > 0 && (
+      {!hideLiveSection && !loading && liveUnified.length > 0 && (
         <Group title="Live now" icon={Radio} tone="text-red-400" count={filteredLive.length}>
           {liveCats.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-3 mb-2 -mx-1 px-1 scrollbar-none">
