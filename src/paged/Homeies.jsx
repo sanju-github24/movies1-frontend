@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { isIndiaMensMatch } from "../utils/indiaMatch";
 import { Link, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
@@ -7,6 +7,7 @@ import HeroSection from "./HeroSection";
 import { absUrl, jsonLd } from "../utils/seo";
 import LiveTabsSection from "../components/LiveTabsSection";
 import LiveNowCarousel from "../components/sports/LiveNowCarousel";
+import StickySportFilters from "../components/sports/StickySportFilters";
 import MatchCard from "../components/sports/MatchCard";
 import LiveViewer from "../components/LiveViewer";
 import SportsNetworkRows from "../components/SportsNetworkRows";
@@ -22,6 +23,8 @@ import {
   normalizeWt20ToMatch,
   buildMatchKeySet,
   excludeMatchesByKeys,
+  filterMatchList,
+  buildAvailableSportTabs,
   dedupeMatches,
 } from "../utils/sportsNormalize";
 
@@ -1351,12 +1354,41 @@ export function TournamentPage() {
   );
 }
 
+const SPORT_FILTER_LS_KEY = "sportsHome:sportFilter";
+const STATUS_FILTER_LS_KEY = "sportsHome:statusFilter";
+
+function readLsFilter(key, allowed, fallback = "all") {
+  try {
+    const v = localStorage.getItem(key);
+    return v && allowed.includes(v) ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function Homeies() {
   const [liveStreamEntries, setLiveStreamEntries] = useState([]);
   const [sportsFeedData, setSportsFeedData] = useState(null);
   const [extraScoreData, setExtraScoreData] = useState(null);
   const [playingHeroLive, setPlayingHeroLive] = useState(null);
   const [playingLiveHighlight, setPlayingLiveHighlight] = useState(null);
+  const [sportFilter, setSportFilter] = useState(() =>
+    readLsFilter(SPORT_FILTER_LS_KEY, ["all", "cricket", "football", "basketball", "tennis", "other"])
+  );
+  const [statusFilter, setStatusFilter] = useState(() =>
+    readLsFilter(STATUS_FILTER_LS_KEY, ["all", "live", "today", "upcoming", "finished"])
+  );
+  const listingAnchorRef = useRef(null);
+
+  const handleSportFilterChange = useCallback((next) => {
+    setSportFilter(next);
+    try { localStorage.setItem(SPORT_FILTER_LS_KEY, next); } catch { /* ignore */ }
+  }, []);
+
+  const handleStatusFilterChange = useCallback((next) => {
+    setStatusFilter(next);
+    try { localStorage.setItem(STATUS_FILTER_LS_KEY, next); } catch { /* ignore */ }
+  }, []);
 
   const handleExtraScoresChange = useCallback((d) => {
     setExtraScoreData(d);
@@ -1478,6 +1510,28 @@ export default function Homeies() {
       shownSoFarKeys
     );
 
+    const seriesCricketStubs = [];
+    for (const ser of seriesJoined) {
+      for (const m of ser.matches || []) {
+        if (!m.isLive) {
+          seriesCricketStubs.push({
+            id: `ser-stub-${m.matchId}`,
+            sport: "cricket",
+            status: m.isUpcoming ? "upcoming" : "over",
+          });
+        }
+      }
+    }
+
+    const sportTabs = buildAvailableSportTabs([
+      ...liveMatches,
+      ...footballList,
+      ...nbaList,
+      ...cricketExtras,
+      ...otherSports,
+      ...seriesCricketStubs,
+    ]);
+
     return {
       liveMatches,
       liveKeys,
@@ -1486,8 +1540,40 @@ export default function Homeies() {
       nbaList,
       cricketExtras,
       otherSports,
+      sportTabs,
     };
   }, [sportsFeedData, liveStreamEntries, extraScoreData]);
+
+  const effectiveSportFilter = useMemo(
+    () => (catalog.sportTabs.some((t) => t.id === sportFilter) ? sportFilter : "all"),
+    [catalog.sportTabs, sportFilter]
+  );
+
+  const filterOpts = useMemo(
+    () => ({ sport: effectiveSportFilter, status: statusFilter }),
+    [effectiveSportFilter, statusFilter]
+  );
+
+  const filteredLiveMatches = useMemo(
+    () => filterMatchList(catalog.liveMatches, filterOpts),
+    [catalog.liveMatches, filterOpts]
+  );
+  const filteredFootball = useMemo(
+    () => filterMatchList(catalog.footballList, filterOpts),
+    [catalog.footballList, filterOpts]
+  );
+  const filteredNba = useMemo(
+    () => filterMatchList(catalog.nbaList, filterOpts),
+    [catalog.nbaList, filterOpts]
+  );
+  const filteredCricketExtras = useMemo(
+    () => filterMatchList(catalog.cricketExtras, filterOpts),
+    [catalog.cricketExtras, filterOpts]
+  );
+  const filteredOtherSports = useMemo(
+    () => filterMatchList(catalog.otherSports, filterOpts),
+    [catalog.otherSports, filterOpts]
+  );
 
   const handleWatchMatch = useCallback((match) => {
     if (!match?.sources?.length) return;
@@ -1530,7 +1616,7 @@ export default function Homeies() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-black text-white font-sans overflow-x-hidden">
+    <div className="min-h-screen bg-black text-white font-sans overflow-x-clip">
       {/* Without this the page inherits index.html's site-wide title, so a live
           scores page announces itself to Google as a movie download site and can
           never rank for what it actually is. */}
@@ -1569,14 +1655,24 @@ export default function Homeies() {
         {/* ── HERO ── */}
         <HeroSection />
 
-        <div className="sm:pointer-fine:pl-[72px]">
+        <div ref={listingAnchorRef} className="sm:pointer-fine:pl-[72px]">
         <div className="w-full max-w-[1800px] mx-auto px-4 sm:px-6 lg:px-8 2xl:px-12">
 
           <h1 className="sr-only">Live cricket scores, highlights and fixtures</h1>
 
-          {/* ── LIVE NOW STRIP (directly under Hero, hides cleanly if empty) ── */}
+          {/* ── JOB 4: STICKY SPORT TABS & UNIFIED FILTER SYSTEM ── */}
+          <StickySportFilters
+            tabs={catalog.sportTabs}
+            sportFilter={effectiveSportFilter}
+            statusFilter={statusFilter}
+            onSportChange={handleSportFilterChange}
+            onStatusChange={handleStatusFilterChange}
+            containerRef={listingAnchorRef}
+          />
+
+          {/* ── LIVE NOW STRIP (directly under sticky bar / Hero, hides cleanly if empty) ── */}
           <LiveNowCarousel
-            matches={catalog.liveMatches}
+            matches={filteredLiveMatches}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
           />
@@ -1587,6 +1683,8 @@ export default function Homeies() {
             hideLiveSection
             sportsHomeMode
             excludeLiveKeys={catalog.liveKeys}
+            sportFilter={effectiveSportFilter}
+            statusFilter={statusFilter}
             onLiveStreamsChange={setLiveStreamEntries}
             onSportsDataChange={setSportsFeedData}
             midSlot={(
@@ -1602,40 +1700,44 @@ export default function Homeies() {
           <MatchSectionGrid
             id="sports-sec-football"
             title="Football · Matches & Results"
-            matches={catalog.footballList}
+            matches={filteredFootball}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
           />
           <MatchSectionGrid
             id="sports-sec-nba"
             title="Basketball · NBA Scores & Schedule"
-            matches={catalog.nbaList}
+            matches={filteredNba}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
           />
           <MatchSectionGrid
             id="sports-sec-cricket"
             title="Cricket · Schedule & Results"
-            matches={catalog.cricketExtras}
+            matches={filteredCricketExtras}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
           />
           <MatchSectionGrid
             id="sports-sec-other"
             title="More Sports · Scheduled"
-            matches={catalog.otherSports}
+            matches={filteredOtherSports}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
           />
 
-          {/* ── ICC HIGHLIGHTS (World Cup match highlights) ── */}
-          <IccHighlightsRow />
+          {(effectiveSportFilter === "all" || effectiveSportFilter === "cricket") && statusFilter !== "live" && statusFilter !== "upcoming" && (
+            <>
+              {/* ── ICC HIGHLIGHTS (World Cup match highlights) ── */}
+              <IccHighlightsRow />
 
-          {/* ── BCCI MATCH HIGHLIGHTS (full feed, Load More) ── */}
-          <BcciHighlightsRow />
+              {/* ── BCCI MATCH HIGHLIGHTS (full feed, Load More) ── */}
+              <BcciHighlightsRow />
 
-          {/* ── IPL 2026 ALL MATCHES HIGHLIGHTS ── */}
-          <IplHighlightsRow />
+              {/* ── IPL 2026 ALL MATCHES HIGHLIGHTS ── */}
+              <IplHighlightsRow />
+            </>
+          )}
 
           {/* ── WATCH LIVE SHORTCUTS ── */}
           <SportsHeading icon={Tv2}>Watch live</SportsHeading>

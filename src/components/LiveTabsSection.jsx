@@ -284,6 +284,8 @@ const LiveTabsSection = ({
   hideLiveSection = false,
   sportsHomeMode = false,
   excludeLiveKeys = null,
+  sportFilter = "all",
+  statusFilter = "all",
   onSportsDataChange = null,
 }) => {
   const [fetched, setFetched] = useState(null);
@@ -829,6 +831,8 @@ const LiveTabsSection = ({
           mbHighlights={mbHighlights}
           hideLiveFromOverview={sportsHomeMode}
           excludeMatchKeys={excludeLiveKeys}
+          sportFilter={sportFilter}
+          statusFilter={statusFilter}
           onWatchMatch={openSeriesStream}
           onPlayHighlight={(clip) => setPlayingHighlight({
             subjectId: clip.subjectId,

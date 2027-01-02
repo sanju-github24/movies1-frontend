@@ -663,6 +663,70 @@ export function excludeMatchesByKeys(matches = [], keySet) {
   });
 }
 
+export function isSameLocalDay(msA, msB = Date.now()) {
+  if (!Number.isFinite(msA) || !Number.isFinite(msB)) return false;
+  const a = new Date(msA);
+  const b = new Date(msB);
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+export function filterMatchList(matches = [], { sport = "all", status = "all", nowMs = Date.now() } = {}) {
+  return (matches || []).filter((m) => {
+    if (!m) return false;
+    if (sport && sport !== "all" && m.sport !== sport) return false;
+    if (!status || status === "all") return true;
+    if (status === "live") return m.status === "live";
+    if (status === "upcoming") return m.status === "upcoming";
+    if (status === "finished") return m.status === "ft" || m.status === "over" || m.status === "finished";
+    if (status === "today") {
+      if (m.status === "live") return true;
+      if (Number.isFinite(m.startMs)) return isSameLocalDay(m.startMs, nowMs);
+      return /^today/i.test(String(m.startLabel || ""));
+    }
+    return true;
+  });
+}
+
+export function buildAvailableSportTabs(allMatches = []) {
+  const ORDER = [
+    { id: "cricket", label: "Cricket" },
+    { id: "football", label: "Football" },
+    { id: "basketball", label: "Basketball (NBA)" },
+    { id: "tennis", label: "Tennis" },
+    { id: "other", label: "Other" },
+  ];
+  const counts = {};
+  const liveCounts = {};
+  let totalLive = 0;
+
+  for (const m of allMatches) {
+    if (!m) continue;
+    const k = m.sport || "other";
+    counts[k] = (counts[k] || 0) + 1;
+    if (m.status === "live") {
+      liveCounts[k] = (liveCounts[k] || 0) + 1;
+      totalLive += 1;
+    }
+  }
+
+  const tabs = [{ id: "all", label: "All", total: allMatches.length, live: totalLive }];
+  for (const def of ORDER) {
+    if ((counts[def.id] || 0) > 0) {
+      tabs.push({
+        id: def.id,
+        label: def.label,
+        total: counts[def.id] || 0,
+        live: liveCounts[def.id] || 0,
+      });
+    }
+  }
+  return tabs;
+}
+
 export function dedupeMatches(matches = []) {
   const out = [];
   const keyToIdx = new Map();

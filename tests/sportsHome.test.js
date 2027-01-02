@@ -9,6 +9,8 @@ import {
   dedupeMatches,
   buildMatchKeySet,
   excludeMatchesByKeys,
+  filterMatchList,
+  buildAvailableSportTabs,
 } from "../src/utils/sportsNormalize.js";
 
 test("detectSportKey maps tournament/league hints accurately", () => {
@@ -96,4 +98,28 @@ test("excludeMatchesByKeys removes live duplicates from non-live Football and NB
   assert.equal(nonLiveFb.length, 1);
   assert.equal(nonLiveFb[0].id, "fb-9002");
   assert.equal(nbaDone.home.winner, true);
+});
+
+test("filterMatchList and buildAvailableSportTabs filter by sport, status, and today accurately", () => {
+  const nowMs = Date.UTC(2027, 0, 2, 10, 0, 0);
+  const items = [
+    { id: "c1", sport: "cricket", status: "live", startMs: nowMs - 3600_000 },
+    { id: "f1", sport: "football", status: "upcoming", startMs: nowMs + 7200_000 },
+    { id: "f2", sport: "football", status: "ft", startMs: nowMs - 86400_000 },
+    { id: "b1", sport: "basketball", status: "live", startMs: nowMs - 1000_000 },
+  ];
+
+  const tabs = buildAvailableSportTabs(items);
+  assert.deepEqual(
+    tabs.map((t) => `${t.id}:${t.live}`),
+    ["all:2", "cricket:1", "football:0", "basketball:1"]
+  );
+  assert.deepEqual(
+    filterMatchList(items, { sport: "football", status: "upcoming", nowMs }).map((x) => x.id),
+    ["f1"]
+  );
+  assert.deepEqual(
+    filterMatchList(items, { sport: "all", status: "finished", nowMs }).map((x) => x.id),
+    ["f2"]
+  );
 });

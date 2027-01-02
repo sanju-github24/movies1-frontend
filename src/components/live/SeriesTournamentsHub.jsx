@@ -13,6 +13,7 @@ import {
   matchHighlightsForCricbuzzMatch,
 } from "../../utils/cricbuzz";
 import { codeForTeam, teamCrest } from "../../utils/teamCrest";
+import { isSameLocalDay } from "../../utils/sportsNormalize";
 import { useSessionUiState, readSessionUi, writeSessionUi } from "../../utils/sessionUiState";
 
 export function formatSeriesKickoff(startMs, fallbackDate) {
@@ -354,6 +355,8 @@ export default function SeriesTournamentsHub({
   onPlayHighlight,
   hideLiveFromOverview = false,
   excludeMatchKeys = null,
+  sportFilter = "all",
+  statusFilter = "all",
 }) {
   const railRef = useRef(null);
   const [selectedId, setSelectedId] = useSessionUiState("seriesHub:selectedId", "");
@@ -445,21 +448,27 @@ export default function SeriesTournamentsHub({
   }, [activeSummary, seriesDetail, streamPool, mbHighlights]);
 
   const defaultOverviewSeries = useMemo(() => {
+    const nowMs = Date.now();
     return seriesJoined
       .map((ser) => {
-        if (!hideLiveFromOverview && !excludeMatchKeys) return ser;
         const filtered = (ser.matches || []).filter((m) => {
           if (hideLiveFromOverview && m.isLive) return false;
           if (excludeMatchKeys && m.matchId && excludeMatchKeys.has(`cb-${m.matchId}`)) return false;
+          if (statusFilter === "live" && !m.isLive) return false;
+          if (statusFilter === "upcoming" && !m.isUpcoming) return false;
+          if (statusFilter === "finished" && !m.isFinished) return false;
+          if (statusFilter === "today" && !m.isLive && !isSameLocalDay(Number(m.startDate || 0), nowMs)) return false;
           return true;
         });
         return { ...ser, matches: filtered };
       })
       .filter((s) => (s.matches || []).length > 0)
       .slice(0, 4);
-  }, [seriesJoined, hideLiveFromOverview, excludeMatchKeys]);
+  }, [seriesJoined, hideLiveFromOverview, excludeMatchKeys, statusFilter]);
 
   if (!seriesJoined.length) return null;
+  if (sportFilter && sportFilter !== "all" && sportFilter !== "cricket") return null;
+  if (!selectedData && statusFilter && statusFilter !== "all" && defaultOverviewSeries.length === 0) return null;
 
   const scrollRail = (dir) => {
     if (!railRef.current) return;
@@ -481,7 +490,7 @@ export default function SeriesTournamentsHub({
   };
 
   return (
-    <section className="mb-8 sm:mb-10 space-y-5">
+    <section id="sports-sec-series" className="mb-8 sm:mb-10 space-y-5">
       {/* Header row */}
       <div className="flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2.5 text-lg sm:text-[22px] font-bold text-white tracking-tight">
