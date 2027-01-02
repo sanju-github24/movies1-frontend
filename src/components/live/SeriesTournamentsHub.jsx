@@ -13,6 +13,7 @@ import {
   matchHighlightsForCricbuzzMatch,
 } from "../../utils/cricbuzz";
 import { codeForTeam, teamCrest } from "../../utils/teamCrest";
+import { useSessionUiState, readSessionUi, writeSessionUi } from "../../utils/sessionUiState";
 
 export function formatSeriesKickoff(startMs, fallbackDate) {
   const n = Number(startMs);
@@ -353,10 +354,22 @@ export default function SeriesTournamentsHub({
   onPlayHighlight,
 }) {
   const railRef = useRef(null);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useSessionUiState("seriesHub:selectedId", "");
   const [seriesDetail, setSeriesDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState("scheduled");
+  const [activeTab, setActiveTab] = useSessionUiState("seriesHub:activeTab", "scheduled");
+
+  useEffect(() => {
+    const el = railRef.current;
+    if (!el) return undefined;
+    const saved = Number(readSessionUi("seriesHub:railScrollLeft", 0) || 0);
+    if (saved > 0) {
+      requestAnimationFrame(() => { if (railRef.current) railRef.current.scrollLeft = saved; });
+    }
+    const onScroll = () => writeSessionUi("seriesHub:railScrollLeft", Math.round(el.scrollLeft));
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [seriesJoined.length]);
 
   const activeSummary = useMemo(
     () => seriesJoined.find((s) => (s.seriesId || s.seriesName) === selectedId) || null,
@@ -375,15 +388,24 @@ export default function SeriesTournamentsHub({
         if (!alive) return;
         if (d?.available) {
           setSeriesDetail(d);
-          if ((d.live?.length || 0) > 0) setActiveTab("live");
-          else if ((d.upcoming?.length || 0) > 0) setActiveTab("scheduled");
-          else if ((d.recent?.length || 0) > 0) setActiveTab("overed");
-          else if ((d.pointsTable?.length || 0) > 0) setActiveTab("table");
+          setActiveTab((prev) => {
+            const validPrev =
+              (prev === "live" && (d.live?.length || 0) > 0) ||
+              (prev === "scheduled" && (d.upcoming?.length || 0) > 0) ||
+              (prev === "overed" && (d.recent?.length || 0) > 0) ||
+              (prev === "table" && (d.pointsTable?.length || 0) > 0);
+            if (validPrev) return prev;
+            if ((d.live?.length || 0) > 0) return "live";
+            if ((d.upcoming?.length || 0) > 0) return "scheduled";
+            if ((d.recent?.length || 0) > 0) return "overed";
+            if ((d.pointsTable?.length || 0) > 0) return "table";
+            return prev;
+          });
         }
       })
       .finally(() => { if (alive) setDetailLoading(false); });
     return () => { alive = false; };
-  }, [activeSummary?.seriesId]);
+  }, [activeSummary?.seriesId, setActiveTab]);
 
   const enrichList = (arr = []) => {
     const joined = joinSeriesWithStreams([{ seriesId: activeSummary?.seriesId || "", seriesName: activeSummary?.seriesName || "", matches: arr }], streamPool)[0];

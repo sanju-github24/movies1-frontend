@@ -41,6 +41,7 @@ import {
   canUseWebAudioDirectly,
 } from "../utils/audioBoost";
 import { isCorsMediaHost, preconnectMediaOrigin, ensureMkvPrefetchWorker } from "../utils/directMkv";
+import { useMobileBackHandler } from "../utils/mobileBackStack";
 
 const thumbsVttCache = new Map();
 import {
@@ -1504,8 +1505,12 @@ const VideoPlayer = ({
     };
   }, [dispatchPlayback, hasNextEpisode, hasPrevEpisode, prevEpData, isPartyGuest]);
 
-  // Screen Wake Lock while playing: acquire on play, release on pause/unmount, re-acquire on visibilitychange
+  // Screen Wake Lock + Native APK keepScreenOn while playing
   const wakeLockRef = useRef(null);
+  useEffect(() => {
+    window.AnchorNative?.setKeepScreenOn?.(Boolean(isPlaying));
+    return () => { window.AnchorNative?.setKeepScreenOn?.(false); };
+  }, [isPlaying]);
   useEffect(() => {
     let active = true;
     const releaseLock = () => {
@@ -1543,6 +1548,12 @@ const VideoPlayer = ({
   }, [isPlaying]);
 
   const keyActionsRef = useRef({});
+  useMobileBackHandler(Boolean(onBackClick), () => {
+    if (partyReactions.pickerOpen) { partyReactions.closePicker(); bumpControls(); return; }
+    if (showSettings) { setShowSettings(null); bumpControls(); return; }
+    if (showMoreLike) { setShowMoreLike(false); bumpControls(); return; }
+    handleBackAction();
+  });
   const handleKeyDown = useCallback((e) => {
     if (locked) return;
     const k = e.key.toLowerCase();

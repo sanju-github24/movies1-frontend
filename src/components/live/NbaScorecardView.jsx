@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw, MapPin, Activity, Table2, Users, Trophy } from "lucide-react";
 import { fetchNbaScorecard } from "../../utils/nba";
+import { useSessionUiState } from "../../utils/sessionUiState";
 
 function NbaTeamCrest({ logo, name, abbr, size = "lg" }) {
   const [broken, setBroken] = useState(false);
@@ -149,8 +150,8 @@ export default function NbaScorecardView({ gameId, compact = false, onMatchState
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [tab, setTab] = useState("box");
-  const [boxSide, setBoxSide] = useState("away");
+  const [tab, setTab] = useSessionUiState(`nba:tab:${gameId || "default"}`, "box");
+  const [boxSide, setBoxSide] = useSessionUiState(`nba:side:${gameId || "default"}`, "away");
 
   const load = useCallback(async (silent = false) => {
     if (!gameId) return;

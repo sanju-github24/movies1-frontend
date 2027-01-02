@@ -24,6 +24,7 @@ import {
 } from "../utils/cricbuzz";
 import { fetchFootballMatches, matchFootballToFixture, espnFootballCenterLink } from "../utils/football";
 import { fetchNbaMatches, matchNbaToFixture, espnNbaCenterLink } from "../utils/nba";
+import { useSessionUiState } from "../utils/sessionUiState";
 
 /* Fixtures behind the player's tabs, on the live page.
  *
@@ -279,10 +280,10 @@ const LiveTabsSection = ({ rows, heading, mixCricfy = false, midSlot = null, onL
   const [feeds, setFeeds] = useState({});
   const [cricfyEvents, setCricfyEvents] = useState([]);
   const [cricfyDone, setCricfyDone] = useState(!mixCricfy);
-  const [liveCat, setLiveCat] = useState("All");
-  const [soonCat, setSoonCat] = useState("All");
+  const [liveCat, setLiveCat] = useSessionUiState("sports:liveCat", "All");
+  const [soonCat, setSoonCat] = useSessionUiState("sports:soonCat", "All");
   const [playing, setPlaying] = useState(null);
-  const [showAllSoon, setShowAllSoon] = useState(false);
+  const [showAllSoon, setShowAllSoon] = useSessionUiState("sports:showAllSoon", false);
   const [cricbuzzData, setCricbuzzData] = useState(null);
   const [footballData, setFootballData] = useState(null);
   const [nbaData, setNbaData] = useState(null);

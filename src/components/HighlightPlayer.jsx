@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { backendUrl } from "../utils/api";
 import { resolveMovieboxHighlightStream } from "../utils/cricbuzz";
+import { useMobileBackHandler } from "../utils/mobileBackStack";
 
 const VideoPlayer = lazy(() => import("../paged/VideoPlayer"));
 
@@ -31,7 +32,8 @@ export default function HighlightPlayer({ title, page, stream, mbSubjectId = "",
     return () => { alive = false; };
   }, [page, stream, mbSubjectId]);
 
-  // Esc closes while resolving/errored; VideoPlayer handles Esc once mounted.
+  // Esc & Android Back closes while resolving/errored; VideoPlayer handles Back once mounted.
+  useMobileBackHandler(!url, () => onClose?.());
   useEffect(() => {
     if (url) return;
     const onKey = (e) => { if (e.key === "Escape") onClose?.(); };

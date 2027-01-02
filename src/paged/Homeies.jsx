@@ -16,6 +16,7 @@ import { fetchCricbuzzMatches, matchStreamEntryToCricbuzz, cricbuzzMatchCenterLi
 import { fetchFootballMatches, espnFootballCenterLink } from "../utils/football";
 import { fetchNbaMatches, espnNbaCenterLink, matchNbaToFixture } from "../utils/nba";
 import { teamCrest } from "../utils/teamCrest";
+import { useSessionUiState } from "../utils/sessionUiState";
 
 function encodeMatchHash(payload) {
   // Escape Unicode as ASCII JSON before Base64 encoding.
@@ -447,8 +448,8 @@ function LiveNowStrip({ hideCricfy = false, liveStreams = [] }) {
   const [cricbuzzAll, setCricbuzzAll] = useState({ live: [], recent: [], upcoming: [] });
   const [footballAll, setFootballAll] = useState({ live: [], recent: [], upcoming: [] });
   const [nbaAll, setNbaAll] = useState({ live: [], recent: [], upcoming: [] });
-  const [fbFilter, setFbFilter] = useState("all");
-  const [nbaFilter, setNbaFilter] = useState("all");
+  const [fbFilter, setFbFilter] = useSessionUiState("homeies:fbFilter", "all");
+  const [nbaFilter, setNbaFilter] = useSessionUiState("homeies:nbaFilter", "all");
   const [playingLive, setPlayingLive] = useState(null);
 
   // ── Load WT20 ──────────────────────────────────────────────────────────────

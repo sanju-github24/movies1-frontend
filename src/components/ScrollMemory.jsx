@@ -141,10 +141,10 @@ export default function ScrollMemory() {
         if (Math.abs(el.scrollLeft - left) > 2) { instant(el, left, el.scrollTop); moved = true; }
       }
 
-      // Done once in place and nothing has needed correcting for a second.
+      // Done once in place and nothing has needed correcting for 1.6s (accounts for async sports feeds).
       if (!moved && reachable && rowsReady) {
         stillSince = stillSince || performance.now();
-        if (performance.now() - stillSince > 1000) return stop();
+        if (performance.now() - stillSince > 1600) return stop();
       } else stillSince = 0;
       if (performance.now() - t0 > 8000) return stop();
       raf = requestAnimationFrame(step);

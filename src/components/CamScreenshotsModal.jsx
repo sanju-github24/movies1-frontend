@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Camera, ChevronLeft, ChevronRight, Grid3X3, Maximize2, X, ZoomIn, ZoomOut, ImageOff,
 } from "lucide-react";
+import { useMobileBackHandler } from "../utils/mobileBackStack";
 
 function ShotImage({ shot, alt, className = "", eager = false, onClick }) {
   const [src, setSrc] = useState(shot?.url || "");
@@ -61,6 +62,8 @@ export default function CamScreenshotsModal({
   const [view, setView] = useState("lightbox"); // "lightbox" | "grid"
   const [zoomed, setZoomed] = useState(false);
   const touchStartX = useRef(null);
+
+  useMobileBackHandler(Boolean(open), () => onClose?.());
 
   useEffect(() => {
     if (!open) return;

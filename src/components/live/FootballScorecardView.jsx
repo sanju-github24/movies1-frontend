@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw, Users, MapPin, Shield, Clock, Activity, Table2, MessageSquare } from "lucide-react";
 import { fetchFootballScorecard, splitFootballGoalsBySide } from "../../utils/football";
+import { useSessionUiState } from "../../utils/sessionUiState";
 
 function ClubCrest({ logo, name, abbr, size = "lg" }) {
   const [broken, setBroken] = useState(false);
@@ -177,8 +178,8 @@ export default function FootballScorecardView({ gameId, compact = false, onMatch
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [tab, setTab] = useState("summary");
-  const [lineupSide, setLineupSide] = useState("home");
+  const [tab, setTab] = useSessionUiState(`fb:tab:${gameId || "default"}`, "summary");
+  const [lineupSide, setLineupSide] = useSessionUiState(`fb:side:${gameId || "default"}`, "home");
 
   const load = useCallback(async (silent = false) => {
     if (!gameId) return;

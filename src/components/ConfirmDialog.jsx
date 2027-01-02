@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { clearActiveConfirm, dispatchNextConfirm, registerConfirmListener } from "../utils/confirmDialog";
+import { useMobileBackHandler } from "../utils/mobileBackStack";
 
 export function ConfirmDialogHost() {
   const [req, setReq] = useState(null);
@@ -21,6 +22,8 @@ export function ConfirmDialogHost() {
     done?.(Boolean(result));
     dispatchNextConfirm();
   }, [req]);
+
+  useMobileBackHandler(Boolean(req), () => close(false));
 
   useEffect(() => {
     if (!req) return undefined;

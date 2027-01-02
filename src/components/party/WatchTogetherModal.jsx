@@ -3,6 +3,7 @@ import { Users, X, Loader2, Play, LogIn, ArrowRight } from "lucide-react";
 import { fetchPartySummary } from "../../hooks/useWatchParty";
 import { getPartyAuthSession } from "../../utils/partyAuth";
 import { parsePartyCodeInput, resolvePartyDestination } from "./partyJoinHelper";
+import { useMobileBackHandler } from "../../utils/mobileBackStack";
 
 /**
  * Watch Together modal launched from WatchPage.
@@ -25,6 +26,8 @@ export default function WatchTogetherModal({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const inputRef = useRef(null);
+
+  useMobileBackHandler(Boolean(open), () => onClose?.());
 
   useEffect(() => {
     if (!open) return undefined;

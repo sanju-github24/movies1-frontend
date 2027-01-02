@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { X, Play, Share2, Check, ChevronLeft, ChevronRight, Star, Volume2 } from "lucide-react";
+import { useMobileBackHandler } from "../utils/mobileBackStack";
 
 /* Stories, Instagram-style, for what has just come out: one card per title,
    its poster slowly drifting, the title, rating, languages and synopsis over
@@ -108,6 +109,7 @@ export default function StoriesViewer({ stories, startIndex = 0, onClose, onSeen
   useEffect(() => { if (elapsed >= STORY_MS) go(1); }, [elapsed, go]);
 
   // A tab in the background pauses; the keyboard moves; the page behind stays put.
+  useMobileBackHandler(true, onClose);
   useEffect(() => {
     const vis = () => setHeld(document.hidden);
     const key = (e) => {

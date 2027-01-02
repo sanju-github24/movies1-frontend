@@ -15,6 +15,7 @@ import useWatchParty, { fetchPartySummary } from "../hooks/useWatchParty";
 import usePartyReactions from "../hooks/usePartyReactions";
 import { getPartyAuthSession, buildLoginReturnUrl } from "../utils/partyAuth";
 import { buildLivePartySlug, parsePartyCodeInput, resolvePartyDestination } from "./party/partyJoinHelper";
+import { useMobileBackHandler } from "../utils/mobileBackStack";
 
 const AUTOSWITCH_KEY = "anchor_live_autoswitch";
 function readAutoSwitchPref() {
@@ -458,8 +459,19 @@ const LiveViewer = ({
     if (!open) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = prev; };
+    window.AnchorNative?.setKeepScreenOn?.(true);
+    return () => {
+      document.body.style.overflow = prev;
+      window.AnchorNative?.setKeepScreenOn?.(false);
+    };
   }, [open]);
+
+  useMobileBackHandler(open, () => {
+    if (partyModalOpen) { setPartyModalOpen(false); return; }
+    if (moreOpen) { setMoreOpen(false); return; }
+    if (scorecardOpen) { setScorecardOpen(false); return; }
+    onCloseRef.current();
+  });
 
   useEffect(() => {
     if (!open) return;

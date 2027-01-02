@@ -11,6 +11,7 @@ import { Avatar } from "../utils/avatars";
 import { openAppDownloadModal } from "../utils/appDownloads";
 import { isTvDevice, toggleTvMode, TV_MODE_EVENT } from "../utils/tvMode";
 import { readProfiles } from "../utils/profiles";
+import { useMobileBackHandler } from "../utils/mobileBackStack";
 /* The rail runs on Material icons rather than Lucide, because it needs a
    matched outline/filled pair for every destination and Lucide ships stroke
    outlines only. Filling a stroke icon does not work — a filled magnifier or
@@ -105,6 +106,9 @@ const Navbar = ({ overHero: overHeroProp }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  useMobileBackHandler(mobileOpen, () => setMobileOpen(false));
+  useMobileBackHandler(mobileSearchOpen, () => setMobileSearchOpen(false));
+  useMobileBackHandler(profileOpen, () => setProfileOpen(false));
   const [railOpen, setRailOpen] = useState(false);   // desktop: rail is hovered
   const [tvMode, setTvModeState] = useState(() => isTvDevice());
   const [heroScrolledPast, setHeroScrolledPast] = useState(false);
@@ -651,7 +655,22 @@ const Navbar = ({ overHero: overHeroProp }) => {
               );
             }
             return (
-              <NavLink key={item.to} to={item.to} end={item.end} aria-label={item.label} className={({ isActive }) => pill(isActive)}>
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                aria-label={item.label}
+                onClick={(e) => {
+                  const sameRoute = item.end
+                    ? location.pathname === item.to
+                    : location.pathname.startsWith(item.to);
+                  if (sameRoute && window.scrollY > 12) {
+                    e.preventDefault();
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
+                }}
+                className={({ isActive }) => pill(isActive)}
+              >
                 {({ isActive }) => (isActive ? <IconOn size={23} /> : <Icon size={23} />)}
               </NavLink>
             );

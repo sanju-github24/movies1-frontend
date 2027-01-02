@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ownUrl } from "../utils/seo";
 import { Link, useNavigate } from "react-router-dom";
 import { X, Play, Info, Volume2, VolumeX, Download, Share2, Star } from "lucide-react";
+import { useMobileBackHandler } from "../utils/mobileBackStack";
+import { readSessionUi, writeSessionUi } from "../utils/sessionUiState";
 import { getRating, setRating } from "../utils/myList";
 import { useTitleEpisodes, cleanTitle, epNo, seasonNo, epStill, airDate, langLabel, newestEpisode } from "../utils/titleEpisodes";
 import { readOne, isFinished } from "../utils/continueWatching";
@@ -32,8 +34,11 @@ export default function MobileDetailSheet({ movie, onClose, relatedMovies = [], 
   const [rating, setStars] = useState(0);
   const [showRate, setShowRate] = useState(false);
   const [shared, setShared] = useState(false);
+  const sheetBodyRef = useRef(null);
 
   const slug = movie?.slug;
+
+  useMobileBackHandler(Boolean(movie), onClose);
 
   // Lock background scroll while the sheet is open.
   useEffect(() => {
@@ -44,10 +49,29 @@ export default function MobileDetailSheet({ movie, onClose, relatedMovies = [], 
   }, [movie]);
 
   useEffect(() => {
+    if (!slug) return;
     setStars(getRating(slug));
     setShowRate(false);
     setShared(false);
-    setActiveSeason(null);      // a new title opens on its newest season
+    const savedSeason = readSessionUi(`sheet_season:${slug}`, null);
+    setActiveSeason(savedSeason);
+  }, [slug]);
+
+  useEffect(() => {
+    if (!slug || activeSeason == null) return;
+    writeSessionUi(`sheet_season:${slug}`, activeSeason);
+  }, [slug, activeSeason]);
+
+  useEffect(() => {
+    if (!slug || !sheetBodyRef.current) return undefined;
+    const el = sheetBodyRef.current;
+    const savedScroll = Number(readSessionUi(`sheet_scroll:${slug}`, 0) || 0);
+    if (savedScroll > 0) {
+      requestAnimationFrame(() => { if (sheetBodyRef.current) sheetBodyRef.current.scrollTop = savedScroll; });
+    }
+    const onScroll = () => writeSessionUi(`sheet_scroll:${slug}`, Math.round(el.scrollTop));
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
   }, [slug]);
 
   // A different trailer has to earn the fade-in again.
@@ -176,7 +200,7 @@ export default function MobileDetailSheet({ movie, onClose, relatedMovies = [], 
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto overscroll-contain pb-28 scrollbar-hide">
+      <div ref={sheetBodyRef} className="flex-1 overflow-y-auto overscroll-contain pb-28 scrollbar-hide">
         {/* ── Hero: trailer if we have one, else the backdrop ── */}
         <div className="relative aspect-video w-full shadow-2xl bg-black overflow-hidden flex items-center justify-center">
           {trailerMp4 ? (

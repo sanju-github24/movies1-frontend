@@ -50,6 +50,7 @@ import CategoryBar from './components/CategoryBar';
 import SiteFooter from './components/SiteFooter';
 import BackBar from './components/BackBar';
 import ScrollMemory from './components/ScrollMemory';
+import './utils/mobileBackStack';
 import { loadLiveNow } from './utils/liveConfig';
 import { consumePartyReturnPath } from './utils/partyAuth';
 import usePartyInvites from './hooks/usePartyInvites';
