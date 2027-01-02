@@ -352,6 +352,8 @@ export default function SeriesTournamentsHub({
   mbHighlights = [],
   onWatchMatch,
   onPlayHighlight,
+  hideLiveFromOverview = false,
+  excludeMatchKeys = null,
 }) {
   const railRef = useRef(null);
   const [selectedId, setSelectedId] = useSessionUiState("seriesHub:selectedId", "");
@@ -442,10 +444,20 @@ export default function SeriesTournamentsHub({
     };
   }, [activeSummary, seriesDetail, streamPool, mbHighlights]);
 
-  const defaultOverviewSeries = useMemo(
-    () => seriesJoined.filter((s) => (s.matches || []).length > 0).slice(0, 4),
-    [seriesJoined],
-  );
+  const defaultOverviewSeries = useMemo(() => {
+    return seriesJoined
+      .map((ser) => {
+        if (!hideLiveFromOverview && !excludeMatchKeys) return ser;
+        const filtered = (ser.matches || []).filter((m) => {
+          if (hideLiveFromOverview && m.isLive) return false;
+          if (excludeMatchKeys && m.matchId && excludeMatchKeys.has(`cb-${m.matchId}`)) return false;
+          return true;
+        });
+        return { ...ser, matches: filtered };
+      })
+      .filter((s) => (s.matches || []).length > 0)
+      .slice(0, 4);
+  }, [seriesJoined, hideLiveFromOverview, excludeMatchKeys]);
 
   if (!seriesJoined.length) return null;
 

@@ -282,6 +282,8 @@ const LiveTabsSection = ({
   midSlot = null,
   onLiveStreamsChange = null,
   hideLiveSection = false,
+  sportsHomeMode = false,
+  excludeLiveKeys = null,
   onSportsDataChange = null,
 }) => {
   const [fetched, setFetched] = useState(null);
@@ -765,7 +767,7 @@ const LiveTabsSection = ({
         </p>
       )}
 
-      {!hideLiveSection && !loading && liveUnified.length > 0 && (
+      {!hideLiveSection && !sportsHomeMode && !loading && liveUnified.length > 0 && (
         <Group title="Live now" icon={Radio} tone="text-red-400" count={filteredLive.length}>
           {liveCats.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-3 mb-2 -mx-1 px-1 scrollbar-none">
@@ -825,6 +827,8 @@ const LiveTabsSection = ({
           seriesJoined={seriesJoined}
           streamPool={seriesStreamPool}
           mbHighlights={mbHighlights}
+          hideLiveFromOverview={sportsHomeMode}
+          excludeMatchKeys={excludeLiveKeys}
           onWatchMatch={openSeriesStream}
           onPlayHighlight={(clip) => setPlayingHighlight({
             subjectId: clip.subjectId,
@@ -834,7 +838,7 @@ const LiveTabsSection = ({
         />
       )}
 
-      {!loading && soonDisplay.length > 0 && (
+      {!sportsHomeMode && !loading && soonDisplay.length > 0 && (
         <Group title="Scheduled & Coming up" icon={Clock3} tone="text-gray-300" count={filteredSoon.length}>
           {soonCats.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pb-3 mb-2 -mx-1 px-1 scrollbar-none">

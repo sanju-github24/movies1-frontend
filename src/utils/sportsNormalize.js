@@ -1,13 +1,26 @@
-import { splitTeams, fixtureKey } from "./liveTabs";
-import { codeForTeam, teamCrest } from "./teamCrest";
+import { codeForTeam, teamCrest } from "./teamCrest.js";
 import {
   matchCricbuzzToFixture,
   cricbuzzMatchCenterLink,
   cricbuzzTeamLogo,
   matchHighlightsForCricbuzzMatch,
-} from "./cricbuzz";
-import { matchFootballToFixture, espnFootballCenterLink } from "./football";
-import { matchNbaToFixture, espnNbaCenterLink } from "./nba";
+} from "./cricbuzzHelpers.js";
+import { matchFootballToFixture, espnFootballCenterLink } from "./footballHelpers.js";
+import { matchNbaToFixture, espnNbaCenterLink } from "./nbaHelpers.js";
+
+function splitMatchTeams(name) {
+  const parts = String(name || "").split(/\s+vs\.?\s+/i);
+  return parts.length === 2 ? { home: parts[0].trim(), away: parts[1].trim() } : null;
+}
+
+function safeFixtureKey(item) {
+  if (!item) return "";
+  const sides = splitMatchTeams(item.name);
+  if (sides) {
+    return `${sides.home.toLowerCase().replace(/[^a-z0-9]/g, "")}|${sides.away.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+  }
+  return String(item.id || item.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
 
 const TEAM_CODE_MAP = {
   india: "IND",
@@ -388,7 +401,7 @@ export function normalizeStreamEntryToMatch(entry, { isLive = true, cricbuzzData
     }
   }
 
-  const sides = splitTeams(item.name);
+  const sides = splitMatchTeams(item.name);
   const homeName = sides?.home || item.teamA || item.name || "Sports Event";
   const awayName = sides?.away || (item.teamB && item.teamB !== item.teamA ? item.teamB : "");
   const homeCode = resolveTeamCode("", homeName);
@@ -401,7 +414,7 @@ export function normalizeStreamEntryToMatch(entry, { isLive = true, cricbuzzData
     : (item.startTime ? Date.parse(item.startTime) : null);
 
   return {
-    id: `stream-${fixtureKey(item) || item.id || homeCode}`,
+    id: `stream-${safeFixtureKey(item) || item.id || homeCode}`,
     providerId: "",
     sport,
     status: isLive ? "live" : "upcoming",
@@ -622,6 +635,32 @@ export function normalizeWt20ToMatch(m, status = "live", encodeHashFn) {
     poster: null,
     raw: m,
   };
+}
+
+export function buildMatchKeySet(matches = []) {
+  const keys = new Set();
+  for (const m of matches) {
+    if (!m) continue;
+    const idKey = buildMatchIdentityKey(m);
+    if (idKey) keys.add(idKey);
+    if (m.providerId) keys.add(String(m.providerId));
+    const pairKey = buildMatchPairKey(m.home?.name, m.away?.name, m.home?.code, m.away?.code);
+    if (pairKey) keys.add(`${m.sport}:pair:${pairKey}`);
+  }
+  return keys;
+}
+
+export function excludeMatchesByKeys(matches = [], keySet) {
+  if (!keySet || keySet.size === 0) return matches;
+  return matches.filter((m) => {
+    if (!m) return false;
+    const idKey = buildMatchIdentityKey(m);
+    if (idKey && keySet.has(idKey)) return false;
+    if (m.providerId && keySet.has(String(m.providerId))) return false;
+    const pairKey = buildMatchPairKey(m.home?.name, m.away?.name, m.home?.code, m.away?.code);
+    if (pairKey && keySet.has(`${m.sport}:pair:${pairKey}`)) return false;
+    return true;
+  });
 }
 
 export function dedupeMatches(matches = []) {
