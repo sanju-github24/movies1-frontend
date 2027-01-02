@@ -353,7 +353,7 @@ const LiveTabsSection = ({
   const source = useMemo(() => {
     const base = given ? rows : fetched;
     if (given || base === null) return base;
-    const extra = [...base];
+    const extra = Array.isArray(base) ? [...base] : [];
     const hasKey = (key) => extra.some((r) => parseTabUrl(r?.bundle_url)?.key === key);
     if (!hasKey("willow")) {
       extra.push({ id: "builtin-willow", bundle_url: "https://m3u8-player-orcin.vercel.app/?tab=willow", title: "Willow Cricket" });

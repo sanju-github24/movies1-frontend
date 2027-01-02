@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import MatchCard from "./MatchCard";
+import { isTvDevice, TV_MODE_EVENT } from "../../utils/tvMode";
 
 /**
  * Job 2 + Job 8: Horizontally scrolling "Live now" strip placed directly under the Hero.
@@ -22,16 +23,31 @@ export default function LiveNowCarousel({
   const scrollerRef = useRef(null);
 
   useEffect(() => {
-    if (!list.length || firstFocusAppliedRef.current) return;
-    if (typeof document === "undefined") return;
-    if (!document.documentElement.classList.contains("is-tv")) return;
-    const scroller = scrollerRef.current;
-    if (!scroller) return;
-    const firstEl = scroller.querySelector('[data-tv-live-first="true"] button, [data-tv-live-first="true"] a, [data-tv-live-first="true"] [data-tv-focus="true"]');
-    if (firstEl && typeof firstEl.focus === "function") {
-      firstFocusAppliedRef.current = true;
-      try { firstEl.focus({ preventScroll: true }); } catch { firstEl.focus(); }
-    }
+    if (!list.length || typeof document === "undefined") return undefined;
+
+    const focusFirstLive = () => {
+      if (firstFocusAppliedRef.current) return;
+      const tvActive = document.documentElement.classList.contains("is-tv") || isTvDevice();
+      if (!tvActive) return;
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      const cardWrap = scroller.querySelector('[data-tv-live-first="true"]');
+      if (!cardWrap) return;
+      const firstEl = cardWrap.querySelector("button, a[href], [tabindex='0']");
+      if (firstEl && typeof firstEl.focus === "function") {
+        firstFocusAppliedRef.current = true;
+        try { firstEl.focus({ preventScroll: true }); } catch { firstEl.focus(); }
+      }
+    };
+
+    const rafId = requestAnimationFrame(focusFirstLive);
+    const retryId = setTimeout(focusFirstLive, 120);
+    window.addEventListener(TV_MODE_EVENT, focusFirstLive);
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(retryId);
+      window.removeEventListener(TV_MODE_EVENT, focusFirstLive);
+    };
   }, [list.length]);
 
   if (!list.length) return null;

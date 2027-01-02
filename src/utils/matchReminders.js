@@ -171,8 +171,11 @@ export async function toggleMatchReminder(rawMatch, currentMap = {}) {
     }
   } else if (typeof Notification !== "undefined") {
     try {
-      const perm = Notification.permission === "default"
-        ? await Notification.requestPermission()
+      const perm = Notification.permission === "default" && typeof Notification.requestPermission === "function"
+        ? await Promise.race([
+            Notification.requestPermission(),
+            new Promise((resolve) => setTimeout(() => resolve("denied"), 1200)),
+          ])
         : Notification.permission;
       if (perm === "granted") {
         method = "notification";
