@@ -772,36 +772,58 @@ function ChannelShortcut(props) {
   const Icon = props.Icon;
   const { label, desc, to } = props;
   return (
-    <Link to={to}
-      className="group flex items-center gap-4 rounded-2xl p-4 bg-white/[0.03] ring-1 ring-white/[0.06]
-                 hover:bg-white/[0.06] hover:ring-white/20 transition-colors active:scale-[0.99]
-                 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
-      <span className="w-11 h-11 rounded-xl bg-white/[0.06] ring-1 ring-white/10 flex items-center justify-center shrink-0">
-        <Icon className="w-5 h-5 text-gray-200" aria-hidden="true" />
+    <Link
+      to={to}
+      data-tv-focus="true"
+      className="group min-h-[64px] flex items-center gap-4 rounded-2xl p-4 bg-white/[0.03] ring-1 ring-white/[0.08]
+                 hover:bg-white/[0.07] hover:ring-white/25 transition-colors active:scale-[0.99]
+                 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+    >
+      <span className="w-11 h-11 rounded-xl bg-white/[0.07] ring-1 ring-white/10 flex items-center justify-center shrink-0">
+        <Icon className="w-5 h-5 text-gray-100" aria-hidden="true" />
       </span>
       <span className="flex-1 min-w-0">
-        <span className="block text-[13px] font-black text-white">{label}</span>
-        <span className="block text-[11px] text-gray-500 truncate">{desc}</span>
+        <span className="block text-[13px] tv:text-base font-black text-white">{label}</span>
+        <span className="block text-xs tv:text-sm text-gray-400 truncate">{desc}</span>
       </span>
-      <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-white transition-colors shrink-0" aria-hidden="true" />
+      <ChevronRight className="w-4 h-4 text-gray-500 group-hover:text-white transition-colors shrink-0" aria-hidden="true" />
     </Link>
   );
 }
 
 // ─── TOURNAMENT BADGE ─────────────────────────────────────────────────────────
-function TournamentBadge({ logo, name, subtitle, to }) {
+function TournamentBadge({ logo, name, subtitle, to, lightLogoBg = false }) {
   return (
-    <Link to={to}
-      className="group flex flex-col gap-3 rounded-2xl p-4 bg-white/[0.03] ring-1 ring-white/[0.06]
-                 hover:bg-white/[0.06] hover:ring-white/20 transition-colors active:scale-[0.99]
-                 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
-      <span className="flex items-center justify-between">
-        <img src={logo} alt={name} className="h-9 w-auto max-w-[96px] object-contain object-left" />
-        <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-white transition-colors" aria-hidden="true" />
+    <Link
+      to={to}
+      data-tv-focus="true"
+      className="group min-h-[64px] flex flex-col justify-between gap-3 rounded-2xl p-4 bg-white/[0.03] ring-1 ring-white/[0.08]
+                 hover:bg-white/[0.07] hover:ring-white/25 transition-colors active:scale-[0.99]
+                 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+    >
+      <span className="flex items-center justify-between gap-2">
+        <span
+          className={
+            lightLogoBg
+              ? "inline-flex items-center justify-center rounded-xl bg-white/95 px-2.5 py-1.5 shadow-sm"
+              : "inline-flex items-center"
+          }
+        >
+          <img
+            src={logo}
+            alt={name}
+            width={88}
+            height={36}
+            loading="lazy"
+            decoding="async"
+            className="h-8 w-auto max-w-[92px] object-contain object-left"
+          />
+        </span>
+        <ChevronRight className="w-4 h-4 text-gray-500 group-hover:text-white transition-colors shrink-0" aria-hidden="true" />
       </span>
       <span className="block">
-        <span className="block text-[12px] font-black text-white uppercase tracking-tight leading-tight">{name}</span>
-        <span className="block text-[11px] text-gray-500 mt-0.5">{subtitle}</span>
+        <span className="block text-[13px] tv:text-base font-black text-white uppercase tracking-tight leading-tight">{name}</span>
+        <span className="block text-xs tv:text-sm text-gray-400 mt-0.5">{subtitle}</span>
       </span>
     </Link>
   );
@@ -1705,7 +1727,7 @@ export default function Homeies() {
             onToggleRemind={handleToggleRemind}
           />
 
-          {/* ── SERIES / CHANNELS → SONYLIV & STAR SPORTS ── */}
+          {/* ── POPULAR TOURNAMENTS & SERIES ── */}
           <LiveTabsSection
             mixCricfy
             hideLiveSection
@@ -1715,11 +1737,6 @@ export default function Homeies() {
             statusFilter={statusFilter}
             onLiveStreamsChange={setLiveStreamEntries}
             onSportsDataChange={setSportsFeedData}
-            midSlot={(
-              <div className="mb-8 sm:mb-10">
-                <SportsNetworkRows />
-              </div>
-            )}
           />
 
           <ExtraCricketLoader onExtraScoresChange={handleExtraScoresChange} />
@@ -1775,7 +1792,12 @@ export default function Homeies() {
             </>
           )}
 
-          {/* ── WATCH LIVE SHORTCUTS ── */}
+          {/* ── LIVE TV CHANNELS (SonyLiv, Star Sports) below match sections ── */}
+          <div className="mt-8 sm:mt-10">
+            <SportsNetworkRows />
+          </div>
+
+          {/* ── WATCH LIVE SHORTCUTS (below channels, above footer) ── */}
           <SportsHeading icon={Tv2}>Watch live</SportsHeading>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <ChannelShortcut label="Cricket Live TV" Icon={MonitorPlay}
@@ -1791,10 +1813,10 @@ export default function Homeies() {
 
           {/* ── TOURNAMENTS ── */}
           <SportsHeading icon={Trophy}>Tournaments</SportsHeading>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <TournamentBadge logo="/logos/bcci.png" name="BCCI" subtitle="Team India · Highlights" to="/tournament/bcci" />
-            <TournamentBadge logo="/logos/icc.png" name="ICC" subtitle="World Cup · Highlights" to="/tournament/icc" />
-            <TournamentBadge logo="/logos/ipl.png" name="IPL" subtitle="2026 · Match Highlights" to="/tournament/ipl" />
+            <TournamentBadge logo="/logos/icc.png" name="ICC" subtitle="World Cup · Highlights" to="/tournament/icc" lightLogoBg />
+            <TournamentBadge logo="/logos/ipl.png" name="IPL" subtitle="2026 · Match Highlights" to="/tournament/ipl" lightLogoBg />
           </div>
 
           {/* ── FOOTER NOTE ── */}

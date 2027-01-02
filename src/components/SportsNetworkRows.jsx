@@ -18,55 +18,73 @@ const normName = (s) =>
     .replace(/\s+/g, " ")
     .trim();
 
+function channelBgClass(network) {
+  return network === "star"
+    ? "bg-gradient-to-br from-sky-950 via-[#0d2a49] to-[#071526]"
+    : "bg-gradient-to-br from-indigo-950 via-[#151e3f] to-[#0a0f22]";
+}
+
 function RowCard({ item, onPlay }) {
   const [broken, setBroken] = useState(false);
+  const bgCls = channelBgClass(item.network);
+  const hasLangBadge = item.langBadge && item.langBadge !== "Sports";
+
   return (
     <button
       type="button"
+      data-tv-focus="true"
       onClick={() => onPlay(item)}
-      aria-label={`Watch ${item.name} live`}
-      className="group block text-left w-full focus:outline-none"
+      aria-label={`Watch ${item.name} live${hasLangBadge ? ` (${item.langBadge})` : ""}`}
+      className="group block text-left w-full min-h-[64px] rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer"
     >
       <span
-        className="relative flex items-center justify-center aspect-[16/10] rounded-xl overflow-hidden
-                   bg-[radial-gradient(ellipse_at_center,_#1d1d27_0%,_#111118_70%)]
-                   ring-1 ring-white/[0.07] group-hover:ring-white/25 group-focus-visible:ring-blue-400
-                   group-hover:-translate-y-0.5 transition-all duration-200 motion-reduce:transform-none"
+        className={`relative flex items-center justify-center aspect-[16/10] rounded-xl overflow-hidden ${bgCls}
+                   ring-1 ring-white/[0.1] group-hover:ring-white/30 group-focus-visible:ring-blue-400
+                   group-hover:-translate-y-0.5 transition-all duration-200 motion-reduce:transform-none`}
       >
         {item.poster && !broken ? (
           <img
             src={item.poster}
             alt=""
+            width={160}
+            height={100}
             loading="lazy"
             decoding="async"
             onError={() => setBroken(true)}
             className={
               item.isCover
                 ? "w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                : "max-h-[58%] max-w-[68%] object-contain transition-transform duration-300 group-hover:scale-105 drop-shadow-[0_4px_18px_rgba(0,0,0,0.5)]"
+                : "max-h-[56%] max-w-[66%] object-contain transition-transform duration-300 group-hover:scale-105 drop-shadow-[0_4px_14px_rgba(0,0,0,0.65)]"
             }
           />
         ) : (
-          <span className="flex flex-col items-center gap-1.5 text-white/30 px-3 text-center">
-            <Tv className="w-6 h-6" aria-hidden="true" />
-            <span className="text-[11px] font-semibold line-clamp-2">{item.name}</span>
+          <span className="flex flex-col items-center justify-center gap-1 px-3 text-center">
+            <Tv className="w-5 h-5 text-white/40 tv:hidden" aria-hidden="true" />
+            <span className="text-sm sm:text-base tv:text-lg font-extrabold tracking-tight text-white leading-tight line-clamp-2 drop-shadow">
+              {item.name}
+            </span>
           </span>
         )}
-        <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-red-600 px-1.5 py-0.5 text-[9px] sm:text-[10px] font-black tracking-wide text-white">
-          <span className="w-1 h-1 rounded-full bg-white animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+        <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-black tracking-wide text-white">
+          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse motion-reduce:animate-none" aria-hidden="true" />
           LIVE
         </span>
         {item.hd && (
-          <span className="absolute top-2 right-2 rounded-md bg-black/60 border border-white/10 px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold text-white/80">
+          <span className="absolute top-2 right-2 rounded-md bg-black/75 border border-white/20 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
             HD
+          </span>
+        )}
+        {hasLangBadge && (
+          <span className="absolute bottom-2 left-2 rounded-md bg-black/75 border border-white/15 px-2 py-0.5 text-[11px] font-bold text-gray-100">
+            {item.langBadge}
           </span>
         )}
       </span>
       <span className="block mt-2 px-0.5">
-        <span className="block text-[13px] sm:text-sm font-semibold text-white truncate">
+        <span className="block text-[13px] sm:text-sm tv:text-base font-semibold text-white truncate">
           {item.name}
         </span>
-        <span className="block text-[11px] text-gray-500 truncate">
+        <span className="block text-xs text-gray-400 truncate">
           {item.sub || "Live"}
         </span>
       </span>
@@ -158,39 +176,43 @@ export default function SportsNetworkRows() {
   }, []);
 
   const { sonyItems, starItems } = useMemo(() => {
-    const mapSportsCh = (c) => {
+    const mapSportsCh = (c, network) => {
       const cid = String(c.channel_id || c.id || "");
       const cname = String(c.channel_name || c.name || "Sports").trim();
       const poster = c.channel_logo || c.logo || logoMap.get(normName(cname)) || "";
-      const lang = languageOf(cname);
+      const lang = languageOf(cname) || "English";
       return {
         key: `sp:${cid}`,
+        network,
         name: cname,
         poster,
         isCover: false,
         hd: isHD(cname),
-        sub: lang || "Sports",
+        langBadge: lang,
+        sub: [lang, isHD(cname) ? "HD" : ""].filter(Boolean).join(" · ") || "Live TV",
         src: `${PLAYER_BASE}?tab=sports&id=${encodeURIComponent(cid)}&solo=1`,
       };
     };
 
     const sonyFx = sonyLive.map((m) => ({
       key: `sonyfx:${m.id}`,
+      network: "sony",
       name: m.name,
       poster: posterFor(m),
       isCover: true,
-      hd: false,
+      hd: isHD(m.name),
+      langBadge: m.lang || "",
       sub: [m.event, m.category, m.lang].filter(Boolean).join(" · ") || "SonyLiv",
       src: tabItemUrl(PLAYER_BASE, "sony", m.id, true),
     }));
 
     const sonyChannels = sportsList
       .filter((c) => /^sony/i.test(String(c?.channel_name || c?.name || "")))
-      .map(mapSportsCh);
+      .map((c) => mapSportsCh(c, "sony"));
 
     const starChannels = sportsList
       .filter((c) => /^star\s*sports/i.test(String(c?.channel_name || c?.name || "")))
-      .map(mapSportsCh);
+      .map((c) => mapSportsCh(c, "star"));
 
     return {
       sonyItems: [...sonyFx, ...sonyChannels],
