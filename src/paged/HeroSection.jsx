@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Play, Clock, ChevronLeft, ChevronRight, BarChart3 } from "lucide-react";
+import { Play, ChevronLeft, ChevronRight, BarChart3, Bell, BellRing } from "lucide-react";
 import { isIndiaMensMatch } from "../utils/indiaMatch";
 import { encodeMatchHash } from "../utils/matchHash";
 import { teamCrest, flagImg } from "../utils/teamCrest";
@@ -282,7 +282,7 @@ function FootballHeroBg(){
 }
 
 // ─── CRICKET SLIDE (AllrounderLive full-bleed bottom-left hero layout) ─────────
-function CricketSlide({ slide, onPlay, onHighlightOpen }) {
+function CricketSlide({ slide, onPlay, onHighlightOpen, remindedMap, onToggleRemind }) {
   const isFinished = slide.status === "finished";
 
   // ── Highlight support ──────────────────────────────────────────────────────
@@ -359,13 +359,15 @@ function CricketSlide({ slide, onPlay, onHighlightOpen }) {
         highlightTitle={bestClip?.title}
         hasHighlight={isFinished && !!bestClip}
         onHighlight={openHighlight}
+        isReminded={Boolean(remindedMap?.[slide.id])}
+        onToggleRemind={onToggleRemind}
       />
     </div>
   );
 }
 
-/* ── Hero copy: AllrounderLive bottom-left layout (status badge, Team VS Team, series, caption, orange CTA) ── */
-function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighlight, highlightLoading }) {
+/* ── Hero copy: AllrounderLive bottom-left layout (status badge, Team VS Team, series, caption, red Watch live / Remind me CTA) ── */
+function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighlight, highlightLoading, isReminded = false, onToggleRemind }) {
   const { home, away } = slide;
   const isLive = slide.status === "live", isFinished = slide.status === "finished", isUpcoming = slide.status === "upcoming";
   const [minuteNow, setMinuteNow] = useState(() => Date.now());
@@ -402,6 +404,8 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
     langs,
   ].filter(Boolean).join(" · ");
   const upcomingText = [timeInfo.startLabel, timeInfo.countdownText].filter(Boolean).join(" · ") || "Upcoming";
+  const hasStream = Boolean(slide.playSrc) || (Array.isArray(slide.sources) && slide.sources.length > 0);
+  const canWatchLiveNow = (isLive || !isFinished) && hasStream;
   const statusLine = slide.result
     || slide.tossText
     || (isLive && slide.strikerName ? `${slide.strikerName} ${slide.strikerRuns}(${slide.strikerBalls})` : "")
@@ -411,13 +415,13 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
     || (isLive ? "Watch Free" : "");
   const scored = (isLive || isFinished) && (home?.score != null && home?.score !== "" || away?.score != null && away?.score !== "");
 
-  const label = slide.scorecardOnly ? "View Scorecard"
-    : isLive ? "Watch Now"
-    : isFinished ? "View Scorecard"
-    : upcomingText;
-  const primaryCls = "inline-flex items-center justify-center gap-2.5 rounded-[4px] bg-[#f55505] hover:bg-[#d94a04] active:bg-[#b83d03] text-white font-extrabold uppercase tracking-[0.08em] text-xs sm:text-[13px] min-h-[44px] px-7 sm:px-9 transition-colors active:scale-[0.98] disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-white";
-  const secondaryCls = "inline-flex items-center justify-center gap-2 rounded-[4px] bg-white/15 hover:bg-white/25 backdrop-blur-md text-white font-extrabold uppercase tracking-[0.08em] text-xs sm:text-[13px] min-h-[44px] px-5 sm:px-7 border border-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white";
-  const icon = isUpcoming ? <Clock className="w-4 h-4" aria-hidden="true"/> : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>;
+  const primaryCls = "inline-flex items-center justify-center gap-2.5 rounded-lg bg-[#f55505] hover:bg-[#d94a04] active:bg-[#b83d03] text-white font-extrabold uppercase tracking-[0.08em] text-xs sm:text-[13px] min-h-[44px] px-7 sm:px-9 transition-colors active:scale-[0.98] disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer";
+  const watchRedCls = "inline-flex items-center justify-center gap-2.5 rounded-lg bg-red-600 hover:bg-red-500 active:bg-red-700 text-white font-extrabold uppercase tracking-[0.08em] text-xs sm:text-[13px] min-h-[44px] px-7 sm:px-9 transition-colors active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer";
+  const remindCls = isReminded
+    ? "inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/35 border border-emerald-400/50 text-emerald-200 font-extrabold uppercase tracking-[0.08em] text-xs sm:text-[13px] min-h-[44px] px-6 sm:px-8 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer"
+    : "inline-flex items-center justify-center gap-2 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white font-extrabold uppercase tracking-[0.08em] text-xs sm:text-[13px] min-h-[44px] px-6 sm:px-8 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer";
+  const secondaryCls = "inline-flex items-center justify-center gap-2 rounded-lg bg-white/12 hover:bg-white/22 text-white/90 font-bold uppercase tracking-[0.06em] text-xs min-h-[44px] px-4 sm:px-5 border border-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer";
+  const icon = <Play className="w-4 h-4 fill-current" aria-hidden="true" />;
 
   return (
     <div className="relative z-10 flex flex-col justify-end h-full px-6 sm:px-[4%] sm:pointer-fine:pl-[calc(72px+3.5%)] pb-14 sm:pb-16 pt-6 sm:max-w-[54%] sm:pointer-fine:max-w-[60%] lg:max-w-[46%] lg:pointer-fine:max-w-[52%]">
@@ -490,24 +494,52 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
               </button>
             )}
           </>
+        ) : canWatchLiveNow ? (
+          <>
+            <button type="button" data-tv-focus="true" onClick={() => onPlay && onPlay(slide)} className={watchRedCls}>
+              {icon}
+              <span>Watch live</span>
+            </button>
+            {slide.link && (
+              <Link to={slide.link} data-tv-focus="true" className={secondaryCls}>View scorecard</Link>
+            )}
+          </>
+        ) : isUpcoming ? (
+          <>
+            {onToggleRemind ? (
+              <button
+                type="button"
+                data-tv-focus="true"
+                aria-pressed={isReminded}
+                onClick={() => onToggleRemind({ ...slide, startMs: timeInfo.startMs ?? slide.startMs })}
+                className={remindCls}
+              >
+                {isReminded
+                  ? <BellRing className="w-4 h-4 fill-current" aria-hidden="true" />
+                  : <Bell className="w-4 h-4" aria-hidden="true" />}
+                <span>{isReminded ? "Reminded" : "Remind me"}</span>
+              </button>
+            ) : null}
+            {slide.link && (
+              <Link to={slide.link} data-tv-focus="true" className={secondaryCls}>View scorecard</Link>
+            )}
+          </>
         ) : (
           <>
             {hasHighlight ? (
-              <button type="button" onClick={onHighlight} disabled={highlightLoading} className={primaryCls}>
+              <button type="button" data-tv-focus="true" onClick={onHighlight} disabled={highlightLoading} className={primaryCls}>
                 {highlightLoading
                   ? <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-white animate-spin" aria-hidden="true"/>
                   : <Play className="w-4 h-4 fill-current" aria-hidden="true"/>}
                 {highlightLoading ? "Loading…" : "Watch Highlights"}
               </button>
-            ) : (slide.playSrc && !isUpcoming) ? (
-              <button type="button" onClick={() => onPlay && onPlay(slide)} className={primaryCls}>{icon}{label}</button>
             ) : slide.link ? (
-              <Link to={slide.link} className={primaryCls}>{icon}{label}</Link>
+              <Link to={slide.link} data-tv-focus="true" className={primaryCls}>{icon}View Scorecard</Link>
             ) : (
-              <span className={`${primaryCls} opacity-85 cursor-default`}>{icon}{label}</span>
+              <span className={`${primaryCls} opacity-85 cursor-default`}>{icon}View Scorecard</span>
             )}
-            {slide.link && (hasHighlight || (slide.playSrc && !isUpcoming)) && (
-              <Link to={slide.link} className={secondaryCls}>Scorecard</Link>
+            {slide.link && hasHighlight && (
+              <Link to={slide.link} data-tv-focus="true" className={secondaryCls}>View scorecard</Link>
             )}
           </>
         )}
@@ -629,7 +661,7 @@ function ThumbnailStrip({slides,activeIdx,onSelect}){
 }
 
 // ─── MAIN EXPORT ─────────────────────────────────────────────────────────────
-export default function HeroSection(){
+export default function HeroSection({ remindedMap = {}, onToggleRemind = null } = {}){
   const navigate = useNavigate();
   const [slides,setSlides]=useState([]);
   const [loading,setLoading]=useState(true);
@@ -638,7 +670,10 @@ export default function HeroSection(){
   const [playing,setPlaying]=useState(null);
   const [highlightModal,setHighlightModal]=useState(null);
   const [transitioning,setTransitioning]=useState(false);
+  const [hoverPaused, setHoverPaused] = useState(false);
+  const [focusPaused, setFocusPaused] = useState(false);
   const timerRef=useRef(null);
+  const dotRefs = useRef([]);
 
   const buildSlides=useCallback(async()=>{
     const ck="hero_slides_v14";   // v14: Hotstar -> AllrounderLive desktop+mobile posters
@@ -1017,16 +1052,19 @@ export default function HeroSection(){
   const goNext=useCallback(()=>{if(slides.length===0)return;goTo((activeIdx+1)%slides.length);},[activeIdx,goTo,slides.length]);
   const goPrev=useCallback(()=>{if(slides.length===0)return;goTo((activeIdx-1+slides.length)%slides.length);},[activeIdx,goTo,slides.length]);
 
+  const isCarouselPaused = hoverPaused || focusPaused;
+
   const resetTimer=useCallback(()=>{
     clearInterval(timerRef.current);
-    if(slides.length>0)timerRef.current=setInterval(goNext,8000);
-  },[goNext,slides.length]);
+    if(slides.length>1 && !isCarouselPaused) timerRef.current=setInterval(goNext,8000);
+  },[goNext,slides.length, isCarouselPaused]);
 
   useEffect(()=>{
-    if(slides.length===0)return;
+    clearInterval(timerRef.current);
+    if(slides.length<=1 || isCarouselPaused) return undefined;
     timerRef.current=setInterval(goNext,8000);
     return()=>clearInterval(timerRef.current);
-  },[goNext,slides.length]);
+  },[goNext,slides.length, isCarouselPaused]);
 
   const handleSelect=(idx)=>{goTo(idx);resetTimer();};
   const active=slides[activeIdx];
@@ -1162,43 +1200,102 @@ export default function HeroSection(){
       </div>
 
       {/* Desktop: AllrounderLive full-bleed hero layout */}
-      <section data-hero="1" className="hidden sm:block relative w-full overflow-hidden bg-[#07090d]"
-        style={{height:"clamp(380px,48vw,560px)"}}>
+      <section
+        data-hero="1"
+        role="region"
+        aria-roledescription="carousel"
+        aria-label="Featured live and upcoming matches"
+        onMouseEnter={() => setHoverPaused(true)}
+        onMouseLeave={() => setHoverPaused(false)}
+        onFocusCapture={() => setFocusPaused(true)}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) {
+            setFocusPaused(false);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            goPrev();
+            resetTimer();
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            goNext();
+            resetTimer();
+          }
+        }}
+        className="hidden sm:block relative w-full overflow-hidden bg-[#07090d]"
+        style={{height:"clamp(380px,48vw,560px)"}}
+      >
 
         <div className="absolute inset-0 transition-opacity duration-300" style={{opacity:transitioning?0:1}}>
           {isCricket
-            ?<CricketSlide slide={active} onPlay={setPlaying} onHighlightOpen={setHighlightModal}/>
+            ?<CricketSlide slide={active} onPlay={setPlaying} onHighlightOpen={setHighlightModal} remindedMap={remindedMap} onToggleRemind={onToggleRemind}/>
             :<FootballSlide slide={active} onPlay={setPlaying}/>}
         </div>
 
         {slides.length>1&&(
           <>
-            <button onClick={()=>{goPrev();resetTimer();}} aria-label="Previous match"
+            <button type="button" data-tv-focus="true" onClick={()=>{goPrev();resetTimer();}} aria-label="Previous match"
               className="absolute left-2 sm:pointer-fine:left-[76px] top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
                          flex items-center justify-center text-white/85 hover:text-white
-                         drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:-translate-x-0.5 transition-all
+                         drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:-translate-x-0.5 transition-all cursor-pointer
                          focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
               <ChevronLeft className="w-7 h-7"/>
             </button>
-            <button onClick={()=>{goNext();resetTimer();}} aria-label="Next match"
+            <button type="button" data-tv-focus="true" onClick={()=>{goNext();resetTimer();}} aria-label="Next match"
               className="absolute right-2 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
                          flex items-center justify-center text-white/85 hover:text-white
-                         drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:translate-x-0.5 transition-all
+                         drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:translate-x-0.5 transition-all cursor-pointer
                          focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
               <ChevronRight className="w-7 h-7"/>
             </button>
           </>
         )}
 
-        {/* Bottom-left pill pagination dots matching AllrounderLive */}
+        {/* Bottom-left pill pagination dots with >=44px hit areas & arrow keyboard navigation */}
         {slides.length>1&&(
-          <div className="absolute bottom-5 sm:bottom-6 left-[4%] sm:pointer-fine:left-[calc(72px+3.5%)] z-20 flex items-center gap-1.5">
+          <div
+            role="tablist"
+            aria-label="Select featured match"
+            className="absolute bottom-3 sm:bottom-4 left-[4%] sm:pointer-fine:left-[calc(72px+3.5%)] z-20 flex items-center gap-0.5"
+          >
             {slides.map((_,i)=>(
-              <button key={i} onClick={()=>handleSelect(i)} aria-label={`Match ${i+1}`}
-                aria-current={i===activeIdx}
-                className="h-8 px-0.5 flex items-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded">
+              <button
+                key={i}
+                ref={(el) => { dotRefs.current[i] = el; }}
+                type="button"
+                role="tab"
+                data-tv-focus="true"
+                onClick={()=>handleSelect(i)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const nextIdx = (i + 1) % slides.length;
+                    handleSelect(nextIdx);
+                    dotRefs.current[nextIdx]?.focus();
+                  } else if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    const prevIdx = (i - 1 + slides.length) % slides.length;
+                    handleSelect(prevIdx);
+                    dotRefs.current[prevIdx]?.focus();
+                  } else if (e.key === "Home") {
+                    e.preventDefault();
+                    handleSelect(0);
+                    dotRefs.current[0]?.focus();
+                  } else if (e.key === "End") {
+                    e.preventDefault();
+                    const last = slides.length - 1;
+                    handleSelect(last);
+                    dotRefs.current[last]?.focus();
+                  }
+                }}
+                aria-label={`Match ${i+1} of ${slides.length}`}
+                aria-selected={i===activeIdx}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-lg"
+              >
                 <span className={`block h-1.5 rounded-full transition-all duration-300 ${
-                  i===activeIdx ? "w-7 bg-white" : "w-1.5 bg-white/35 hover:bg-white/60"}`}/>
+                  i===activeIdx ? "w-7 bg-white" : "w-2 bg-white/40 hover:bg-white/70"}`}/>
               </button>
             ))}
           </div>

@@ -14,6 +14,7 @@ import SportsNetworkRows from "../components/SportsNetworkRows";
 import { backendUrl } from "../utils/api";
 import HighlightPlayer from "../components/HighlightPlayer";
 import { fetchBcciHighlightsList, matchBcciHighlightVideo } from "../utils/bcciHighlights";
+import { loadReminders, toggleMatchReminder } from "../utils/matchReminders";
 import {
   normalizeStreamEntryToMatch,
   normalizeCricbuzzToMatch,
@@ -256,7 +257,7 @@ function ExtraCricketLoader({ onExtraScoresChange }) {
   return null;
 }
 
-function MatchSectionGrid({ id, title, badge, matches, onWatch, onPlayHighlight }) {
+function MatchSectionGrid({ id, title, badge, matches, onWatch, onPlayHighlight, remindedMap = {}, onToggleRemind }) {
   if (!matches || matches.length === 0) return null;
   return (
     <section id={id} aria-label={title} className="mt-8 sm:mt-10">
@@ -275,6 +276,8 @@ function MatchSectionGrid({ id, title, badge, matches, onWatch, onPlayHighlight 
             match={match}
             onWatch={onWatch}
             onPlayHighlight={onPlayHighlight}
+            isReminded={Boolean(remindedMap[match.id])}
+            onToggleRemind={onToggleRemind}
           />
         ))}
       </div>
@@ -1379,7 +1382,13 @@ export default function Homeies() {
     readLsFilter(STATUS_FILTER_LS_KEY, ["all", "live", "today", "upcoming", "finished"])
   );
   const [minuteNow, setMinuteNow] = useState(() => Date.now());
+  const [remindedMap, setRemindedMap] = useState(() => loadReminders());
   const listingAnchorRef = useRef(null);
+
+  const handleToggleRemind = useCallback(async (match) => {
+    const res = await toggleMatchReminder(match, remindedMap);
+    setRemindedMap(res.nextMap);
+  }, [remindedMap]);
 
   useEffect(() => {
     const refreshMinute = () => {
@@ -1670,7 +1679,7 @@ export default function Homeies() {
 
       <main className="relative z-10 pb-24">
         {/* ── HERO ── */}
-        <HeroSection />
+        <HeroSection remindedMap={remindedMap} onToggleRemind={handleToggleRemind} />
 
         <div ref={listingAnchorRef} className="sm:pointer-fine:pl-[72px]">
         <div className="w-full max-w-[1800px] mx-auto px-4 sm:px-6 lg:px-8 2xl:px-12">
@@ -1692,6 +1701,8 @@ export default function Homeies() {
             matches={filteredLiveMatches}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
+            remindedMap={remindedMap}
+            onToggleRemind={handleToggleRemind}
           />
 
           {/* ── SERIES / CHANNELS → SONYLIV & STAR SPORTS ── */}
@@ -1720,6 +1731,8 @@ export default function Homeies() {
             matches={filteredFootball}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
+            remindedMap={remindedMap}
+            onToggleRemind={handleToggleRemind}
           />
           <MatchSectionGrid
             id="sports-sec-nba"
@@ -1727,6 +1740,8 @@ export default function Homeies() {
             matches={filteredNba}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
+            remindedMap={remindedMap}
+            onToggleRemind={handleToggleRemind}
           />
           <MatchSectionGrid
             id="sports-sec-cricket"
@@ -1734,6 +1749,8 @@ export default function Homeies() {
             matches={filteredCricketExtras}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
+            remindedMap={remindedMap}
+            onToggleRemind={handleToggleRemind}
           />
           <MatchSectionGrid
             id="sports-sec-other"
@@ -1741,6 +1758,8 @@ export default function Homeies() {
             matches={filteredOtherSports}
             onWatch={handleWatchMatch}
             onPlayHighlight={handlePlayHighlight}
+            remindedMap={remindedMap}
+            onToggleRemind={handleToggleRemind}
           />
 
           {(effectiveSportFilter === "all" || effectiveSportFilter === "cricket") && statusFilter !== "live" && statusFilter !== "upcoming" && (

@@ -17,6 +17,7 @@ import {
   formatMatchDateTimeLocal,
   formatStartsInWithin3h,
 } from "../src/utils/sportsTime.js";
+import { buildIcsContent, toggleMatchReminder, loadReminders } from "../src/utils/matchReminders.js";
 
 test("detectSportKey maps tournament/league hints accurately", () => {
   assert.equal(detectSportKey("Big Bash League T20"), "cricket");
@@ -158,4 +159,40 @@ test("sportsTime converts EST to viewer timezone and formats Today/Tomorrow/Star
   // Starts within 3 hours: +2h 14m
   assert.equal(formatStartsInWithin3h(nowMs + (2 * 60 + 14) * 60_000, nowMs), "Starts in 2h 14m");
   assert.equal(formatStartsInWithin3h(nowMs + 4 * 3600_000, nowMs), "");
+});
+
+test("matchReminders builds valid .ics calendar invite and routes APK AnchorNative vs cleanup cleanly", async () => {
+  const ics = buildIcsContent({
+    id: "m-101",
+    title: "India vs Australia",
+    startMs: Date.UTC(2027, 0, 3, 8, 30, 0),
+    competition: "Border-Gavaskar Trophy",
+    venue: "Sydney Cricket Ground",
+  });
+  assert.match(ics, /BEGIN:VCALENDAR/);
+  assert.match(ics, /SUMMARY:India vs Australia/);
+  assert.match(ics, /TRIGGER:-PT15M/);
+
+  let nativeArgs = null;
+  globalThis.window = {
+    AnchorNative: {
+      scheduleReminder: (id, title, ms) => { nativeArgs = { id, title, ms }; },
+    },
+  };
+  const added = await toggleMatchReminder({
+    id: "cb-99",
+    home: { name: "India" },
+    away: { name: "England" },
+    startMs: 1800000000000,
+  }, {});
+  assert.equal(added.action, "added");
+  assert.equal(added.method, "apk");
+  assert.equal(nativeArgs.id, "cb-99");
+  assert.equal(nativeArgs.title, "India vs England");
+
+  const removed = await toggleMatchReminder({ id: "cb-99" }, added.nextMap);
+  assert.equal(removed.action, "removed");
+  assert.equal(Object.keys(removed.nextMap).length, 0);
+  assert.deepEqual(loadReminders(), {});
+  delete globalThis.window;
 });
