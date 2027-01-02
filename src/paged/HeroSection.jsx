@@ -14,6 +14,11 @@ import { fetchBcciHighlightsList, matchBcciHighlightVideo, extractOrdinalFmt } f
 import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
 import { backendUrl } from "../utils/api";
+import {
+  parseSportsTimeMs,
+  parseBcciStartMs,
+  formatMatchTimeParts,
+} from "../utils/sportsTime";
 
 // Build a specific match-center link so the hero "Watch Live" goes to the match,
 // not the generic live-cricket page.
@@ -77,28 +82,6 @@ function resolveThumbnail(slide) {
    nothing else, so the hero would happily headline a match India was not in. */
 const BCCI_FORMAT_LABEL = { "One Day D/N":"ODI","One Day":"ODI","T20":"T20I","Test":"Test","Test D/N":"Test" };
 function bcciFmt(type) { return BCCI_FORMAT_LABEL[type] || type || "MATCH"; }
-function bcciFmtDate(s) {
-  try { return new Date(s).toLocaleDateString("en-IN",{day:"numeric",month:"short",timeZone:"Asia/Kolkata"}); }
-  catch { return s; }
-}
-function bcciFmtTime(s) {
-  if (!s) return "";
-  if (s.includes("AM") || s.includes("PM")) return s;
-  try { const [h,m]=s.split(":").map(Number); return `${((h%12)||12)}:${String(m).padStart(2,"0")} ${h>=12?"PM":"AM"}`; }
-  catch { return s; }
-}
-// Countdown label in the BCCI style: "4 HOURS TO GO" / "2 DAYS TO GO"
-function countdownLabel(dateStr) {
-  if (!dateStr) return "";
-  const diffMs = new Date(dateStr) - new Date();
-  if (diffMs <= 0) return "Starting soon";
-  const mins = Math.round(diffMs / 60000);
-  if (mins < 60) return `${mins} MIN${mins!==1?"S":""} TO GO`;
-  const hrs = Math.round(diffMs / 3600000);
-  if (hrs < 24) return `${hrs} HOUR${hrs!==1?"S":""} TO GO`;
-  const days = Math.round(hrs / 24);
-  return `${days} DAY${days!==1?"S":""} TO GO`;
-}
 
 // ─── FANCODE ──────────────────────────────────────────────────────────────────
 // We cross-check each BCCI men's match against FanCode's live/scheduled list.
@@ -156,10 +139,6 @@ const ICC_FLAGS = {
   ENG:"🏴󠁧󠁢󠁥󠁮󠁧󠁿",SL:"🇱🇰",AUS:"🇦🇺",IND:"🇮🇳",AFG:"🇦🇫",SA:"🇿🇦",
   PAK:"🇵🇰",NZ:"🇳🇿",WI:"🏴",SCO:"🏴󠁧󠁢󠁳󠁣󠁴󠁿",IRE:"🇮🇪",BAN:"🇧🇩",NED:"🇳🇱",
 };
-function fmtDateIST(d) {
-  try { return new Date(d).toLocaleDateString("en-IN",{day:"numeric",month:"short",timeZone:"Asia/Kolkata"}); }
-  catch { return ""; }
-}
 
 // ─── SIDE BUILDER ─────────────────────────────────────────────────────────────
 // Bundles code + display name + logo + score + overs into ONE object per team,
@@ -389,6 +368,25 @@ function CricketSlide({ slide, onPlay, onHighlightOpen }) {
 function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighlight, highlightLoading }) {
   const { home, away } = slide;
   const isLive = slide.status === "live", isFinished = slide.status === "finished", isUpcoming = slide.status === "upcoming";
+  const [minuteNow, setMinuteNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isUpcoming) return undefined;
+    const tick = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        setMinuteNow(Date.now());
+      }
+    };
+    const id = setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [isUpcoming]);
+
+  const timeInfo = isUpcoming
+    ? formatMatchTimeParts(slide.startMs ?? (slide.timeLabel || slide.dateLabel), { nowMs: minuteNow })
+    : { startLabel: "", countdownText: "" };
   const nameOf = (t) => t?.name || t?.code || "";
   const homeLabel = nameOf(home);
   const awayLabel = nameOf(away);
@@ -403,9 +401,7 @@ function HeroCopy({ slide, sport, onPlay, hasHighlight, highlightTitle, onHighli
     slide.venue,
     langs,
   ].filter(Boolean).join(" · ");
-  const upcomingText = slide.countdown
-    ? (/^starting/i.test(slide.countdown) ? slide.countdown : `Starts ${slide.countdown}`)
-    : (slide.dateLabel || slide.timeLabel || "Match Preview");
+  const upcomingText = [timeInfo.startLabel, timeInfo.countdownText].filter(Boolean).join(" · ") || "Upcoming";
   const statusLine = slide.result
     || slide.tossText
     || (isLive && slide.strikerName ? `${slide.strikerName} ${slide.strikerRuns}(${slide.strikerBalls})` : "")
@@ -545,7 +541,7 @@ function FootballSlide({slide, onPlay}){
         setPlayerModal({stream:json.url,title:highlight.title||"Highlights"});
         setStreamLoading(false);return;
       }
-    }catch{}
+    }catch{ /* ignore */ }
     setStreamLoading(false);
   };
 
@@ -783,9 +779,10 @@ export default function HeroSection(){
             tournament: m.CompetitionName || "India Cricket",
             matchFmt: bcciFmt(m.MatchType),
             venue: m.GroundName ? `${m.GroundName}${m.city?`, ${m.city}`:""}` : "",
-            dateLabel: bcciFmtDate(m.MatchDate),
-            timeLabel: bcciFmtTime(m.CustomMatchTime || m.MatchTime || ""),
-            countdown: countdownLabel(m.MatchDate),
+            startMs: parseBcciStartMs(m.MatchDate, m.CustomMatchTime || m.MatchTime),
+            dateLabel: "",
+            timeLabel: m.CustomMatchTime || m.MatchTime || "",
+            countdown: "",
             // Present on FanCode (scheduled or live) → use its real thumbnail.
             fancodeThumb: fcUp ? fcUp.thumb : null,
             fancodeLive: fcNowLive,
@@ -793,7 +790,7 @@ export default function HeroSection(){
           if (fcNowLive) liveC.push(upSlide); else upC.push(upSlide);
         }
       }
-    }catch{}
+    }catch{ /* ignore */ }
 
     // ── FanCode standalone matches (scorecard only, no video) ──
     // Any FanCode cricket match not already shown via BCCI → its own hero card
@@ -826,11 +823,12 @@ export default function HeroSection(){
           matchFmt: "CRICKET", venue: "",
           fancodeThumb: fc.thumb || null,
           fancodeLive: fc.status === "LIVE",
+          startMs: parseSportsTimeMs(fc.startTime),
           timeLabel: fc.startTime || "",
         };
         if (fc.status === "LIVE") liveC.push(slide); else upC.push(slide);
       }
-    }catch{}
+    }catch{ /* ignore */ }
 
     // ── WT20 ──
     try{
@@ -856,7 +854,7 @@ export default function HeroSection(){
                 battingIsTeamA = bt?.Name_Short === (m.teama_short || "");
               }
             }
-          }catch{}
+          }catch{ /* ignore */ }
 
           const fallbackScore = score ? `${score.team_runs}/${score.team_wickets}` : null;
           const home = buildSide({
@@ -907,13 +905,14 @@ export default function HeroSection(){
             home, away,
             tournament:"ICC WT20 WC 2026", matchFmt:"T20I",
             venue: m.venue || "England",
-            dateLabel: m.start_date ? fmtDateIST(m.start_date) : "",
-            timeLabel: m.match_time_ist || "",
-            countdown: m.start_date ? countdownLabel(m.start_date) : "",
+            startMs: parseSportsTimeMs(m.start_date || (m.match_time_ist ? `${m.match_time_ist} IST` : "")),
+            dateLabel: "",
+            timeLabel: m.match_time_ist ? `${m.match_time_ist} IST` : "",
+            countdown: "",
           });
         }
       }
-    }catch{}
+    }catch{ /* ignore */ }
 
     /* FIFA is no longer carried in this hero. It is a cricket page — the
        scores strip, every highlights row, the tournaments and both Watch Live
@@ -979,6 +978,7 @@ export default function HeroSection(){
           tournament: m.event || m.source,
           matchFmt: m.category || "",
           venue:"",
+          startMs: parseSportsTimeMs(m.startMs || m.startTime || m.start),
           dateLabel:"", timeLabel: m.start || "",
           countdown:"",
           watchOn: m.source,

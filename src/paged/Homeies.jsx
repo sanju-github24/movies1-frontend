@@ -1378,7 +1378,22 @@ export default function Homeies() {
   const [statusFilter, setStatusFilter] = useState(() =>
     readLsFilter(STATUS_FILTER_LS_KEY, ["all", "live", "today", "upcoming", "finished"])
   );
+  const [minuteNow, setMinuteNow] = useState(() => Date.now());
   const listingAnchorRef = useRef(null);
+
+  useEffect(() => {
+    const refreshMinute = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        setMinuteNow(Date.now());
+      }
+    };
+    const id = setInterval(refreshMinute, 60_000);
+    document.addEventListener("visibilitychange", refreshMinute);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", refreshMinute);
+    };
+  }, []);
 
   const handleSportFilterChange = useCallback((next) => {
     setSportFilter(next);
@@ -1422,17 +1437,18 @@ export default function Homeies() {
         footballData: fbData,
         nbaData,
         mbHighlights,
+        nowMs: minuteNow,
       });
       if (m) liveCandidates.push(m);
     }
-    for (const m of cbData?.live || []) liveCandidates.push(normalizeCricbuzzToMatch(m, "live", streamPool, mbHighlights));
-    for (const m of fbData?.live || []) liveCandidates.push(normalizeFootballToMatch(m, "live", streamPool));
-    for (const m of nbaData?.live || []) liveCandidates.push(normalizeNbaToMatch(m, "live", streamPool));
+    for (const m of cbData?.live || []) liveCandidates.push(normalizeCricbuzzToMatch(m, "live", streamPool, mbHighlights, minuteNow));
+    for (const m of fbData?.live || []) liveCandidates.push(normalizeFootballToMatch(m, "live", streamPool, minuteNow));
+    for (const m of nbaData?.live || []) liveCandidates.push(normalizeNbaToMatch(m, "live", streamPool, minuteNow));
     for (const m of extraScoreData?.indiaLive || []) {
-      liveCandidates.push(normalizeBcciToMatch(m, "live", encodeMatchHash, extraScoreData?.indiaHighlights));
+      liveCandidates.push(normalizeBcciToMatch(m, "live", encodeMatchHash, extraScoreData?.indiaHighlights, minuteNow));
     }
     for (const m of (extraScoreData?.wt20All || []).filter((x) => x.live)) {
-      liveCandidates.push(normalizeWt20ToMatch(m, "live", encodeMatchHash));
+      liveCandidates.push(normalizeWt20ToMatch(m, "live", encodeMatchHash, minuteNow));
     }
     const liveMatches = dedupeMatches(liveCandidates.filter(Boolean));
     const liveKeys = buildMatchKeySet(liveMatches);
@@ -1455,6 +1471,7 @@ export default function Homeies() {
             footballData: fbData,
             nbaData,
             mbHighlights,
+            nowMs: minuteNow,
           })
         )
         .filter(Boolean)
@@ -1463,8 +1480,8 @@ export default function Homeies() {
     // 2. Non-live Football (deduplicated & excluding live matches)
     const footballList = excludeMatchesByKeys(
       dedupeMatches([
-        ...(fbData?.upcoming || []).map((m) => normalizeFootballToMatch(m, "upcoming", [])),
-        ...(fbData?.recent || []).map((m) => normalizeFootballToMatch(m, "finished", [])),
+        ...(fbData?.upcoming || []).map((m) => normalizeFootballToMatch(m, "upcoming", [], minuteNow)),
+        ...(fbData?.recent || []).map((m) => normalizeFootballToMatch(m, "finished", [], minuteNow)),
         ...soonNormalized.filter((m) => m.sport === "football"),
       ].filter(Boolean)),
       liveKeys
@@ -1473,8 +1490,8 @@ export default function Homeies() {
     // 3. Non-live Basketball / NBA (deduplicated & excluding live matches)
     const nbaList = excludeMatchesByKeys(
       dedupeMatches([
-        ...(nbaData?.upcoming || []).map((m) => normalizeNbaToMatch(m, "upcoming", [])),
-        ...(nbaData?.recent || []).map((m) => normalizeNbaToMatch(m, "finished", [])),
+        ...(nbaData?.upcoming || []).map((m) => normalizeNbaToMatch(m, "upcoming", [], minuteNow)),
+        ...(nbaData?.recent || []).map((m) => normalizeNbaToMatch(m, "finished", [], minuteNow)),
         ...soonNormalized.filter((m) => m.sport === "basketball"),
       ].filter(Boolean)),
       liveKeys
@@ -1485,12 +1502,12 @@ export default function Homeies() {
     for (const k of seriesInlineKeys) liveAndSeriesKeys.add(`cricket:${k}`);
     const wt20All = extraScoreData?.wt20All || [];
     const cricketExtrasRaw = dedupeMatches([
-      ...(extraScoreData?.indiaUpcoming || []).map((m) => normalizeBcciToMatch(m, "upcoming", encodeMatchHash, extraScoreData?.indiaHighlights)),
-      ...wt20All.filter((m) => m.upcoming).map((m) => normalizeWt20ToMatch(m, "upcoming", encodeMatchHash)),
-      ...(extraScoreData?.indiaRecent || []).map((m) => normalizeBcciToMatch(m, "finished", encodeMatchHash, extraScoreData?.indiaHighlights)),
-      ...wt20All.filter((m) => m.recent && !m.live).map((m) => normalizeWt20ToMatch(m, "finished", encodeMatchHash)),
-      ...(cbData?.upcoming || []).map((m) => normalizeCricbuzzToMatch(m, "upcoming", [], mbHighlights)),
-      ...(cbData?.recent || []).map((m) => normalizeCricbuzzToMatch(m, "finished", [], mbHighlights)),
+      ...(extraScoreData?.indiaUpcoming || []).map((m) => normalizeBcciToMatch(m, "upcoming", encodeMatchHash, extraScoreData?.indiaHighlights, minuteNow)),
+      ...wt20All.filter((m) => m.upcoming).map((m) => normalizeWt20ToMatch(m, "upcoming", encodeMatchHash, minuteNow)),
+      ...(extraScoreData?.indiaRecent || []).map((m) => normalizeBcciToMatch(m, "finished", encodeMatchHash, extraScoreData?.indiaHighlights, minuteNow)),
+      ...wt20All.filter((m) => m.recent && !m.live).map((m) => normalizeWt20ToMatch(m, "finished", encodeMatchHash, minuteNow)),
+      ...(cbData?.upcoming || []).map((m) => normalizeCricbuzzToMatch(m, "upcoming", [], mbHighlights, minuteNow)),
+      ...(cbData?.recent || []).map((m) => normalizeCricbuzzToMatch(m, "finished", [], mbHighlights, minuteNow)),
       ...soonNormalized.filter((m) => m.sport === "cricket"),
     ].filter(Boolean));
     const cricketExtras = excludeMatchesByKeys(
@@ -1542,7 +1559,7 @@ export default function Homeies() {
       otherSports,
       sportTabs,
     };
-  }, [sportsFeedData, liveStreamEntries, extraScoreData]);
+  }, [sportsFeedData, liveStreamEntries, extraScoreData, minuteNow]);
 
   const effectiveSportFilter = useMemo(
     () => (catalog.sportTabs.some((t) => t.id === sportFilter) ? sportFilter : "all"),

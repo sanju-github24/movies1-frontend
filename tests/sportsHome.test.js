@@ -12,6 +12,11 @@ import {
   filterMatchList,
   buildAvailableSportTabs,
 } from "../src/utils/sportsNormalize.js";
+import {
+  parseSportsTimeMs,
+  formatMatchDateTimeLocal,
+  formatStartsInWithin3h,
+} from "../src/utils/sportsTime.js";
 
 test("detectSportKey maps tournament/league hints accurately", () => {
   assert.equal(detectSportKey("Big Bash League T20"), "cricket");
@@ -122,4 +127,35 @@ test("filterMatchList and buildAvailableSportTabs filter by sport, status, and t
     filterMatchList(items, { sport: "all", status: "finished", nowMs }).map((x) => x.id),
     ["f2"]
   );
+});
+
+test("sportsTime converts EST to viewer timezone and formats Today/Tomorrow/Starts in cleanly", () => {
+  // 2027-01-02T05:30:00Z == 11:00 AM IST on Jan 2
+  const nowMs = Date.UTC(2027, 0, 2, 5, 30, 0);
+  // 2027-01-02T08:15:00Z == 1:45 PM IST on Jan 2
+  const todayIso = "2027-01-02T08:15:00Z";
+  assert.equal(
+    formatMatchDateTimeLocal(todayIso, { nowMs, timeZone: "Asia/Kolkata" }),
+    "Today, 1:45 PM"
+  );
+
+  // "1/2 - 10:00 PM EST" == 2027-01-03T03:00:00Z == 8:30 AM IST on Jan 3 (Tomorrow in IST)
+  const estStr = "1/2 - 10:00 PM EST";
+  const parsedEst = parseSportsTimeMs(estStr, nowMs);
+  assert.equal(parsedEst, Date.UTC(2027, 0, 3, 3, 0, 0));
+  assert.equal(
+    formatMatchDateTimeLocal(parsedEst, { nowMs, timeZone: "Asia/Kolkata" }),
+    "Tomorrow, 8:30 AM"
+  );
+
+  // Later date: 2027-01-05T03:00:00Z -> "Tue 5 Jan, 8:30 AM"
+  const tueStr = "2027-01-05T03:00:00Z";
+  assert.equal(
+    formatMatchDateTimeLocal(tueStr, { nowMs, timeZone: "Asia/Kolkata" }),
+    "Tue 5 Jan, 8:30 AM"
+  );
+
+  // Starts within 3 hours: +2h 14m
+  assert.equal(formatStartsInWithin3h(nowMs + (2 * 60 + 14) * 60_000, nowMs), "Starts in 2h 14m");
+  assert.equal(formatStartsInWithin3h(nowMs + 4 * 3600_000, nowMs), "");
 });

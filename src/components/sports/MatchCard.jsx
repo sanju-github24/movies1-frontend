@@ -58,9 +58,9 @@ function StatusBadge({ status, liveClock, startLabel, countdownText }) {
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] border border-white/10 px-2.5 py-0.5 text-[11px] tv:text-xs font-semibold text-gray-200 shrink-0 max-w-[190px] truncate">
+    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] border border-white/10 px-2.5 py-0.5 text-[11px] tv:text-xs font-semibold text-gray-200 shrink-0 max-w-[205px] truncate">
       <Calendar className="w-3 h-3 shrink-0 text-gray-400" aria-hidden="true" />
-      <span className="truncate">{countdownText || startLabel || "Upcoming"}</span>
+      <span className="truncate">{startLabel || countdownText || "Upcoming"}</span>
     </span>
   );
 }
@@ -150,8 +150,13 @@ function MatchCardBase({
           <TeamScoreLine team={match.away} sport={sport} isUpcoming={isUpcoming} lazyImages={lazyImages} />
         </div>
 
-        {/* Status / Scorers / Upcoming Venue */}
+        {/* Status / Countdown / Scorers / Upcoming Venue */}
         <div className="space-y-1 min-h-[20px]">
+          {isUpcoming && match.countdownText && (
+            <p className="text-xs tv:text-sm font-bold text-sky-300 truncate">
+              {match.countdownText}
+            </p>
+          )}
           {match.statusLine && (
             <p className="text-xs tv:text-sm font-medium text-gray-300 truncate">
               {match.statusLine}

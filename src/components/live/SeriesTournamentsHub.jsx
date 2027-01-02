@@ -14,19 +14,13 @@ import {
 } from "../../utils/cricbuzz";
 import { codeForTeam, teamCrest } from "../../utils/teamCrest";
 import { isSameLocalDay } from "../../utils/sportsNormalize";
+import { formatMatchTimeParts } from "../../utils/sportsTime";
 import { useSessionUiState, readSessionUi, writeSessionUi } from "../../utils/sessionUiState";
 
 export function formatSeriesKickoff(startMs, fallbackDate) {
-  const n = Number(startMs);
-  if (Number.isFinite(n) && n > 0) {
-    try {
-      const d = new Date(n);
-      const day = d.toLocaleDateString([], { month: "short", day: "numeric" });
-      const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      return `${day} · ${time}`;
-    } catch { /* fallback below */ }
-  }
-  return fallbackDate || "Scheduled";
+  const { startLabel, countdownText } = formatMatchTimeParts(startMs || fallbackDate);
+  if (countdownText && startLabel) return `${startLabel} · ${countdownText}`;
+  return countdownText || startLabel || "Scheduled";
 }
 
 export function SeriesMatchCard({ match, onWatch, onPlayHighlight }) {

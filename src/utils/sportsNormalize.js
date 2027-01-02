@@ -7,6 +7,11 @@ import {
 } from "./cricbuzzHelpers.js";
 import { matchFootballToFixture, espnFootballCenterLink } from "./footballHelpers.js";
 import { matchNbaToFixture, espnNbaCenterLink } from "./nbaHelpers.js";
+import {
+  parseSportsTimeMs,
+  parseBcciStartMs,
+  formatMatchTimeParts,
+} from "./sportsTime.js";
 
 function splitMatchTeams(name) {
   const parts = String(name || "").split(/\s+vs\.?\s+/i);
@@ -144,7 +149,7 @@ export function buildMatchIdentityKey(m) {
   return `${m.sport}:id:${String(m.id || "").toLowerCase()}`;
 }
 
-export function normalizeCricbuzzToMatch(m, status = "live", streamPool = [], mbHighlights = [], encodeHashFn = null) {
+export function normalizeCricbuzzToMatch(m, status = "live", streamPool = [], mbHighlights = [], nowMs = Date.now()) {
   if (!m) return null;
   const t1Code = resolveTeamCode(m.team1?.shortName, m.team1?.name);
   const t2Code = resolveTeamCode(m.team2?.shortName, m.team2?.name);
@@ -155,8 +160,11 @@ export function normalizeCricbuzzToMatch(m, status = "live", streamPool = [], mb
     : null;
   const sources = matchedStream?._entry?.sources || matchedStream?.sources || null;
   const highlights = mbHighlights?.length ? matchHighlightsForCricbuzzMatch(m, mbHighlights) : [];
-  const startMs = Number.isFinite(Number(m.startDate)) ? Number(m.startDate) : null;
   const mappedStatus = status === "live" ? "live" : status === "upcoming" ? "upcoming" : "over";
+  const parsedStart = parseSportsTimeMs(m.startDate, nowMs);
+  const { startLabel, countdownText } = mappedStatus === "upcoming" && parsedStart
+    ? formatMatchTimeParts(parsedStart, { nowMs })
+    : { startLabel: "", countdownText: "" };
 
   return {
     id: `cb-${m.matchId || `${t1Code}-${t2Code}`}`,
@@ -165,9 +173,9 @@ export function normalizeCricbuzzToMatch(m, status = "live", streamPool = [], mb
     status: mappedStatus,
     liveClock: mappedStatus === "live" ? (m.matchDesc || "") : "",
     competition: m.seriesName || "Cricket",
-    startLabel: "",
-    countdownText: "",
-    startMs,
+    startLabel,
+    countdownText,
+    startMs: parsedStart,
     home: {
       code: t1Code,
       name: m.team1?.name || t1Code,
@@ -196,7 +204,7 @@ export function normalizeCricbuzzToMatch(m, status = "live", streamPool = [], mb
     scorecardLabel: "Scorecard",
     highlights,
     poster: matchedStream?._entry?.poster || null,
-    raw: encodeHashFn ? { ...m, _hasHash: true } : m,
+    raw: m,
   };
 }
 
@@ -216,15 +224,18 @@ function matchStreamEntryForCricbuzzSafe(cbMatch, streamPool) {
   return null;
 }
 
-export function normalizeFootballToMatch(m, status = "live", streamPool = []) {
+export function normalizeFootballToMatch(m, status = "live", streamPool = [], nowMs = Date.now()) {
   if (!m) return null;
   const hCode = resolveTeamCode(m.home?.abbreviation || m.home?.shortName, m.home?.name);
   const aCode = resolveTeamCode(m.away?.abbreviation || m.away?.shortName, m.away?.name);
   const hScore = m.home?.score != null && m.home?.score !== "" ? Number(m.home.score) : null;
   const aScore = m.away?.score != null && m.away?.score !== "" ? Number(m.away.score) : null;
   const goalLine = (m.goals || []).slice(0, 2).map((g) => g.label).join(" · ");
-  const startMs = m.date ? Date.parse(m.date) : null;
   const mappedStatus = status === "live" ? "live" : status === "upcoming" ? "upcoming" : "ft";
+  const timeInput = m.date || m.status?.shortDetail || "";
+  const timeParts = mappedStatus === "upcoming"
+    ? formatMatchTimeParts(timeInput, { nowMs })
+    : { startMs: parseSportsTimeMs(m.date, nowMs), startLabel: "", countdownText: "" };
 
   let matchedStream = null;
   if (mappedStatus === "live" && Array.isArray(streamPool) && streamPool.length) {
@@ -244,9 +255,9 @@ export function normalizeFootballToMatch(m, status = "live", streamPool = []) {
     status: mappedStatus,
     liveClock: mappedStatus === "live" ? (m.status?.displayClock || m.status?.shortDetail || "") : "",
     competition: m.league?.name || "Football",
-    startLabel: m.status?.shortDetail || "",
-    countdownText: "",
-    startMs: Number.isFinite(startMs) ? startMs : null,
+    startLabel: timeParts.startLabel || m.status?.shortDetail || "",
+    countdownText: timeParts.countdownText,
+    startMs: timeParts.startMs,
     home: {
       code: hCode,
       name: m.home?.name || hCode,
@@ -277,14 +288,17 @@ export function normalizeFootballToMatch(m, status = "live", streamPool = []) {
   };
 }
 
-export function normalizeNbaToMatch(m, status = "live", streamPool = []) {
+export function normalizeNbaToMatch(m, status = "live", streamPool = [], nowMs = Date.now()) {
   if (!m) return null;
   const aCode = resolveTeamCode(m.away?.abbreviation || m.away?.shortName, m.away?.name);
   const hCode = resolveTeamCode(m.home?.abbreviation || m.home?.shortName, m.home?.name);
   const aScore = m.away?.score != null && m.away?.score !== "" ? Number(m.away.score) : null;
   const hScore = m.home?.score != null && m.home?.score !== "" ? Number(m.home.score) : null;
-  const startMs = m.date ? Date.parse(m.date) : null;
   const mappedStatus = status === "live" ? "live" : status === "upcoming" ? "upcoming" : "ft";
+  const timeInput = m.date || m.status?.shortDetail || "";
+  const timeParts = mappedStatus === "upcoming"
+    ? formatMatchTimeParts(timeInput, { nowMs })
+    : { startMs: parseSportsTimeMs(m.date, nowMs), startLabel: "", countdownText: "" };
 
   let matchedStream = null;
   if (mappedStatus === "live" && Array.isArray(streamPool) && streamPool.length) {
@@ -304,9 +318,9 @@ export function normalizeNbaToMatch(m, status = "live", streamPool = []) {
     status: mappedStatus,
     liveClock: mappedStatus === "live" ? `${m.status?.periodLabel || ""} ${m.status?.displayClock || ""}`.trim() : "",
     competition: "NBA",
-    startLabel: m.status?.shortDetail || "",
-    countdownText: "",
-    startMs: Number.isFinite(startMs) ? startMs : null,
+    startLabel: timeParts.startLabel,
+    countdownText: timeParts.countdownText,
+    startMs: timeParts.startMs,
     home: {
       code: aCode,
       name: m.away?.name || aCode,
@@ -325,7 +339,11 @@ export function normalizeNbaToMatch(m, status = "live", streamPool = []) {
       overs: null,
       winner: mappedStatus === "ft" && Number.isFinite(aScore) && Number.isFinite(hScore) && hScore > aScore,
     },
-    statusLine: mappedStatus === "ft" ? (m.status?.shortDetail || "Final") : (m.status?.detail || m.status?.shortDetail || ""),
+    statusLine: mappedStatus === "ft"
+      ? (m.status?.shortDetail || "Final")
+      : (mappedStatus === "upcoming"
+        ? (timeParts.countdownText || m.status?.detail?.replace(/\bEST\b|\bEDT\b/gi, "").trim() || "")
+        : (m.status?.detail || m.status?.shortDetail || "")),
     venue: m.venue?.fullName || m.venue?.city || "",
     canWatch: sources.length > 0,
     sources,
@@ -337,7 +355,7 @@ export function normalizeNbaToMatch(m, status = "live", streamPool = []) {
   };
 }
 
-export function normalizeStreamEntryToMatch(entry, { isLive = true, cricbuzzData, footballData, nbaData, mbHighlights = [] } = {}) {
+export function normalizeStreamEntryToMatch(entry, { isLive = true, cricbuzzData, footballData, nbaData, mbHighlights = [], nowMs = Date.now() } = {}) {
   if (!entry?.item) return null;
   const item = entry.item;
   const rawCat = item.category || item.event || entry.label || "";
@@ -409,9 +427,10 @@ export function normalizeStreamEntryToMatch(entry, { isLive = true, cricbuzzData
   const homeLogo = (sport === "cricket" && homeCode ? teamCrest(homeCode) : null) || item.logoA || item.teamAFlag || entry.poster || null;
   const awayLogo = (sport === "cricket" && awayCode ? teamCrest(awayCode) : null) || item.logoB || item.teamBFlag || null;
   const sources = Array.isArray(entry.sources) ? entry.sources : [];
-  const startMs = Number.isFinite(Number(item.startMs))
-    ? Number(item.startMs)
-    : (item.startTime ? Date.parse(item.startTime) : null);
+  const rawStart = item.startMs || item.startTime || item.timeLabel || item.start || "";
+  const timeParts = !isLive
+    ? formatMatchTimeParts(rawStart, { nowMs })
+    : { startMs: parseSportsTimeMs(rawStart, nowMs), startLabel: "", countdownText: "" };
 
   return {
     id: `stream-${safeFixtureKey(item) || item.id || homeCode}`,
@@ -420,9 +439,9 @@ export function normalizeStreamEntryToMatch(entry, { isLive = true, cricbuzzData
     status: isLive ? "live" : "upcoming",
     liveClock: "",
     competition: item.event || item.category || entry.label || "Live Sports",
-    startLabel: item.timeLabel || item.start || "",
-    countdownText: "",
-    startMs: Number.isFinite(startMs) ? startMs : null,
+    startLabel: timeParts.startLabel,
+    countdownText: timeParts.countdownText,
+    startMs: timeParts.startMs,
     home: {
       code: homeCode,
       name: homeName,
@@ -499,7 +518,7 @@ function mergeMatchRecords(a, b) {
   };
 }
 
-export function normalizeBcciToMatch(m, status = "live", encodeHashFn, bcciHighlights = {}) {
+export function normalizeBcciToMatch(m, status = "live", encodeHashFn, bcciHighlights = {}, nowMs = Date.now()) {
   if (!m) return null;
   const hCode = resolveTeamCode(m.HomeTeamCode || m.FirstBattingTeamCode, m.HomeTeamName);
   const aCode = resolveTeamCode(m.AwayTeamCode || m.SecondBattingTeamCode, m.AwayTeamName);
@@ -509,7 +528,10 @@ export function normalizeBcciToMatch(m, status = "live", encodeHashFn, bcciHighl
   const ov1 = m["1FallOvers"] ? `${m["1FallOvers"]} ov` : null;
   const ov2 = m["2FallOvers"] ? `${m["2FallOvers"]} ov` : null;
   const mappedStatus = status === "live" ? "live" : status === "upcoming" ? "upcoming" : "over";
-  const startMs = m.MatchDate ? Date.parse(m.MatchDate) : null;
+  const parsedStart = parseBcciStartMs(m.MatchDate, m.CustomMatchTime || m.MatchTime);
+  const timeParts = mappedStatus === "upcoming" && parsedStart
+    ? formatMatchTimeParts(parsedStart, { nowMs })
+    : { startLabel: "", countdownText: "" };
   const rawHi = bcciHighlights?.[m.MatchID];
   const highlights = Array.isArray(rawHi) ? rawHi : rawHi ? [rawHi] : [];
 
@@ -546,9 +568,9 @@ export function normalizeBcciToMatch(m, status = "live", encodeHashFn, bcciHighl
     status: mappedStatus,
     liveClock: mappedStatus === "live" ? (m.MatchOrder || m.MatchType || "") : "",
     competition: m.CompetitionName || "India Cricket",
-    startLabel: "",
-    countdownText: "",
-    startMs: Number.isFinite(startMs) ? startMs : null,
+    startLabel: timeParts.startLabel,
+    countdownText: timeParts.countdownText,
+    startMs: parsedStart,
     home: {
       code: hCode,
       name: m.HomeTeamName || hCode,
@@ -579,13 +601,16 @@ export function normalizeBcciToMatch(m, status = "live", encodeHashFn, bcciHighl
   };
 }
 
-export function normalizeWt20ToMatch(m, status = "live", encodeHashFn) {
+export function normalizeWt20ToMatch(m, status = "live", encodeHashFn, nowMs = Date.now()) {
   if (!m) return null;
   const score = m.scores?.[0];
   const hCode = resolveTeamCode(m.teama_short, m.teama_display_name);
   const aCode = resolveTeamCode(m.teamb_short, m.teamb_display_name);
   const mappedStatus = status === "live" ? "live" : status === "upcoming" ? "upcoming" : "over";
-  const startMs = m.start_date ? Date.parse(m.start_date) : null;
+  const rawTime = m.start_date || (m.match_time_ist ? `${m.match_time_ist} IST` : "");
+  const timeParts = mappedStatus === "upcoming"
+    ? formatMatchTimeParts(rawTime, { nowMs })
+    : { startMs: parseSportsTimeMs(rawTime, nowMs), startLabel: "", countdownText: "" };
   const scorecardTo = typeof encodeHashFn === "function"
     ? `/match-center/${encodeHashFn({
         sport: "cricket",
@@ -604,9 +629,9 @@ export function normalizeWt20ToMatch(m, status = "live", encodeHashFn) {
     status: mappedStatus,
     liveClock: "",
     competition: "ICC WT20 WC 2026",
-    startLabel: m.match_time_ist ? `${m.match_time_ist} IST` : "",
-    countdownText: "",
-    startMs: Number.isFinite(startMs) ? startMs : null,
+    startLabel: timeParts.startLabel,
+    countdownText: timeParts.countdownText,
+    startMs: timeParts.startMs,
     home: {
       code: hCode,
       name: m.teama_display_name || hCode,
