@@ -29,6 +29,7 @@ import { fetchHotstarSportsPosters, matchHotstarPoster } from "../utils/hotstarS
 import { fetchAllrounderPosters, matchAllrounderPoster } from "../utils/allrounderPosters";
 import { codeForTeam } from "../utils/teamCrest";
 import { langName } from "../utils/langs";
+import { detectHeroMatchSport, formatHeroMatchMeta } from "../utils/heroMatchMeta";
 import LiveViewer from "./LiveViewer";
 import StoriesViewer, { storyFromFresh, storyFromManual } from "./StoriesViewer";
 import { useSiteSettings } from "../utils/siteSettings";
@@ -128,9 +129,15 @@ function useLiveSports() {
            A club resolves to nothing, which is right — it has no flag. */
         const hc = codeForTeam(sides ? sides.home : m.name);
         const ac = codeForTeam(sides ? sides.away : "");
+        const inferredSport = detectHeroMatchSport({
+          category: m.category,
+          event: m.event,
+          badge: m.category || m.source,
+          series: m.event || m.source,
+        });
         out.push({
           id: `fx-${m.tabKey}-${m.id}`,
-          sport: "cricket", type: "fixture",
+          sport: inferredSport, type: "fixture",
           badge: (m.category || m.source || "LIVE").toUpperCase(),
           // The code where there is one, the name where there is not: the
           // cover prints this, and "Kashima Antlers" beats a blank circle.
@@ -192,7 +199,7 @@ function useLiveSports() {
       }
     } catch { /* non-fatal football score fetch */ }
 
-    // Football (ESPN live matches across EPL, Championship, La Liga, etc.)
+    // Football (ESPN live matches across EPL, Championship, La Liga, A-League, etc.)
     try {
       const r = await fetch(`${API_BASE}/api/football/matches`, { signal: AbortSignal.timeout?.(6000) });
       if (r.ok) {
@@ -200,9 +207,13 @@ function useLiveSports() {
         (j.live || []).slice(0, 6).forEach((m) => {
           out.push({
             id: `fb-${m.gameId}`,
+            gameId: String(m.gameId),
             sport: "football",
             type: "espn_football",
             badge: m.league?.abbreviation || m.league?.name || "Football",
+            series: m.league?.name || "",
+            homeName: m.home?.name || m.home?.shortName || "",
+            awayName: m.away?.name || m.away?.shortName || "",
             homeCode: m.home?.abbreviation || m.home?.shortName || "—",
             awayCode: m.away?.abbreviation || m.away?.shortName || "—",
             homeFlagUrl: m.home?.logo || null,
@@ -225,6 +236,44 @@ function useLiveSports() {
         });
       }
     } catch { /* non-fatal football score fetch */ }
+
+    // NBA Basketball (ESPN live games)
+    try {
+      const r = await fetch(`${API_BASE}/api/nba/matches`, { signal: AbortSignal.timeout?.(6000) });
+      if (r.ok) {
+        const j = await r.json();
+        (j.live || []).slice(0, 6).forEach((m) => {
+          out.push({
+            id: `nba-${m.gameId}`,
+            gameId: String(m.gameId),
+            sport: "basketball",
+            type: "espn_nba",
+            badge: "NBA",
+            series: "NBA",
+            homeName: m.away?.name || m.away?.shortName || "",
+            awayName: m.home?.name || m.home?.shortName || "",
+            homeCode: m.away?.abbreviation || m.away?.shortName || "—",
+            awayCode: m.home?.abbreviation || m.home?.shortName || "—",
+            homeFlagUrl: m.away?.logo || null,
+            awayFlagUrl: m.home?.logo || null,
+            homeScore: m.away?.score ?? null,
+            awayScore: m.home?.score ?? null,
+            homeOvers: "",
+            striker: "",
+            status: `${m.status?.periodLabel || ""} ${m.status?.displayClock || m.status?.shortDetail || ""}`.trim(),
+            hash: encodeMatchHash({
+              sport: "basketball",
+              type: "espn_nba",
+              homeCode: m.away?.abbreviation || m.away?.shortName || "—",
+              awayCode: m.home?.abbreviation || m.home?.shortName || "—",
+              leagueLabel: "NBA",
+              title: `${m.away?.name || ""} vs ${m.home?.name || ""}`,
+              matchId: m.gameId,
+            }),
+          });
+        });
+      }
+    } catch { /* non-fatal nba score fetch */ }
 
     /* Enrich every home hero match with its matching JSON feed streams (so clicking
        plays the actual JSON match in LiveViewer instead of opening Match Centre),
@@ -478,20 +527,7 @@ function heroMeta(movie, art = {}, extra = {}) {
      season count — but it does have the two things worth knowing at a glance:
      the format, and where the game stands. */
   if (movie.liveKind === LIVE_CRICKET) {
-    const m = movie.match || {};
-
-    /* A fixture from the feeds says what sport it is; a board match does not,
-       being cricket by definition. Leading with "Cricket" regardless and then
-       printing the feed's own category after it produced "Cricket · FOOTBALL"
-       — the line contradicting itself in four words. */
-    if (m.type === "fixture") {
-      const sport = m.badge ? m.badge[0] + m.badge.slice(1).toLowerCase() : "Live";
-      // The competition, unless it only repeats the sport back.
-      const series = m.series && m.series.toLowerCase() !== sport.toLowerCase() ? m.series : null;
-      return [sport, series, languageBit(m.languages)].filter(Boolean);
-    }
-
-    return ["Cricket", m.badge, m.matchOrder].filter(Boolean);
+    return formatHeroMatchMeta(movie.match || {}, languageBit);
   }
   const langs = Array.isArray(movie.language) ? movie.language : (movie.language ? [movie.language] : []);
   const eps = Array.isArray(art.episodes) ? art.episodes : [];
@@ -1043,10 +1079,9 @@ function HeroSpotlight({ movies = [], onOpen }) {
         match: m,
         /* "AFG vs India 2026" — the way a live fixture is named, rather than
            a pair of codes. Built from the feed's own team names and date. */
-        title: [
-          `${m.homeCode} vs ${m.awayName || m.awayCode}`,
-          m.year,
-        ].filter(Boolean).join(" "),
+        title: (m.awayName || (m.awayCode && m.awayCode !== "—"))
+          ? [`${m.homeCode} vs ${m.awayName || m.awayCode}`, m.year].filter(Boolean).join(" ")
+          : [m.playTitle || m.homeName || m.homeCode, m.year].filter(Boolean).join(" "),
         language: [],
         // The fixture's poster from Hotstar, FanCode or SonyLiv, when there is one.
         poster: m.poster || null,
@@ -1833,6 +1868,8 @@ const Header = () => {
         title: movie.playTitle || movie.match?.playTitle || movie.title,
         sources: movie.sources || movie.match?.sources,
         poster: movie.cover_poster || movie.poster || movie.match?.cover_poster || movie.match?.poster,
+        scorecardMatchId: movie.match?.gameId || "",
+        scorecardSport: movie.match?.sport || "",
       });
       return;
     }
@@ -2386,6 +2423,8 @@ const Header = () => {
         src={heroPlaying?.src || ""}
         sources={heroPlaying?.sources}
         poster={heroPlaying?.poster}
+        scorecardMatchId={heroPlaying?.scorecardMatchId || ""}
+        scorecardSport={heroPlaying?.scorecardSport || ""}
         onClose={() => setHeroPlaying(null)}
       />
 

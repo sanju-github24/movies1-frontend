@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { espnNbaCenterLink, matchNbaToFixture } from "../src/utils/nbaHelpers.js";
+import { detectHeroMatchSport, formatHeroMatchMeta } from "../src/utils/heroMatchMeta.js";
 
 test("matchNbaToFixture matches Cricfy Basketball JSON names accurately and guards against mismatches", () => {
   const payload = {
@@ -40,7 +41,28 @@ test("espnNbaCenterLink generates clean NBA /match-center route", () => {
     gameId: "401910236",
     league: { name: "NBA" },
     away: { name: "Orlando Magic", abbreviation: "ORL" },
-    home: { name: "Detroit Pistons", abbreviation: "DET" },
+    home: { id: "8", name: "Detroit Pistons", abbreviation: "DET" },
   });
   assert.ok(url.startsWith("/match-center/"));
+});
+
+test("formatHeroMatchMeta labels football, NBA basketball, and cricket without cross-mislabeling", () => {
+  assert.deepEqual(
+    formatHeroMatchMeta({ sport: "football", type: "espn_football", badge: "A-League Men" }),
+    ["Football", "A-League Men"],
+  );
+  assert.deepEqual(
+    formatHeroMatchMeta({ sport: "basketball", type: "espn_nba", badge: "NBA" }),
+    ["Basketball", "NBA"],
+  );
+  assert.deepEqual(
+    formatHeroMatchMeta({ sport: "football", type: "fixture", badge: "SPORTS", series: "A-League Men" }),
+    ["Football", "A-League Men"],
+  );
+  assert.deepEqual(
+    formatHeroMatchMeta({ sport: "cricket", type: "bcci", badge: "ODI", matchOrder: "1st ODI" }),
+    ["Cricket", "ODI", "1st ODI"],
+  );
+  assert.equal(detectHeroMatchSport({ category: "Football", event: "A-League Men" }), "football");
+  assert.equal(detectHeroMatchSport({ category: "Basketball", event: "NBA" }), "basketball");
 });
