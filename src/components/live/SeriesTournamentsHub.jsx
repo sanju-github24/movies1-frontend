@@ -96,7 +96,7 @@ export function SeriesMatchCard({ match, onWatch, onPlayHighlight }) {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               {t2Logo ? (
-                <img src={t2Logo} alt={t2Name} className="w-6 h-6 rounded-full object-cover bg-white/10 shrink-0" referrerPolicy="no-referrer" />
+                <img src={t2Logo} alt={t2Name} width={24} height={24} loading="lazy" decoding="async" className="w-6 h-6 rounded-full object-cover bg-white/10 shrink-0" referrerPolicy="no-referrer" />
               ) : (
                 <span className="w-6 h-6 rounded-full bg-white/10 text-[10px] font-bold flex items-center justify-center text-white shrink-0">
                   {t2Code.slice(0, 3)}
@@ -174,7 +174,7 @@ function TournamentTeamBadge({ team }) {
     <div className="flex flex-col items-center gap-1 min-w-0">
       <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/[0.1] ring-1 ring-white/20 overflow-hidden flex items-center justify-center p-0.5">
         {logo ? (
-          <img src={logo} alt={team?.name || code} className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" />
+          <img src={logo} alt={team?.name || code} width={40} height={40} loading="lazy" decoding="async" className="w-full h-full object-cover rounded-full" referrerPolicy="no-referrer" />
         ) : (
           <span className="text-[11px] font-black text-white">{code}</span>
         )}
@@ -360,6 +360,11 @@ export default function SeriesTournamentsHub({
   const [seriesDetail, setSeriesDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [activeTab, setActiveTab] = useSessionUiState("seriesHub:activeTab", "scheduled");
+  const [visibleLimit, setVisibleLimit] = useState(12);
+
+  useEffect(() => {
+    setVisibleLimit(12);
+  }, [selectedId, activeTab]);
 
   useEffect(() => {
     const el = railRef.current;
@@ -621,16 +626,32 @@ export default function SeriesTournamentsHub({
                 </div>
               );
             }
+            const shownMatches = visibleMatches.slice(0, visibleLimit);
+            const remaining = Math.max(0, visibleMatches.length - shownMatches.length);
             return (
-              <div className="grid grid-cols-1 touch-land:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {visibleMatches.map((m) => (
-                  <SeriesMatchCard
-                    key={m.matchId}
-                    match={m}
-                    onWatch={onWatchMatch}
-                    onPlayHighlight={onPlayHighlight}
-                  />
-                ))}
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 touch-land:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {shownMatches.map((m) => (
+                    <SeriesMatchCard
+                      key={m.matchId}
+                      match={m}
+                      onWatch={onWatchMatch}
+                      onPlayHighlight={onPlayHighlight}
+                    />
+                  ))}
+                </div>
+                {remaining > 0 && (
+                  <div>
+                    <button
+                      type="button"
+                      data-tv-focus="true"
+                      onClick={() => setVisibleLimit((n) => n + 12)}
+                      className="min-h-11 inline-flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 px-5 py-2 text-xs tv:text-sm font-bold text-gray-200 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      Show more ({remaining} left)
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })()}

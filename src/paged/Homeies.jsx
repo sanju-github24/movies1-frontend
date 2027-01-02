@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, memo } from "react";
 import { isIndiaMensMatch } from "../utils/indiaMatch";
 import { Link, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
@@ -257,8 +257,19 @@ function ExtraCricketLoader({ onExtraScoresChange }) {
   return null;
 }
 
-function MatchSectionGrid({ id, title, badge, matches, onWatch, onPlayHighlight, remindedMap = {}, onToggleRemind }) {
+const SECTION_PAGE_SIZE = 12;
+
+const MatchSectionGrid = memo(function MatchSectionGrid({ id, title, badge, matches, onWatch, onPlayHighlight, remindedMap = {}, onToggleRemind }) {
+  const [limit, setLimit] = useState(SECTION_PAGE_SIZE);
+
+  useEffect(() => {
+    setLimit(SECTION_PAGE_SIZE);
+  }, [matches.length]);
+
   if (!matches || matches.length === 0) return null;
+  const visible = matches.slice(0, limit);
+  const remaining = Math.max(0, matches.length - visible.length);
+
   return (
     <section id={id} aria-label={title} className="mt-8 sm:mt-10">
       <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4">
@@ -270,10 +281,11 @@ function MatchSectionGrid({ id, title, badge, matches, onWatch, onPlayHighlight,
         </span>
       </div>
       <div className="grid grid-cols-1 touch-land:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-        {matches.map((match) => (
+        {visible.map((match) => (
           <MatchCard
             key={match.id}
             match={match}
+            lazyImages
             onWatch={onWatch}
             onPlayHighlight={onPlayHighlight}
             isReminded={Boolean(remindedMap[match.id])}
@@ -281,9 +293,21 @@ function MatchSectionGrid({ id, title, badge, matches, onWatch, onPlayHighlight,
           />
         ))}
       </div>
+      {remaining > 0 && (
+        <div className="mt-4">
+          <button
+            type="button"
+            data-tv-focus="true"
+            onClick={() => setLimit((n) => n + SECTION_PAGE_SIZE)}
+            className="min-h-11 inline-flex items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 px-5 py-2 text-xs tv:text-sm font-bold text-gray-200 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            Show more ({remaining} left)
+          </button>
+        </div>
+      )}
     </section>
   );
-}
+});
 
 // ─── INDIA MATCH HIGHLIGHTS ROW ───────────────────────────────────────────────
 function IndiaHighlightCard({ match, videos, onPlay, loadingId }) {
@@ -906,7 +930,7 @@ function IccHighlightsRow() {
             className="group/icc shrink-0 rounded-xl overflow-hidden border border-white/[0.08] text-left cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/25"
             style={{ width: 240, background: "rgba(255,255,255,0.02)" }}>
             <div className="relative" style={{ width: 240, height: 135, background: "#0a0a15" }}>
-              <img src={v.image} alt="" className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.opacity = 0; }} />
+              <img src={v.image} alt="" width={240} height={135} loading="lazy" decoding="async" className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.opacity = 0; }} />
               <div className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(0,0,0,0.25)" }}>
                 {loadingId === v.uuid
                   ? <div className="w-8 h-8 rounded-full border-2 border-t-transparent animate-spin" style={{ borderColor: `${ACCENT}55`, borderTopColor: ACCENT }} />
@@ -1007,7 +1031,7 @@ function BcciHighlightsRow() {
             className="group/bcci shrink-0 rounded-xl overflow-hidden border border-white/[0.08] text-left cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/25"
             style={{ width: 240, background: "rgba(255,255,255,0.02)" }}>
             <div className="relative" style={{ width: 240, height: 135, background: "#0a0a15" }}>
-              <img src={v.image} alt="" loading="lazy" className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.opacity = 0; }} />
+              <img src={v.image} alt="" width={240} height={135} loading="lazy" decoding="async" className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.opacity = 0; }} />
               <div className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(0,0,0,0.25)" }}>
                 <PlayCircle size={34} className="text-white/90 group-hover/bcci:scale-110 transition-transform" />
               </div>
@@ -1405,12 +1429,14 @@ export default function Homeies() {
   );
   const [minuteNow, setMinuteNow] = useState(() => Date.now());
   const [remindedMap, setRemindedMap] = useState(() => loadReminders());
+  const remindedMapRef = useRef(remindedMap);
+  remindedMapRef.current = remindedMap;
   const listingAnchorRef = useRef(null);
 
   const handleToggleRemind = useCallback(async (match) => {
-    const res = await toggleMatchReminder(match, remindedMap);
+    const res = await toggleMatchReminder(match, remindedMapRef.current);
     setRemindedMap(res.nextMap);
-  }, [remindedMap]);
+  }, []);
 
   useEffect(() => {
     const refreshMinute = () => {
