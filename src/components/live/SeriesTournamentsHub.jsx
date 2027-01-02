@@ -78,7 +78,7 @@ export function SeriesMatchCard({ match, onWatch, onPlayHighlight }) {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               {t1Logo ? (
-                <img src={t1Logo} alt={t1Name} className="w-6 h-6 rounded-full object-cover bg-white/10 shrink-0" referrerPolicy="no-referrer" />
+                <img src={t1Logo} alt={t1Name} width={24} height={24} loading="lazy" decoding="async" className="w-6 h-6 rounded-full object-cover bg-white/10 shrink-0" referrerPolicy="no-referrer" />
               ) : (
                 <span className="w-6 h-6 rounded-full bg-white/10 text-[10px] font-bold flex items-center justify-center text-white shrink-0">
                   {t1Code.slice(0, 3)}
@@ -124,8 +124,9 @@ export function SeriesMatchCard({ match, onWatch, onPlayHighlight }) {
           {hasPlayable ? (
             <button
               type="button"
+              data-tv-focus="true"
               onClick={() => onWatch(match)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+              className="min-h-11 sm:min-h-[34px] tv:min-h-12 inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 text-xs tv:text-sm font-semibold transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
               Watch Live
@@ -141,8 +142,9 @@ export function SeriesMatchCard({ match, onWatch, onPlayHighlight }) {
           {highlights.length > 0 && (
             <button
               type="button"
+              data-tv-focus="true"
               onClick={() => onPlayHighlight?.(highlights[0], match)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+              className="min-h-11 sm:min-h-[34px] tv:min-h-12 inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 px-3 py-1.5 text-xs tv:text-sm font-semibold transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
               title={highlights[0].title}
             >
               <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
@@ -153,7 +155,8 @@ export function SeriesMatchCard({ match, onWatch, onPlayHighlight }) {
 
         <Link
           to={cricbuzzMatchCenterLink(match)}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300 transition-colors shrink-0 ml-auto"
+          data-tv-focus="true"
+          className="min-h-11 sm:min-h-[34px] tv:min-h-12 inline-flex items-center gap-1 text-xs tv:text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition-colors shrink-0 ml-auto px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 rounded-lg"
         >
           <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
           Scorecard
@@ -495,7 +498,7 @@ export default function SeriesTournamentsHub({
           <span className="rounded-full bg-white/[0.05] border border-white/[0.07] px-3 py-1 text-xs font-semibold text-gray-400">
             {seriesJoined.length} series
           </span>
-          <div className="hidden sm:flex items-center gap-1">
+          <div className="hidden sm:flex tv:hidden items-center gap-1">
             <button
               type="button"
               onClick={() => scrollRail(-1)}
@@ -519,6 +522,7 @@ export default function SeriesTournamentsHub({
       {/* Hotstar-style Horizontal Tournament Card Rail */}
       <div
         ref={railRef}
+        data-tv-row="true"
         className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1 scrollbar-none scroll-smooth"
       >
         {seriesJoined.map((ser) => {
@@ -618,7 +622,7 @@ export default function SeriesTournamentsHub({
               );
             }
             return (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 touch-land:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {visibleMatches.map((m) => (
                   <SeriesMatchCard
                     key={m.matchId}
@@ -658,7 +662,7 @@ export default function SeriesTournamentsHub({
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 touch-land:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {ser.matches.slice(0, 6).map((m) => (
                   <SeriesMatchCard
                     key={m.matchId}

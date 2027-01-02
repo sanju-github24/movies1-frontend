@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { isIndiaMensMatch } from "../utils/indiaMatch";
 import { Link, useParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
-import { Tv2, Trophy, ChevronRight, PlayCircle, CalendarDays, MonitorPlay, BarChart3, Radio } from "lucide-react";
+import { Tv2, Trophy, ChevronRight, PlayCircle, CalendarDays, MonitorPlay, BarChart3 } from "lucide-react";
 import HeroSection from "./HeroSection";
 import { absUrl, jsonLd } from "../utils/seo";
 import LiveTabsSection from "../components/LiveTabsSection";
@@ -269,7 +269,7 @@ function MatchSectionGrid({ id, title, badge, matches, onWatch, onPlayHighlight,
           {badge || `${matches.length} ${matches.length === 1 ? "match" : "matches"}`}
         </span>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 touch-land:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
         {matches.map((match) => (
           <MatchCard
             key={match.id}
@@ -1426,6 +1426,26 @@ export default function Homeies() {
     };
   }, []);
 
+  // Job 8: TV horizontal row left-anchor scrolling when focusing within [data-tv-row="true"]
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    const onFocusIn = (e) => {
+      if (!document.documentElement.classList.contains("is-tv")) return;
+      const target = e.target;
+      const row = target?.closest?.('[data-tv-row="true"]');
+      if (!row) return;
+      const cardEl = target.closest('[data-tv-row="true"] > *') || target;
+      const left = Math.max(0, (cardEl.offsetLeft || 0) - 16);
+      try {
+        row.scrollTo({ left, behavior: "smooth" });
+      } catch {
+        row.scrollLeft = left;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, []);
+
   const handleSportFilterChange = useCallback((next) => {
     setSportFilter(next);
     try { localStorage.setItem(SPORT_FILTER_LS_KEY, next); } catch { /* ignore */ }
@@ -1699,12 +1719,12 @@ export default function Homeies() {
 
       {/* ── TOP NAV ── */}
 
-      <main className="relative z-10 pb-24">
+      <main className="relative z-10 pb-[max(6rem,env(safe-area-inset-bottom))]">
         {/* ── HERO ── */}
         <HeroSection remindedMap={remindedMap} onToggleRemind={handleToggleRemind} />
 
-        <div ref={listingAnchorRef} className="sm:pointer-fine:pl-[72px]">
-        <div className="w-full max-w-[1800px] mx-auto px-4 sm:px-6 lg:px-8 2xl:px-12">
+        <div ref={listingAnchorRef} className="sm:pointer-fine:pl-[72px] tv:px-[var(--tv-safe-x)] tv:pb-[var(--tv-safe-y)]">
+        <div className="w-full max-w-[1800px] mx-auto pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 lg:px-8 2xl:px-12">
 
           <h1 className="sr-only">Live cricket scores, highlights and fixtures</h1>
 
@@ -1799,7 +1819,7 @@ export default function Homeies() {
 
           {/* ── WATCH LIVE SHORTCUTS (below channels, above footer) ── */}
           <SportsHeading icon={Tv2}>Watch live</SportsHeading>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 touch-land:grid-cols-2 sm:grid-cols-2 gap-3">
             <ChannelShortcut label="Cricket Live TV" Icon={MonitorPlay}
               desc="Star Sports 1 · English & Hindi · Live matches"
               to="/live-cricket-tv" />
@@ -1813,21 +1833,10 @@ export default function Homeies() {
 
           {/* ── TOURNAMENTS ── */}
           <SportsHeading icon={Trophy}>Tournaments</SportsHeading>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 touch-land:grid-cols-2 sm:grid-cols-3 gap-3 pb-4">
             <TournamentBadge logo="/logos/bcci.png" name="BCCI" subtitle="Team India · Highlights" to="/tournament/bcci" />
             <TournamentBadge logo="/logos/icc.png" name="ICC" subtitle="World Cup · Highlights" to="/tournament/icc" lightLogoBg />
             <TournamentBadge logo="/logos/ipl.png" name="IPL" subtitle="2026 · Match Highlights" to="/tournament/ipl" lightLogoBg />
-          </div>
-
-          {/* ── FOOTER NOTE ── */}
-          <div className="mt-12 pb-4">
-            <div className="rounded-2xl ring-1 ring-white/[0.06] bg-white/[0.02] px-4 py-3.5 flex items-start gap-3">
-              <Radio className="w-4 h-4 text-gray-600 shrink-0 mt-0.5" aria-hidden="true" />
-              <p className="text-[11px] text-gray-500 leading-relaxed">
-                Streams are third-party embeds — if one does not load, try Chrome with the ad-blocker off.
-                Scores refresh every 10 minutes.
-              </p>
-            </div>
           </div>
 
         </div>

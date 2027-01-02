@@ -1237,14 +1237,14 @@ export default function HeroSection({ remindedMap = {}, onToggleRemind = null } 
         {slides.length>1&&(
           <>
             <button type="button" data-tv-focus="true" onClick={()=>{goPrev();resetTimer();}} aria-label="Previous match"
-              className="absolute left-2 sm:pointer-fine:left-[76px] top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
+              className="tv:hidden absolute left-2 sm:pointer-fine:left-[76px] top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
                          flex items-center justify-center text-white/85 hover:text-white
                          drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:-translate-x-0.5 transition-all cursor-pointer
                          focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
               <ChevronLeft className="w-7 h-7"/>
             </button>
             <button type="button" data-tv-focus="true" onClick={()=>{goNext();resetTimer();}} aria-label="Next match"
-              className="absolute right-2 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
+              className="tv:hidden absolute right-2 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full
                          flex items-center justify-center text-white/85 hover:text-white
                          drop-shadow-[0_1px_5px_rgba(0,0,0,0.65)] hover:translate-x-0.5 transition-all cursor-pointer
                          focus:outline-none focus-visible:ring-2 focus-visible:ring-white">

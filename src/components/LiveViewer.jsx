@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Loader2, X, Users, Copy, Check, LogIn, Share2 } from "lucide-react";
+import { Loader2, X, Users, Copy, Check, LogIn, Share2, Info } from "lucide-react";
 import AnchorPlayer from "./AnchorPlayer";
 import ServerChipsRow from "./live/ServerChipsRow";
 import HotstarScorecardPanel from "./live/HotstarScorecardPanel";
@@ -102,6 +102,7 @@ const LiveViewer = ({
   const [partyBusy, setPartyBusy] = useState(false);
   const [partyErr, setPartyErr] = useState("");
   const [copiedCode, setCopiedCode] = useState(false);
+  const [infoTipOpen, setInfoTipOpen] = useState(false);
   const manualPickAtRef = useRef(0);
   const switchTimerRef = useRef(null);
   const errorChipsRef = useRef(null);
@@ -683,15 +684,42 @@ const LiveViewer = ({
                   note={note}
                   switchPill={switchPill}
                   autoFull
-                  topExtra={(list.length > 1 ? (
-                    <ServerChipsRow
-                      sources={list}
-                      activeIndex={idx}
-                      healthMap={healthMap}
-                      onSelect={(i) => selectServer(i, { manual: true })}
-                      onFocusChange={setChipFocused}
-                    />
-                  ) : null)}
+                  topExtra={(
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {list.length > 1 ? (
+                        <ServerChipsRow
+                          sources={list}
+                          activeIndex={idx}
+                          healthMap={healthMap}
+                          onSelect={(i) => selectServer(i, { manual: true })}
+                          onFocusChange={setChipFocused}
+                        />
+                      ) : null}
+                      {!isTvMode && (
+                        <div className="relative pointer-events-auto tv:hidden">
+                          <button
+                            type="button"
+                            onClick={() => setInfoTipOpen((v) => !v)}
+                            onBlur={() => setTimeout(() => setInfoTipOpen(false), 180)}
+                            title="Streams are third-party embeds — if one does not load, try Chrome with the ad-blocker off."
+                            aria-label="Stream playback info"
+                            aria-expanded={infoTipOpen}
+                            className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
+                          >
+                            <Info className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                          {infoTipOpen && (
+                            <div
+                              role="tooltip"
+                              className="absolute left-0 top-full mt-1.5 z-40 w-64 rounded-xl bg-neutral-950/95 border border-white/15 p-2.5 text-[11px] text-gray-200 leading-relaxed shadow-xl"
+                            >
+                              Streams are third-party embeds — if one does not load, try Chrome with the ad-blocker off.
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 />
               </div>
             ))}

@@ -1,10 +1,11 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import MatchCard from "./MatchCard";
 
 /**
- * Job 2: Horizontally scrolling "Live now" strip placed directly under the Hero.
+ * Job 2 + Job 8: Horizontally scrolling "Live now" strip placed directly under the Hero.
  * Shows every live match across all sports (already deduplicated), with a
- * red opacity-pulse dot and live count. Hides cleanly when nothing is live.
+ * red opacity-pulse dot and live count. 85% wide snap cards on phones,
+ * left-anchor focus scrolling & first-focus priority in TV mode.
  */
 export default function LiveNowCarousel({
   matches = [],
@@ -17,6 +18,21 @@ export default function LiveNowCarousel({
     () => (Array.isArray(matches) ? matches.filter((m) => m && m.status === "live") : []),
     [matches]
   );
+  const firstFocusAppliedRef = useRef(false);
+  const scrollerRef = useRef(null);
+
+  useEffect(() => {
+    if (!list.length || firstFocusAppliedRef.current) return;
+    if (typeof document === "undefined") return;
+    if (!document.documentElement.classList.contains("is-tv")) return;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const firstEl = scroller.querySelector('[data-tv-live-first="true"] button, [data-tv-live-first="true"] a, [data-tv-live-first="true"] [data-tv-focus="true"]');
+    if (firstEl && typeof firstEl.focus === "function") {
+      firstFocusAppliedRef.current = true;
+      try { firstEl.focus({ preventScroll: true }); } catch { firstEl.focus(); }
+    }
+  }, [list.length]);
 
   if (!list.length) return null;
 
@@ -33,21 +49,23 @@ export default function LiveNowCarousel({
             aria-hidden="true"
           />
           <span>Live now</span>
-          <span className="inline-flex items-center rounded-full bg-red-600/20 border border-red-500/35 px-2.5 py-0.5 text-xs font-extrabold text-red-300 tabular-nums">
+          <span className="inline-flex items-center rounded-full bg-red-600/20 border border-red-500/35 px-2.5 py-0.5 text-xs tv:text-sm font-extrabold text-red-300 tabular-nums">
             {list.length} live
           </span>
         </h2>
       </div>
 
       <div
-        className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0"
+        ref={scrollerRef}
+        data-tv-row="true"
+        className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none"
         style={{ WebkitOverflowScrolling: "touch" }}
       >
         {list.map((match, idx) => (
           <div
             key={match.id}
             data-tv-live-first={idx === 0 ? "true" : undefined}
-            className="w-[85vw] max-w-[340px] sm:w-[345px] lg:w-[360px] shrink-0 snap-start"
+            className="w-[85%] max-w-[330px] sm:w-[345px] lg:w-[360px] shrink-0 snap-start"
           >
             <MatchCard
               match={match}
