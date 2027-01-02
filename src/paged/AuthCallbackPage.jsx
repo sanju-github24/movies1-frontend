@@ -5,6 +5,7 @@ import { AppContext } from "../context/AppContext";
 import { backendUrl } from "../utils/api";
 import { consumePartyReturnPath } from "../utils/partyAuth";
 import { supabase } from "../utils/supabaseClient";
+import { isAdminEmail } from "../utils/adminAuth";
 
 const safeNext = (n) => (typeof n === "string" && /^\/(?!\/|\\)/.test(n) ? n : "/");
 
@@ -48,6 +49,10 @@ export default function AuthCallbackPage() {
             token_hash: data.supabaseTokenHash,
             type: "magiclink",
           }).catch(() => {});
+        }
+
+        if (isAdminEmail(data.user?.email) || data.user?.isAdmin) {
+          try { localStorage.removeItem("admin_lockout"); } catch { /* ignore private mode */ }
         }
 
         login(data.user, data.token);

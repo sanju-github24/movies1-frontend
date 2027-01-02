@@ -74,8 +74,15 @@ function start() {
   started = true;
   ids();
   visibleSince = document.visibilityState === "visible" ? Date.now() : 0;
+  try {
+    const rawUser = JSON.parse(localStorage.getItem("userData") || "null");
+    if (rawUser?.email && ADMIN_EMAILS.includes(String(rawUser.email).trim().toLowerCase())) {
+      email = String(rawUser.email).trim().toLowerCase();
+      markAdmin();
+    }
+  } catch { /* ignore storage errors */ }
   supabase?.auth?.getSession?.().then(({ data }) => {
-    email = data?.session?.user?.email || "";
+    email = data?.session?.user?.email || email || "";
     if (ADMIN_EMAILS.includes(email.toLowerCase())) markAdmin();
   }).catch(() => {});
 

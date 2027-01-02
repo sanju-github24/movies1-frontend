@@ -5,6 +5,7 @@ import AdminLayout from "../components/AdminLayout";
 import { confirmDialog } from "../utils/confirmDialog";
 import { AppContext } from "../context/AppContext";
 import { parseTabUrl } from "../utils/liveTabs";
+import { isAdminEmail } from "../utils/adminAuth";
 
 const ADMIN_EMAIL = "sanjusanjay0444@gmail.com";
 
@@ -110,7 +111,7 @@ const LiveChannelsUpload = () => {
     });
   }, []);
 
-  const isAdmin = sessionEmail === ADMIN_EMAIL.toLowerCase();
+  const isAdmin = isAdminEmail(sessionEmail) || isAdminEmail(userData?.email);
 
   useEffect(() => {
     if (isAdmin) fetchBundles();

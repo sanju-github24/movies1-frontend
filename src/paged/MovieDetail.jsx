@@ -758,7 +758,7 @@ const MovieDetail = () => {
                   </div>
 
                   {/* Admin Delete */}
-                  {userData?.email === "sanjusanjay0444@gmail.com" && (
+                  {String(userData?.email || "").trim().toLowerCase() === "sanjusanjay0444@gmail.com" && (
                     <div className="px-4 pb-3 bg-gray-700 text-right border-t border-gray-600">
                       <button
                         onClick={() => deleteComment(c.id)}

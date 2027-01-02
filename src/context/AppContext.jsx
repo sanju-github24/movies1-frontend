@@ -4,6 +4,7 @@ import { toast } from "react-toastify";
 import { supabase } from "../utils/supabaseClient";
 import axios from "axios";
 import { backendUrl } from "../utils/api";
+import { isAdminEmail } from "../utils/adminAuth";
 
 export const AppContext = createContext();
 
@@ -24,7 +25,7 @@ export const AppContextProvider = ({ children }) => {
   );
 
   const [isAdmin, setIsAdmin] = useState(
-    userData?.email === "sanjusanjay0444@gmail.com"
+    isAdminEmail(userData?.email) || Boolean(userData?.isAdmin)
   );
 
   const [movies, setMovies] = useState([]);
@@ -38,15 +39,19 @@ export const AppContextProvider = ({ children }) => {
 
   // ✅ Simple login function (UPDATED to accept and store token)
   const login = (user, authToken) => {
+    const adminFlag = isAdminEmail(user?.email) || Boolean(user?.isAdmin);
     setIsLoggedIn(true);
     setUserData(user);
-    setIsAdmin(user.email === "sanjusanjay0444@gmail.com");
+    setIsAdmin(adminFlag);
     setToken(authToken); // Store token in state
 
     // Store user data combined with the token for convenience (optional)
     localStorage.setItem("isLoggedIn", "true");
     localStorage.setItem("userData", JSON.stringify({ ...user, token: authToken }));
     localStorage.setItem("token", authToken);
+    if (adminFlag) {
+      try { localStorage.removeItem("admin_lockout"); } catch { /* ignore private mode */ }
+    }
 
     toast.success("Logged in successfully");
   };
@@ -81,6 +86,7 @@ export const AppContextProvider = ({ children }) => {
     localStorage.removeItem("isLoggedIn");
     localStorage.removeItem("userData");
     localStorage.removeItem("token");
+    localStorage.removeItem("anc_admin");
     
     // 4. Final actions
     toast.success("You have been logged out.");

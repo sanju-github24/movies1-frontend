@@ -74,6 +74,7 @@ const SearchResults = safeLazy(() => import('./paged/SearchResults'));
 const SearchPage = safeLazy(() => import('./paged/SearchPage'));
 import CategoryPage from './components/CategoryPage';
 import LatestUploads from './components/LatestUploads';
+import { isAdminEmail, isAdminAccess } from './utils/adminAuth';
 import { AppContext } from './context/AppContext';
 const AdminUpload = safeLazy(() => import('./context/AdminUpload'));
 const BlogEditor = safeLazy(() => import('./components/BlogEditor'));
@@ -131,10 +132,18 @@ import { MusicPlayerProvider } from './context/MusicPlayerContext';
 import PersistentMiniPlayer from './components/PersistentMiniPlayer';
 
 // ── Lockout Overlay ──
-const LockoutOverlay = () => {
+const LockoutOverlay = ({ session }) => {
+  const { userData, isLoggedIn, isAdmin } = useContext(AppContext);
   const [timeLeft, setTimeLeft] = useState(null);
 
+  const authorizedAdmin = isAdminAccess({ session, userData, isLoggedIn, isAdmin });
+
   useEffect(() => {
+    if (authorizedAdmin) {
+      try { localStorage.removeItem('admin_lockout'); } catch { /* ignore storage errors */ }
+      setTimeLeft(null);
+      return undefined;
+    }
     const timer = setInterval(() => {
       const expiry = localStorage.getItem('admin_lockout');
       if (expiry) {
@@ -148,9 +157,9 @@ const LockoutOverlay = () => {
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [authorizedAdmin]);
 
-  if (!timeLeft || timeLeft <= 0) return null;
+  if (authorizedAdmin || !timeLeft || timeLeft <= 0) return null;
 
   return (
     <div className="fixed inset-0 z-[9999] bg-black flex flex-col items-center justify-center text-center p-6">
@@ -174,14 +183,16 @@ const ProtectedRoute = ({ children, session, isLoggedIn, initialized }) => {
 };
 
 const ProtectedAdminRoute = ({ children, session, initialized }) => {
-  const adminEmail = "sanjusanjay0444@gmail.com";
-  if (!initialized) return null;
-  const isAuthorized = session?.user?.email?.toLowerCase() === adminEmail.toLowerCase();
+  const { userData, isLoggedIn, isAdmin } = useContext(AppContext);
+  const hasGoogleAdmin = isAdminEmail(userData?.email) || (Boolean(isLoggedIn) && Boolean(isAdmin || userData?.isAdmin));
+  if (!initialized && !hasGoogleAdmin) return null;
+  const isAuthorized = isAdminAccess({ session, userData, isLoggedIn, isAdmin });
   if (!isAuthorized) {
     const lockoutTime = Date.now() + 10 * 60 * 1000;
     localStorage.setItem('admin_lockout', lockoutTime.toString());
     return <Navigate to="/" replace />;
   }
+  try { localStorage.removeItem('admin_lockout'); } catch { /* ignore storage errors */ }
   return children;
 };
 
@@ -194,7 +205,7 @@ const AuthRedirect = () => {
 };
 
 const AppContent = () => {
-  const { isLoggedIn } = useContext(AppContext);
+  const { isLoggedIn, userData, isAdmin } = useContext(AppContext);
   const [searchTerm, setSearchTerm] = useState("");
   const [session, setSession] = useState(null);
   const [initialized, setInitialized] = useState(false);
@@ -211,16 +222,16 @@ const AppContent = () => {
 
   // ── Anti-Inspect Logic ──
   useEffect(() => {
-    const adminEmail = "sanjusanjay0444@gmail.com";
+    const authorizedAdmin = isAdminAccess({ session, userData, isLoggedIn, isAdmin });
 
     const handleContextMenu = (e) => {
-      if (session?.user?.email?.toLowerCase() !== adminEmail) {
+      if (!authorizedAdmin) {
         e.preventDefault();
       }
     };
 
     const handleKeyDown = (e) => {
-      if (session?.user?.email?.toLowerCase() === adminEmail) return;
+      if (authorizedAdmin) return;
       if (
         e.keyCode === 123 ||
         (e.ctrlKey && e.shiftKey && (e.keyCode === 73 || e.keyCode === 74 || e.keyCode === 67)) ||
@@ -237,7 +248,7 @@ const AppContent = () => {
       document.removeEventListener("contextmenu", handleContextMenu);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [session]);
+  }, [session, userData, isLoggedIn, isAdmin]);
 
   // ── Auth State ──
   useEffect(() => {
@@ -305,7 +316,7 @@ const AppContent = () => {
     <div className={`bg-black min-h-screen text-white relative overflow-x-clip ${!hideNavbar ? `sm:pl-[72px] ${flushHero ? "sm:pointer-fine:pl-0" : ""}` : ""}`}>
       <TopLoader />
       <ConfirmDialogHost />
-      <LockoutOverlay />
+      <LockoutOverlay session={session} />
       <ToastContainer position="top-center" autoClose={3000} theme="dark" />
       {!location.pathname.startsWith("/party/") && (
         <PartyInviteBanner invites={invites} onDismiss={dismissInvite} />
